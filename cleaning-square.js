@@ -173,6 +173,40 @@
   }
   return latest;
  }
+ // Intervallgrupper är en ren beräkning: ingen städskuld eller ny lagring.
+ function intervalEndDay(date,interval){
+  const start=calendarDayNumber(date);
+  if(start===null||!validInterval(interval)||interval.kind==='as-needed')return null;
+  const fixed={daily:1,'three-days':3,weekly:7,fortnightly:14};
+  if(own(fixed,interval.kind))return start+fixed[interval.kind];
+  if(interval.kind==='custom')return start+interval.days;
+  const months=interval.kind==='monthly'?1:interval.kind==='quarterly'?3:0;
+  if(!months)return null;
+  // Lägg till kalendermånader och begränsa till sista dagen i målmånaden.
+  const source=new Date(start*86400000),target=new Date(start*86400000);
+  target.setUTCDate(1);target.setUTCMonth(target.getUTCMonth()+months);
+  const last=new Date(target.getTime());last.setUTCMonth(last.getUTCMonth()+1,0);
+  target.setUTCDate(Math.min(source.getUTCDate(),last.getUTCDate()));
+  return target.getTime()/86400000;
+ }
+ function intervalGroup(date,interval,today){
+  const end=intervalEndDay(date,interval),current=calendarDayNumber(today);
+  return end===null||current===null?'own':current>=end?'due':'wait';
+ }
+ function intervalLabel(interval){
+  if(interval?.kind==='custom')return interval.days===1?'Varje dag':`Intervall: ${interval.days} dagar`;
+  return intervalChoices.find(([kind])=>kind===(interval?.kind||''))?.[1]||'Inget bestämt intervall';
+ }
+ function roomTaskGroups(s,room,tasks,key){
+  const dates=lastDoneDates(s.done,tasks.map(task=>taskId(s,room,task)),key);
+  const groups={due:[],wait:[],own:[],done:[]};
+  for(const task of tasks){
+   const id=taskId(s,room,task),date=dates.get(id),interval=taskMeta(s,room,task).interval;
+   const group=intervalGroup(date,interval,key),done=s.done?.[key]?.[id]===true;
+   groups[done?'done':group].push({task,id,date,interval,group,done});
+  }
+  return {...groups,allCanWait:groups.wait.length>0&&groups.due.length===0};
+ }
  function lastDoneText(date,today){
   const from=calendarDayNumber(date),to=calendarDayNumber(today);
   if(from===null||to===null||from>to)return 'Inget tidigare datum registrerat.';
@@ -213,13 +247,22 @@
 
  // Rumsvalet gäller bara den öppna dagens vy, aldrig den sparade städveckan.
  let chosenTodayRoom=null;
+ let waitingView=null;
  function todayRoomInfo(){
   const info=todayInfo(),plannedRoom=info.room;
   if(chosenTodayRoom&&(chosenTodayRoom.key!==info.key||!own(info.s.rooms,chosenTodayRoom.room)||(plannedRoom!=='Vila / valfritt'&&chosenTodayRoom.room===plannedRoom)))chosenTodayRoom=null;
   const room=chosenTodayRoom?chosenTodayRoom.room:plannedRoom;
   return {...info,plannedRoom,room,data:info.s.rooms[room]||{tasks:[],priority:[]},isRest:!chosenTodayRoom&&plannedRoom==='Vila / valfritt'};
  }
- function renderTodayRoomPanel(root,info){
+ function groupedTasksHtml(groups,key,open){
+  const row=item=>`<label style="display:flex;gap:10px;align-items:flex-start;margin:10px 0;min-height:44px"><input type="checkbox" data-clean-task="${encodeURIComponent(item.id)}" ${item.done?'checked':''}><span><span>${esc(item.task)}</span>${lastDoneHtml(item.date,key)}<small style="display:block;font-size:0.875rem;line-height:1.4;color:inherit;opacity:0.85">${esc(intervalLabel(item.interval))}</small></span></label>`;
+  const section=(kind,title,items)=>items.length?`<section data-clean-group="${kind}" style="margin-top:16px"><h4>${esc(title)}</h4>${items.map(row).join('')}</section>`:'';
+  return section('due','Kan vara dags',groups.due)+section('done','Gjort idag',groups.done)+
+   (groups.allCanWait?'<p class="note" data-clean-all-wait>Enligt dina valda intervall kan de här uppgifterna vänta. Du väljer själv vad som passar idag.</p>':'')+
+   (groups.wait.length?`<details data-clean-group="wait" style="margin-top:16px" ${open?'open':''}><summary style="min-height:44px;cursor:pointer"><strong>Det här kan vänta</strong></summary>${groups.wait.map(row).join('')}</details>`:'')+
+   section('own','När du själv vill',groups.own);
+ }
+ function renderTodayRoomPanel(root,info,focusId=null){
   const panel=root.querySelector('#cleaningRoomPanel');if(!panel)return;
   const {s,now,key,room,plannedRoom,data,isRest}=info;
   const plannedLabel=plannedRoom==='Vila / valfritt'?'Vila / valfritt':plannedRoom;
@@ -227,8 +270,15 @@
   const currentValue=chosenTodayRoom?'room:'+encodeURIComponent(chosenTodayRoom.room):'planned';
   panel.className=isRest?'panel calm':'panel';
   const tasks=allTasks(data);
-  const latestDates=lastDoneDates(s.done,tasks.map(task=>taskId(s,room,task)),key);
-  panel.innerHTML=`<p class="eyebrow">${weekdayName(now.getDay())}</p><p class="note">Dagens plan: ${esc(plannedLabel)}</p><label for="cleaningRoomChoice"><strong>Välj rum</strong><select id="cleaningRoomChoice" style="width:100%;min-height:48px;font-size:1rem"><option value="planned" ${currentValue==='planned'?'selected':''}>Dagens plan – ${esc(plannedLabel)}</option>${rooms.map(name=>{const value='room:'+encodeURIComponent(name);return `<option value="${esc(value)}" ${value===currentValue?'selected':''}>${esc(name)}</option>`}).join('')}</select></label>${chosenTodayRoom?'<button type="button" class="secondary" data-clean-planned-room style="min-height:44px;width:100%;margin:8px 0">Tillbaka till dagens plan</button>':''}${isRest?'<h3>🌿 Vila eller välj själv</h3><p>Idag finns inget bestämt rum. Du kan vila, välja ett rum eller lägga till något litet som behöver göras just idag.</p>':`<h3>${chosenTodayRoom?'Valt rum:':'Idag:'} ${esc(room)}</h3>${tasks.length?`<div>${tasks.map(task=>`<label style="display:flex;gap:10px;align-items:flex-start;margin:10px 0"><input type="checkbox" data-clean-task="${encodeURIComponent(taskId(s,room,task))}" ${s.done[key][taskId(s,room,task)]?'checked':''}><span><span>${esc(task)}</span>${lastDoneHtml(latestDates.get(taskId(s,room,task)),key)}</span></label>`).join('')}</div>`:'<p class="note">Din lista är tom. Du kan lägga till uppgifter i Min hemstruktur.</p>'}`}`;
+  const groups=roomTaskGroups(s,room,tasks,key);
+  const oldWait=panel.querySelector('[data-clean-group="wait"]');
+  // Behåll en öppnad väntelista under samma besök, även efter kryss och ångring.
+  if(waitingView?.key===key&&waitingView.room===room&&oldWait)waitingView.open=oldWait.open;
+  if(waitingView?.key!==key||waitingView.room!==room)waitingView={key,room,open:false};
+  if(focusId&&groups.wait.some(item=>item.id===focusId))waitingView.open=true;
+  panel.innerHTML=`<p class="eyebrow">${weekdayName(now.getDay())}</p><p class="note">Dagens plan: ${esc(plannedLabel)}</p><label for="cleaningRoomChoice"><strong>Välj rum</strong><select id="cleaningRoomChoice" style="width:100%;min-height:48px;font-size:1rem"><option value="planned" ${currentValue==='planned'?'selected':''}>Dagens plan – ${esc(plannedLabel)}</option>${rooms.map(name=>{const value='room:'+encodeURIComponent(name);return `<option value="${esc(value)}" ${value===currentValue?'selected':''}>${esc(name)}</option>`}).join('')}</select></label>${chosenTodayRoom?'<button type="button" class="secondary" data-clean-planned-room style="min-height:44px;width:100%;margin:8px 0">Tillbaka till dagens plan</button>':''}${isRest?'<h3>🌿 Vila eller välj själv</h3><p>Idag finns inget bestämt rum. Du kan vila, välja ett rum eller lägga till något litet som behöver göras just idag.</p>':`<h3>${chosenTodayRoom?'Valt rum:':'Idag:'} ${esc(room)}</h3>${tasks.length?groupedTasksHtml(groups,key,waitingView.open):'<p class="note">Din lista är tom. Du kan lägga till uppgifter i Min hemstruktur.</p>'}`}`;
+  const wait=panel.querySelector('[data-clean-group="wait"]');
+  if(wait)wait.addEventListener('toggle',()=>{if(panel.contains(wait)&&waitingView?.key===key&&waitingView.room===room)waitingView.open=wait.open});
   const select=panel.querySelector('#cleaningRoomChoice');
   const choose=guard(root,value=>{
    const latest=todayRoomInfo();
@@ -250,14 +300,19 @@
    const toggle=guard(root,()=>{
     const latest=todayRoomInfo(),id=decodeURIComponent(el.dataset.cleanTask);
     if(latest.key!==key||latest.room!==room||latest.isRest||!allTasks(latest.data).some(t=>taskId(latest.s,room,t)===id))throw new Error(staleText);
-    const st=state();st.done[key]=st.done[key]||{};st.done[key][id]=el.checked;save(st);updateLastDone(el,lastDoneDates(st.done,[id],key).get(id),key);
+    const st=state();st.done[key]=st.done[key]||{};st.done[key][id]=el.checked;save(st);
+    renderTodayRoomPanel(root,todayRoomInfo(),id);
    },key);
    el.onchange=()=>{if(panel.contains(el))toggle()};
   });
+  // Uppgiften är fortfarande synlig och fokus följer med till dess nya plats.
+  if(focusId)Array.from(panel.querySelectorAll('[data-clean-task]')).find(el=>decodeURIComponent(el.dataset.cleanTask)===focusId)?.focus();
  }
  function renderTodayView(){
   const root=document.querySelector('#cleaningToday');if(!root)return;
   const info=todayRoomInfo(),{s,key}=info,r=s.reflections[key]||{};
+  const oldWait=root.querySelector('[data-clean-group="wait"]');
+  if(oldWait&&waitingView?.key===key&&waitingView.room===info.room)waitingView.open=oldWait.open;
   root.innerHTML=`<button class="back" data-clean-back>← Mitt hem</button><h2>🧹 Dagens städning</h2><p class="subtitle">Här ser du din egen lista och väljer själv hur mycket som är rimligt.</p><section id="cleaningRoomPanel" class="panel"></section>${dailyTasksPanel(s,key)}${reflectionForm(r)}`;
   renderTodayRoomPanel(root,info);wireDailyTasks(root,key);wireReflection(root,key,renderTodayView);
  }
@@ -369,6 +424,6 @@
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')refreshActive()});
   setInterval(refreshActive,30000);
  }
- window.malixOpenCleaning=id=>{if(!viewIds.includes(id))return;viewIds.forEach(ensureView);if(id==='cleaningStep')supportRoom=null;if(id==='cleaningToday')chosenTodayRoom=null;refresh(document.querySelector('#'+id));show(id)};
+ window.malixOpenCleaning=id=>{if(!viewIds.includes(id))return;viewIds.forEach(ensureView);if(id==='cleaningStep')supportRoom=null;if(id==='cleaningToday'){chosenTodayRoom=null;waitingView=null;const old=document.querySelector('#cleaningToday [data-clean-group="wait"]');if(old)old.open=false}refresh(document.querySelector('#'+id));show(id)};
  build();wire();
 })();
