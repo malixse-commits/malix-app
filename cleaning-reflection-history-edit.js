@@ -92,9 +92,7 @@
       .map(([date, entries]) => ({date, entries}));
 
     const reflections = Object.entries(state.reflections || {})
-      .filter(([, reflection]) => reflection?.date)
       .sort(([a],[b]) => b.localeCompare(a))
-      .slice(0, 14)
       .map(([date, reflection]) => ({date, reflection}));
 
     return {
@@ -135,9 +133,13 @@
     return '<li><span class="note">Registreringen saknar sparad rum- och textuppgift.</span></li>';
   }
 
+  function newReflectionHtml(reflection) {
+    const lines = window.malixCleaningData.takeawayLines(reflection);
+    return lines.length ? `<h4>Det jag tar med mig</h4><ul>${lines.map(line => `<li>${esc(line)}</li>`).join('')}</ul>` : '';
+  }
   function reflectionHistoryHtml(reflection) {
-    if (!reflection?.date) return '';
-    return `<section data-clean-reflection style="margin-top:10px"><h4>Reflektion</h4>${reflection.managed ? `<p><strong>Orkade jag?</strong> ${esc(reflection.managed)}</p>` : ''}${reflection.feeling ? `<p><strong>Hur blev det?</strong> ${esc(reflection.feeling)}</p>` : ''}${reflection.helped ? `<p><strong>Det här hjälpte mig:</strong> ${esc(reflection.helped)}</p>` : ''}${reflection.notice ? `<p><strong>Jag märkte:</strong> ${esc(reflection.notice)}</p>` : ''}${reflection.note ? `<p><strong>Tar med mig:</strong> ${esc(reflection.note)}</p>` : ''}${reflection.energy ? `<p><strong>Utrymme efteråt:</strong> ${esc(reflection.energy)}</p>` : ''}</section>`;
+    if (!reflection) return '';
+    return `<section data-clean-reflection style="margin-top:10px"><h4>Reflektion</h4>${reflection.managed ? `<p><strong>Orkade jag?</strong> ${esc(reflection.managed)}</p>` : ''}${reflection.feeling ? `<p><strong>Hur blev det?</strong> ${esc(reflection.feeling)}</p>` : ''}${reflection.helped ? `<p><strong>Det här hjälpte mig:</strong> ${esc(reflection.helped)}</p>` : ''}${reflection.notice ? `<p><strong>Jag märkte:</strong> ${esc(reflection.notice)}</p>` : ''}${reflection.note ? `<p><strong>Tar med mig:</strong> ${esc(reflection.note)}</p>` : ''}${reflection.energy ? `<p><strong>Utrymme efteråt:</strong> ${esc(reflection.energy)}</p>` : ''}${reflection.extra ? `<p><strong>Övrigt:</strong> ${esc(reflection.extra)}</p>` : ''}${newReflectionHtml(reflection)}${!window.malixCleaningData.hasReflectionContent(reflection)?'<p class="note">Inga sparade svar.</p>':''}</section>`;
   }
 
   function todayRoomName(state, now = new Date()) {
@@ -169,26 +171,31 @@
       datedListHtml('Dagens egna', model.daily, text => `<li>${esc(text)}</li>`, 'data-clean-daily-history'),
       datedListHtml('Osäkra äldre registreringar', model.ambiguous, raw => `<li><strong>Äldre registrering – kan inte delas upp säkert:</strong> ${esc(raw)}</li>`, 'data-clean-ambiguous-history'),
       model.legacy.length ? `<section data-clean-legacy-history style="margin-top:18px"><h3>Äldre registreringar</h3><p class="note">Dessa visas separat och har inte slagits ihop med övrig historik.</p><div class="recipe-grid">${model.legacy.map(item => `<article class="recipe-card"><strong>${esc(item.date)}</strong><ul>${item.entries.map(legacyEntryHtml).join('')}</ul></article>`).join('')}</div></section>` : '',
-      model.reflections.length ? `<section data-clean-reflection-history style="margin-top:18px"><h3>Städreflektioner</h3><div class="recipe-grid">${model.reflections.map(item => `<article class="recipe-card" data-clean-reflection-date="${esc(item.date)}"><strong>${esc(item.date)}</strong>${reflectionHistoryHtml(item.reflection)}</article>`).join('')}</div></section>` : ''
+      model.reflections.length ? `<section data-clean-reflection-history style="margin-top:18px"><h3>Städreflektioner</h3><div class="recipe-grid">${model.reflections.map(item => `<article class="recipe-card" data-clean-reflection-date="${esc(item.date)}"><strong>${esc(item.date)}</strong><div data-clean-reflection-body>${reflectionHistoryHtml(item.reflection)}</div></article>`).join('')}</div></section>` : ''
     ].filter(Boolean);
-    const other = `<details data-clean-other-history style="margin-top:18px"><summary><strong>Visa övrig historik</strong></summary><div style="margin-top:12px">${otherParts.length ? otherParts.join('') : '<p class="note">Ingen övrig städhistorik ännu.</p>'}</div></details>`;
+    const wasOpen = history.querySelector('[data-clean-other-history]')?.open;
+    const other = `<details data-clean-other-history style="margin-top:18px" ${wasOpen?'open':''}><summary><strong>Visa övrig historik</strong></summary><div style="margin-top:12px">${otherParts.length ? otherParts.join('') : '<p class="note">Ingen övrig städhistorik ännu.</p>'}</div></details>`;
 
     history.innerHTML = `${primary}${other}`;
     history.dataset.cleanHistoryMvp = '1';
   }
 
+  function legacyOptions(options,value){
+    const choices=typeof value==='string'&&value&&!options.includes(value)?[...options,value]:options;
+    return choices.map(v=>`<option value="${esc(v)}" ${value===v?'selected':''}>${esc(v)}</option>`).join('');
+  }
   function editForm(key, reflection) {
     return `<form class="record-form" data-clean-history-edit-form="${esc(key)}" style="margin-top:12px">
       <label>Orkade jag det jag tänkte?
         <select name="managed">
           <option value="">Välj om du vill</option>
-          ${['Ja','Delvis','Nej, jag behövde stanna tidigare','Jag hade ingen tydlig plan – jag började bara'].map(v => `<option ${reflection.managed === v ? 'selected' : ''}>${esc(v)}</option>`).join('')}
+          ${legacyOptions(['Ja','Delvis','Nej, jag behövde stanna tidigare','Jag hade ingen tydlig plan – jag började bara'],reflection.managed)}
         </select>
       </label>
       <label>Hur blev det för mig?
         <select name="feeling">
           <option value="">Välj om du vill</option>
-          ${['Det gick lättare än jag trodde','Det var lagom','Det tog mycket energi','Jag kom igång, och det känns bra'].map(v => `<option ${reflection.feeling === v ? 'selected' : ''}>${esc(v)}</option>`).join('')}
+          ${legacyOptions(['Det gick lättare än jag trodde','Det var lagom','Det tog mycket energi','Jag kom igång, och det känns bra'],reflection.feeling)}
         </select>
       </label>
       <label>Vad hjälpte mig att komma igång idag?<textarea name="helped" rows="2">${esc(reflection.helped)}</textarea></label>
@@ -197,9 +204,10 @@
       <label>Finns det utrymme för något mer just nu?
         <select name="energy">
           <option value="">Välj om du vill</option>
-          ${['Ja, jag vill fortsätta','Kanske en liten sak','Nej, det räcker nu'].map(v => `<option ${reflection.energy === v ? 'selected' : ''}>${esc(v)}</option>`).join('')}
+          ${legacyOptions(['Ja, jag vill fortsätta','Kanske en liten sak','Nej, det räcker nu'],reflection.energy)}
         </select>
       </label>
+      ${Object.prototype.hasOwnProperty.call(reflection,'extra')?`<label>Övrigt<textarea name="extra" rows="2">${esc(reflection.extra)}</textarea></label>`:''}
       <div class="chips"><button type="submit">Spara ändringar</button><button type="button" class="secondary" data-clean-history-cancel>Avbryt</button></div>
       <p class="status" data-clean-history-status></p>
     </form>`;
@@ -214,43 +222,66 @@
     cards.forEach(card => {
       const key = card.dataset.cleanReflectionDate;
       const reflection = state.reflections?.[key];
-      if (!key || !reflection?.date || card.querySelector('[data-clean-history-edit]')) return;
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'secondary';
-      button.dataset.cleanHistoryEdit = key;
-      button.textContent = '✏️ Redigera reflektionen';
-      card.appendChild(button);
-      button.addEventListener('click', () => {
-        let original;
-        try { original = load(); } catch { return; }
-        if (!original.reflections?.[key]?.date) return;
-        button.hidden = true;
-        const holder = document.createElement('div');
-        holder.dataset.cleanHistoryEditor = key;
-        holder.innerHTML = editForm(key, original.reflections?.[key] || {});
-        card.appendChild(holder);
-        const form = holder.querySelector('form');
-        form.addEventListener('submit', event => {
-          event.preventDefault();
-          const status = form.querySelector('[data-clean-history-status]');
-          try {
-            const values = Object.fromEntries(new FormData(form).entries());
-            original.reflections = original.reflections || {};
-            original.reflections[key] = {...original.reflections[key], ...values, date:key};
-            save(original);
-          } catch {
-            if (status) status.textContent = 'Reflektionen kunde inte sparas. Inga uppgifter skrevs över. Öppna den igen för att läsa aktuell version.';
-            return;
-          }
-          if (status) status.textContent = 'Ändringarna är sparade ✓';
-          setTimeout(() => window.malixOpenCleaning?.('cleaningStructure'), 250);
+      if (!key || !reflection || card.dataset.cleanHistoryBound) return;
+      card.dataset.cleanHistoryBound = '1';
+      const buttons=[];
+      const makeButton=(label,kind)=>{
+        const button=document.createElement('button');
+        button.type='button';button.className='secondary';button.dataset.cleanHistoryEdit=key;button.dataset.cleanHistoryKind=kind;button.textContent=label;
+        buttons.push(button);card.appendChild(button);return button;
+      };
+      const hideButtons=hidden=>buttons.forEach(b=>b.hidden=hidden);
+      const closeEditor=holder=>{holder.remove();hideButtons(false);refreshHistoryAfterDataChange()};
+      if(window.malixCleaningData.hasLegacyReflection(reflection)||!reflection.takeawaysV1){
+        const button=makeButton('✏️ Redigera äldre reflektion','legacy');
+        button.addEventListener('click', () => {
+          let original;
+          try { original = load(); } catch { return; }
+          if (!original.reflections?.[key]) return;
+          hideButtons(true);
+          const holder = document.createElement('div');
+          holder.dataset.cleanHistoryEditor = key;
+          holder.innerHTML = editForm(key, original.reflections[key]);
+          card.appendChild(holder);
+          const form = holder.querySelector('form');
+          form.addEventListener('submit', event => {
+            event.preventDefault();
+            const status = form.querySelector('[data-clean-history-status]');
+            try {
+              const values = Object.fromEntries(new FormData(form).entries()),previous=original.reflections[key],next={...previous};
+              for(const [field,value] of Object.entries(values))if(String(previous[field]??'')!==value)next[field]=value;
+              original.reflections[key]=next;
+              save(original);
+            } catch {
+              if (status) status.textContent = 'Reflektionen kunde inte sparas. Inga uppgifter skrevs över. Öppna den igen för att läsa aktuell version.';
+              return;
+            }
+            if (status) status.textContent = 'Ändringarna är sparade.';
+            closeEditor(holder);
+            window.malixOpenCleaning?.('cleaningStructure');
+          });
+          holder.querySelector('[data-clean-history-cancel]')?.addEventListener('click', () => closeEditor(holder));
         });
-        holder.querySelector('[data-clean-history-cancel]')?.addEventListener('click', () => {
-          holder.remove();
-          button.hidden = false;
+      }
+      if(reflection.takeawaysV1){
+        const button=makeButton('✏️ Ändra det jag tar med mig','takeaways');
+        button.addEventListener('click',()=>{
+          const root=document.querySelector('#cleaningStructure');
+          if(!root||!root.contains(card))return;
+          let current;try{current=load()}catch{return}
+          if(!current.reflections?.[key])return;
+          hideButtons(true);
+          const holder=document.createElement('div');
+          holder.dataset.cleanHistorySimpleEditor=key;
+          holder.innerHTML=window.malixCleaningData.takeawayFields(current.reflections[key])+'<button type="button" class="secondary" data-clean-history-simple-close>Klart</button>';
+          card.appendChild(holder);
+          window.malixCleaningData.bindTakeaways(root,holder,key,true,next=>{
+            const body=card.querySelector('[data-clean-reflection-body]');
+            if(body)body.innerHTML=reflectionHistoryHtml(next);
+          });
+          holder.querySelector('[data-clean-history-simple-close]')?.addEventListener('click',()=>closeEditor(holder));
         });
-      });
+      }
     });
   }
 
@@ -274,7 +305,7 @@
     if (event.target.closest('[data-open-cleaning="cleaningStructure"], [data-calm-open="cleaningStructure"]')) scheduleEnhance();
   }, true);
   function refreshHistoryAfterDataChange() {
-    if (document.querySelector('[data-clean-history-edit-form]')) return;
+    if (document.querySelector('[data-clean-history-edit-form]') || document.querySelector('[data-clean-history-simple-editor]')) return;
     const history = document.querySelector('#cleanHistory');
     if (history) delete history.dataset.cleanHistoryMvp;
     scheduleEnhance();
