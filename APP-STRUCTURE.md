@@ -6,6 +6,8 @@ Syftet med den här filen är att appen ska utvecklas genom att ändra rätt huv
 
 **En sak i taget ska inte hjälpa mig att göra mer. Den ska hjälpa mig att förstå vad jag behöver för att leva min vardag på ett mer hållbart och vänligt sätt.**
 
+**Appen ska avlasta människans minne, inte belasta människans ork.**
+
 Hela appen ska ha ett compassionfokuserat förhållningssätt. Det betyder inte att varje del ska bli en CFT-övning. Det betyder att appens sätt att fråga, återkoppla, visa historik och statistik och hjälpa användaren ska vara vänligt, undersökande, icke-dömande och stödja självförståelse.
 
 Appen ska inte främst fråga **"Hur mycket gjorde du?"** utan hjälpa användaren undersöka **"Hur fungerade det här för dig?"**
@@ -65,7 +67,7 @@ Den här principen ska styra fortsatt utveckling, men ska inte användas som sk�
 
 ## Ägarskap
 
-- `calm-navigation.js` äger startsidan, de fyra huvudfyrkanterna, matens mellanmenyer och den fria handlingslistan (`freeShoppingList`).
+- `calm-navigation.js` äger startsidan, de fyra huvudfyrkanterna, kortet Ditt planerade rum idag, ingången till Mitt hem, matens mellanmenyer och den fria handlingslistan (`freeShoppingList`). Kortet på startsidan läser städmodulens API och är inte en femte huvudfyrkant.
 - `my-time-mobile.js` äger Min tid, fyrkanter, låsning av dagar och följdtid runt röd tid.
 - `my-day-summary.js` äger Min dag och veckosammanfattningen inne i Min tid. Egna dagsuppgifter från städningen ska visas med användarens text, aldrig med interna id:n.
 - `inner-compass.js` äger Min inre kompass och Dagens kompass. Den får inte lägga en extra huvudfyrkant på startsidan.
@@ -78,11 +80,13 @@ Den här principen ska styra fortsatt utveckling, men ska inte användas som sk�
 - `recipe-serving-suggestions.js` äger serveringsförslag, variationer och smaklyft som visas i receptdetaljen.
 - `smart-kitchen.js` äger PLUS-funktionen för kyl, frys och skafferi, den interna PLUS-listan, varumatchning och lagerminskning. Den ska inte äga den fria handlingslistan och får inte lägga kort på startsidan.
 - `meal-stock-bridge.js` kopplar loggade måltider och lagade recept till PLUS-köket genom de API:er som `smart-kitchen.js` exponerar. Den ska inte definiera en egen lagerlogik eller bygga PLUS-vyn.
-- `cleaning-square.js` äger de tre huvudvägarna i Mitt hem, dagens egna uppgifter och Fyrkantstäd-reflektionen.
-- `cleaning-flex-log.js` äger fri städlogg, veckosummering och samlad städhistorik.
+- `cleaning-square.js` äger Dagens städning, En fyrkant i taget, Min hemstruktur och Glöm inte dig själv. Modulen äger städveckan, rumsval, uppgifter, intervall, dagens egna uppgifter, reflektion, avslutning, validering och skrivskydd för städdata.
+- `cleaning-reflection-history-edit.js` äger den aktiva städhistoriken och redigering av gamla och nya städreflektioner. Den använder städmodulens läs- och spar-API.
+- `cleaning-tips.js` äger städtips, blogglänk och Farmors råd i Mitt hem. `cleaning-home-offer.js` äger den separata länken till arbetsmaterialet, inte appens betalmodell.
+- `cleaning-flex-log.js` är en äldre kompatibilitetsmodul för fri städlogg, veckosummering och samlad historik. Den laddas fortfarande, men dess gamla UI-mål finns inte i den granskade huvudvyn. Den är inte huvudägare av den aktiva historiken. Bevara äldre `activityLog`-data; se slutgranskningen före eventuell avveckling.
 - `app.js` är grundmotorn för mat och receptdata och ska inte bygga om huvudnavigationen.
 - `index.html` innehåller stabila vyer, formulär och synliga filterknappar. Funktionslogik ska inte läggas där.
-- `free-plus-preview.js` är bootstrapen. Trots det gamla filnamnet får den bara ladda aktiva moduler i bestämd ordning och aldrig bygga UI.
+- Aktiva huvudmoduler laddas direkt från `index.html` i bestämd ordning med versionsparametrar. Den tidigare bootstrapfilen `free-plus-preview.js` finns inte i den granskade kodversionen. Lägg inte till parallell bootstrap eller fixskript.
 
 ## Regler vid fortsatt utveckling
 
@@ -101,6 +105,150 @@ Den här principen ska styra fortsatt utveckling, men ska inte användas som sk�
 13. Nya Malix-recept läggs i `recipes-malix.js`; efterrätter läggs i `desserts-malix.js`. Skapa inte en ny fil per recept.
 14. Veckan samlad är historisk överblick och ska bevaras. En framtida sida för Mina mönster ska läsa samma data i stället för att flytta eller duplicera historiken.
 15. Det användaren själv registrerar ska kunna tas bort igen i alla fyra huvudområden. Använd samma tydliga `Ta bort`-mönster där en sparad post visas. Befintlig skyddslogik för låsta dagar ska bevaras tills ett separat beslut tas om låsningen.
+
+## Mitt hem – Städa i fyrkanter
+
+**Appen ska avlasta människans minne, inte belasta människans ork.** Hemmet ska kunna tas om hand utan att människan som bor där glöms bort.
+
+### Metodens sex delar
+
+| Del | Användarens perspektiv |
+| --- | --- |
+| Struktur | Jag vet var jag kan börja. |
+| Minnesstöd | Jag behöver inte komma ihåg allt. |
+| Handling | Jag gör en sak i taget. |
+| Avgränsning | Jag bestämmer när det räcker. |
+| Reflektion | Jag ser vad som hjälper mig. |
+| Glöm inte dig själv | Jag uppmärksammar det jag gjort och ger mig själv omsorg. |
+
+### Aktiva vyer och navigering (2A–2J)
+
+- Startsidan har fyra huvudfyrkanter: Mat & mitt kök, Min dag, Mitt hem och Ta hand om mig. Under dem finns ett diskret kort, Ditt planerade rum idag, som visar det sparade rumsnamnet eller vilotexten "Idag finns utrymme för vila. Du kan också välja ett rum själv.". Knappen Öppna dagens städning öppnar den befintliga listan via `window.malixOpenCleaning('cleaningToday')`. Kortet läser `window.malixCleaningData.plannedToday()` (datum, planerat rum och vilodag) och skapar inga lagringsposter. Det uppdateras vid öppning, städ-/schemaändring, dagbyte, molnuppdatering, storage-event, fokus och återgång till synlig flik; en 30-sekunderskontroll på aktiv startsida fångar datumbyte. Visa aldrig skuld, ogjorda uppgifter eller prestationsprocent här.
+- Mitt hem – Städa i fyrkanter (`homeHub`) har fyra ingångar: Dagens städning (`cleaningToday`), En fyrkant i taget (`cleaningStep`), Min hemstruktur (`cleaningStructure`) och Glöm inte dig själv (`cleaningFinish`). Den sista är tillgänglig även utan föregående städning.
+- Städtips och fördjupning är hopfälld från början. Blogglänken och den separata köplänken till arbetsmaterialet bevaras. Länktexten är "Köp arbetsmaterialet – 79 kr"; priset i själva Stripe-kassan är inte direkt verifierat vid slutgranskningen. Farmors råd ligger sist: ”En ren trasa och ett gott vatten gör underverk.”
+- Dagens städning läser användarens personliga städvecka. Vila och andra rum kan väljas utan att schemat ändras. Ett alternativt rumsval är tillfälligt under besöket, inte en ändring av städplanen. Datum är lokalt kalenderdatum. En separat lista för dagens egna uppgifter kan läggas till, kryssas av, ångras och tas bort.
+- En fyrkant i taget erbjuder en liten uppgift åt gången, med befintliga prioriteringar som stöd. Användaren kan fortsätta, reflektera, välja område eller avsluta även innan något är registrerat. Denna väg ska inte bli ett krav på att genomföra listan.
+- Min hemstruktur innehåller städvecka, rum, listor, prioriteringar, valfria städintervall och historik. Radering av ett rum eller en listuppgift raderar inte dess tidigare historik. Nya uppgifter får en ny identitet även om namnet återanvänds.
+- Glöm inte dig själv visar dagens faktiskt genomförda uppgifter från alla rum, dagens egna uppgifter och äldre fritextregistreringar för dagen. Oklara registreringar ges inte påhittade namn. Inga ogjorda uppgifter eller prestationsmått visas. Åtta frivilliga återhämtningsval med symboler kan väljas utan text, eller hoppas över helt; de lagras inte. Omsorg är aldrig beroende av städning. Klart leder till Mitt hem. Avslutningstexten är "Du behöver inte göra mer för att få ta hand om dig själv.". Denna funktion ska vara tillgänglig i både GRATIS och PLUS.
+
+### Intervall och genomförandedatum
+
+- Senaste datum beräknas ur hela den sparade historiken för exakt uppgiftsidentitet, endast sanna genomförandemarkeringar, aldrig felaktiga eller framtida datum. Fritext och andra rum är inte underlag för gissningar.
+- Intervall är frivilliga: dagligen, var tredje dag, varje vecka, varannan vecka, varje månad, var tredje månad, eget antal dagar (1–3650), vid behov eller inget bestämt intervall. Veckor räknas i kalenderdagar. Månader räknas som kalendermånader med begränsning till sista giltiga dagen i målmånaden.
+- **Kan vara dags**: intervallet har nåtts eller passerats. **Det här kan vänta**: intervallet har inte nåtts; listan är hopfälld från början. **När du själv vill**: inget bedömbart intervall eller ingen känd historik. **Gjort idag**: dagens sanna markeringar, fortsatt åtkomliga för ångring.
+- Ångring visar rätt grupp och senaste tidigare datum. Fokus följer med kontrollen till dess nya plats; en vanlig NodeList omvandlas till array innan `find` används. Meddelandet om att uppgifter kan vänta visas endast när väntelistan faktiskt innehåller uppgifter och Kan vara dags är tom.
+- Gruppering är en beräkning, inte lagrad status. Inga automatiska krav, förseningspoäng eller städskulder skapas.
+
+### Frivillig reflektion
+
+Frågan är "Finns det något du vill ta med dig från dagens uppgifter?". Den är hopfälld från början och får lämnas obesvarad. Flerval: Strukturen hjälpte mig; Det var lättare att börja än jag trodde; Lite var tillräckligt; Det kändes bra efteråt; Jag behövde ta en paus; Jag behöver inte göra allt på en gång; Något annat. Kryss sparas direkt och kan ångras. Vid Något annat visas frivillig fritext, sparad när textfältet lämnas; avmarkering tar även bort den tillhörande texten. Ingen separat sparaknapp för nya reflektioner. Samma funktion används i båda städvägarna och i avslutningen. Den som inte vill reflektera behöver inte göra det.
+
+Äldre reflektionsfält (managed, feeling, helped, notice, note, energy och extra) bevaras och kan fortfarande redigeras. Alla sparade reflektionsdatum visas, även äldre poster som saknar ett eget datumfält. Gamla och nya svar kan samexistera för samma dag. Äldre formulär har fortsatt explicit sparande. Vecko-/dagssammanställningar kan visa nya svar med begripliga texter; redan sparade veckor och månader skrivs inte om.
+
+### Lagring, historik och synkning
+
+Befintlig nyckel: `malix-cleaning-square-v2`. Ingen ny separat städ- eller återhämtningsnyckel.
+
+| Fält | Innebörd |
+| --- | --- |
+| rooms, schedule | Rum, standard/egna listor, prioriteringar och personlig städvecka. |
+| done | Lokalt datum → uppgiftsidentitet → true/false. Befintliga identiteter av formen rum::uppgift bevaras. |
+| dailyTasks | Dagens egna uppgifter med id och användarens text. Tillhörande done-id har prefixet Dagens egna::. |
+| taskSettings, taskAliases | Valfria metadata, intervall och stabil identitet för nya uppgifter. Alias malix-task@... bevaras även när uppgiften tas bort. |
+| reflections | Datum → äldre svar och valfritt takeawaysV1 med choices och eventuell otherText. Datumkartans nyckel är datumet för nya poster. |
+| activityLog | Äldre fritextregistreringar, läses separat. Slå inte samman med krysshistorik genom gissningar. |
+
+`window.malixCleaningData` är gemensamt API för validerad läsning/sparning, råversion, uppgiftsnamn, reflektionshjälpare och dagens plan. Standardvärden normaliseras för visning utan att automatiskt skrivas till lagring. Spara enbart faktiska ändringar mot den lästa råversionen; bevara okända och äldre fält. Oläsbara data ska inte behandlas som tomma. Datum- och versionskontroll vid skrivning motverkar inaktuella klick. Detta är inte en atomär låsning mellan flikar eller en fullständig garanti mot samtidiga skrivningar. Dagens kryss kan ångras; historiska poster har de begränsningar som dokumenteras nedan.
+
+Den befintliga `cloud-sync.js` synkar appnycklar som råa värden i en användarspecifik JSONB-post i Supabase. `updated_at` används för villkorliga uppdateringar. SQL-filen i repot anger RLS-policyer för egen läsning, infogning och uppdatering; att dessa är aktiva i drift är inte verifierat i 2K. Städnyckeln saknar fältvis V1-merge: om både lokal och moln ändrats olika jämfört med basen pausas synkningen för hela nyckeln, även om det gäller olika rum eller datum. En ensidig ändring eller identiska ändringar kan förenas. Vid särskild äldre recovery skapas och verifieras en lokal säkerhetskopia av båda versionerna före vald återställning. Det är inte en allmän automatisk säkerhetskopia för varje konflikt.
+
+**Viktigt:** synkmotorns befintliga risker i slutgranskningen nedan måste bedömas separat innan dataskydd kan betraktas som slutgodkänt.
+
+## Teknisk slutgranskning 2K – 2026-12-10
+
+Granskad programversion: commit `6771ba8a55c2a204da37a406813d69896bb570c1` (2J), publiceringskörning 48619015095, rapporterat GitHub Pages Success 19.41 svensk tid. Appägaren har godkänt 2A–2J inklusive manuell 2J-kontroll. 2K är en kod- och testgranskning samt dokumentationsuppdatering, inte en funktionsändring eller ett slutligt säkerhetsgodkännande.
+
+### Verifierat i denna kontroll
+
+62 kontroller: **55 godkända, 7 förväntade fynd/riskfall bekräftade, 0 oväntade testavvikelser**. Detta betyder inte att alla 62 är godkända funktioner. Testerna använde den faktiska koden i isolerade funktioner med testinstrumentering, syntetisk lokal lagring och klocka samt simulerad Supabase-klient. Vid synkbeslut ersattes hashberäkningen med en deterministisk testrepresentation; ingen verklig autentisering, server eller tvåenhetssynkning användes. Statiska källkodskontroller ingår i antalet. Tidigare deluppdrag har dessutom rapporterade isolerade DOM-tester och appägarens manuella godkännanden; dessa har inte alla körts om i 2K. Ingen verklig användardata användes eller ändrades.
+
+| Kontrollområde | Resultat i 2K |
+| --- | --- |
+| Personlig städvecka, fria rumsval, vila, datumbyte | Godkända logiktester. |
+| Lokalt sparande/ångring, gammal råversion, felaktiga data och lagringsfel vid städskrivning | Godkända isolerade tester; befintlig historik och okända fält bevarades. |
+| Intervall, senaste datum, rätt identitet och grupper | Godkända tester inkl. skottår, månadsslut, årsgräns och kalenderveckor; dagens gjorda uppgifter och ångring, tom väntelista. |
+| Reflektion, gamla/nya svar, historik och avslutning | Godkänd lagrings- och renderingslogik; äldre reflektionsdatum läses. Fynd om övrig historik nedan. |
+| Navigering och planerat rum på startsidan | Godkänd källkod och delad planeringslogik. Appägaren rapporterar 2J manuellt godkänt. |
+| Mobilanpassning och tillgänglighet | Responsiv CSS, inbyggda kontroller, etiketter, fokusåterställning och vissa live-regioner kontrollerade i kod. Ingen verklig layout-, tangentbords- eller skärmläsarverifiering i 2K. |
+| Synkning | Isolerade merge-, push/pull-besluts- och recoverybackup-test godkända för avsedda fall. Tre fel-/utloggningsfall reproducerade; se nedan. |
+| Gamla moduler | Laddningslista, utvalda modulreferenser och tidigare UI-mål granskade. Ingen fil avvecklad. |
+
+### Bekräftade fynd och risker
+
+Följande är befintliga brister/risker, inte ändringar i 2K. Godkänn separata avgränsade uppdrag före rättning.
+
+1. **Hög prioritet – utloggning när synkning redan pågår.** `push()` kan returnera undefined när syncing är sant. `signOut()` stoppar bara vissa uttryckliga resultat och kan fortsätta till `clearAppData()`. Isolerat test med osynkad syntetisk lokal data och pågående synkning bekräftade att den lokala nyckeln försvann. Det är inte verifierat att en verklig användare har förlorat data.
+2. **Hög prioritet – utloggning vid legacy recovery.** `push()` kan returnera legacy-recovery. Den statusen fångas inte av `signOut()`. Simulerat äldre konfliktfall bekräftade att lokal data rensades utan skapad recoverybackup eller ett bekräftat val av version. Vanlig konflikt blockerade däremot utloggning i test.
+3. **Hög prioritet – delvis misslyckad tillämpning av molnsnapshot.** `applySnapshot()` tar först bort befintliga appnycklar och skriver därefter nya värden. Vid simulerat kvotfel under skrivning försvann lokal städnyckel och sluthändelsen uteblev. Molnkopian behöver inte ha förlorats; den lokala kopian riskerar att bli ofullständig. Återställbar, verifierad applicering kräver separat granskning.
+4. **Historikvisning.** Aktiva historikmodulen begränsar genomföranden per rum, egna dagsuppgifter, osäkra registreringar och äldre fritext till 14 datum per grupp. Test med 20 sparade datum visade 14, utan radering. Reflektioner har inte denna gräns. Äldre fullständiga historikposter behöver kunna nås.
+5. **Historiska korrigeringar.** Aktiva historikvyn redigerar äldre/nya reflektioner, men saknar korrigering/ångring av tidigare dagars städkryss och borttagning av äldre fritextregistreringar. Detta behöver stämmas av mot regeln om att egna registreringar ska kunna tas bort. Dagens kryss och dagsuppgifter kan fortfarande ändras.
+6. **Kompatibilitetsmodul.** `cleaning-flex-log.js` laddas och startar en MutationObserver. Dess UI söker #cleaning, #cleanToday, #cleanSchedule och #cleanReflectionHistory, vilka saknas i index och den aktiva städmodulen. Utvalda andra relevanta moduler visade inga nya mål. Detta tyder på inaktiv äldre UI-logik och onödigt observerarbete. Full beroendekontroll innan avladdning; data i activityLog ska alltid bevaras.
+7. **Mobil/CSS.** Global regel för input, textarea och select anger width:100% och padding; mobilregeln anger min-height:48px även för input. Kryssrutor har inte en särskild regel i den granskade styles.css. Det kan ge stora kryssrutor eller trång text i flexrader. Detta är ett bekräftat källkodsfynd, inte ett uppmätt layoutfel.
+
+Dessutom finns följande kända begränsningar: osparad fritext kan behöva göras om vid datum- eller molnuppdatering; lagringen är inte atomärt låst mellan flikar; samtidiga ändringar i samma städnyckel är avsiktligt konfliktfall i nuvarande merge. Vid aktiv synkning eller konflikt bör användaren tills vidare inte logga ut eller tvinga fram ersättning av en version. Ingen test av dessa fel ska göras med skarpa registreringar.
+
+### Äldre moduler och ägarskap
+
+- `cleaning-monthly.js` och `cleaning-room-data.js` finns i repot men laddas inte i index.html. Den gamla rumdatamodulen har egen läsning/skrivning av städnyckeln och ska inte återaktiveras utan säker migreringsgranskning. Äldre månadsmodulen har en parallell historiktolkning. Bevara tills beroenden och eventuellt historiskt behov är kontrollerade.
+- `cleaning-flex-log.js` är fortfarande laddad enligt ovan. Aktiv historik ligger i `cleaning-reflection-history-edit.js`; dag/vecka i `my-day-summary.js`; månadsöversikten i `my-month.js`. Undvik dubbla skrivare och parallell historiklogik.
+- `inner-compass.js` lägger fortfarande in ett extra huvudkort vid initiering. `calm-navigation.js` flyttar/tar bort det genom en observer och den avsedda startsidan har fyra huvudkort. Detta är ett redan befintligt modulägarproblem, inte en ny femte fyrkant från 2J. Separat upprensning, inte ändring av kompassen i 2K.
+- `free-plus-preview.js` saknas i granskad kodträdslista; direktladdning i index är den faktiska startordningen. Gamla kommentarer och historiska dokument ska inte tas som källa för aktiva moduler.
+
+### Återstående manuella tester
+
+Genomför med ett särskilt testkonto och påhittade uppgifter, inte genom att riskera appägarens befintliga historik. Säkerhetsbristerna 1–3 ska åtgärdas eller hanteras efter granskarens uttryckliga beslut före destruktiva eller felprovocerande synktester.
+
+- Kontrollera den publicerade appens fyra huvudfyrkanter, startsidans planerade rum, alla fyra hemvägar, vilodag, flera rum och ändrat schema efter omladdning.
+- Kontrollera kryss/ångring och fokus vid flytt mellan intervallgrupper, egna uppgifter, historik med äldre data, nya/gamla reflektionssvar och automatisk fritextsparning. Kontrollera avslutning både med och utan städning, valfri återhämtning och direktvägen från Mitt hem.
+- Kontrollera vid 320–430 px och större mobil-/datorskärmar, zoom och stor text: inga avklippta rumsnamn, horisontell skroll eller oläsliga texter; tydliga tryckytor, kryssrutor, synligt tangentbordsfokus, logisk tabbordning och begriplig skärmläsaruppläsning av kontroller, grupper och status.
+- Verklig synkning: samma testkonto på mobil och dator. Spara en ändring på A, bekräfta synk, hämta på B och jämför; upprepa B → A för kryss/ångring, egna uppgifter, schema, intervall, reflektion och historik. Kontrollera att sparade veckor/månader bevaras. Testa offline/återanslutning och olika samtidiga ändringar först med kontrollerade säkerhetskopior och efter beslut om fynd 1–3. Bekräfta att konflikt pausar utan överskrivning, att återställning kan verifieras och att konton hålls isär. Kontrollera faktisk RLS i testmiljön.
+- Kontrollera direkt i Stripe-kassan att 79 kr fortfarande är aktuellt, utan köp. Separat blogglänk ska fungera.
+- Utgå från att simulerad synkning **inte** ersätter verklig synkning mellan två enheter. Slutligt tekniskt godkännande återstår hos granskaren; rekommendationen är att hantera dataskyddsfynden innan en bredare lansering.
+
+## Kommande utvecklingsområden – beslutade planeringsprinciper, ej implementerade
+
+### Min resa
+
+Frivilligt motivationssystem för hela appen i både GRATIS och PLUS. Det ska vara ett erbjudande, inte en skyldighet eller bedömning av användarens värde.
+
+Planerade regler enligt appägaren:
+- En aktiv dag innebär användning av någon av appens funktioner; även återhämtning räknas. En aktiv dag ger ett Malixcent.
+- Läsning av dagens blogginlägg på Malix.se kan ge ett extra Malixcent.
+- Första dagen uppmärksammas med en liten animation.
+- Brons efter sju dagar, silver efter 30 dagar och guld efter 90 dagar.
+- Diamant och tredje pallsteget efter sex månader, andra pallsteget efter nio månader, första pallsteget och en pokal efter ett år.
+- Permanent personligt prisskåp.
+- Tre fria återställningsliv varje kalendermånad. Ytterligare återställningar kostar sju Malixcent.
+- Oanvända liv och Malixcent nollställs vid månadsskiftet. Pågående streak och intjänade medaljer bevaras över månadsskiftet.
+- Malixcent har inget verkligt pengavärde.
+- Hela motivationssystemet ska kunna stängas av. Inga stressande påminnelser, köpta liv eller tävlingar mot andra.
+
+Detta är en framtidsplan, inte befintlig funktion eller beslutad teknisk lösning. Detaljer om vad som räknas som aktiv dag/bloggläsning, datumzoner, offlineanvändning, dubbletter, återställning, integritet och synkning ska granskas separat. Granska även upplevelsen av förlorade dagar, månadsskifte, animationer (inklusive minskad rörelse), och avstängning. Systemet måste respektera appens grundprincip om frivillighet och inte göra återhämtning, reflektion, grundfunktioner eller tillgång till egna data beroende av belöningar. Ingen implementation, spårning eller ny lagring i 2K.
+
+### GRATIS och PLUS
+
+Planeringsprinciper för framtida betalmodell:
+- Hela appen är tänkt att vara kostnadsfri under de första 14 dagarna.
+- Inga kortuppgifter eller automatiska betalningar under provperioden.
+- En fungerande gratisversion efter provperioden.
+- PLUS ska väcka nyfikenhet genom funktionernas faktiska nytta, inte genom upprepade säljtexter eller påhittade tillgängliga funktioner.
+- Tidigare registreringar och personliga inställningar ska bevaras.
+- Glöm inte dig själv och det framtida frivilliga Min resa ska finnas i både GRATIS och PLUS.
+- Slutlig funktionsuppdelning beslutas när hela appen är granskad.
+
+Regler för provperiod, behörigheter, betalning, övergång till GRATIS och långsiktig tillgång till egna data kräver separat beslut och granskning. Befintliga funktioner och rättigheter är oförändrade; detta dokument innebär inte att en ny 14-dagarsperiod, ny prisplan, betalspärr eller automatisk betalning redan finns.
+
+**2K avgränsning:** endast APP-STRUCTURE.md uppdateras. Ingen förändring av programkod, synkmotor, databas, betalmodell, modulernas laddning eller versionsparametrar. Invändningar och kvarstående manuella tester lämnas till granskaren före nästa utvecklingsområde.
 
 ## Compassion – kärnprincip
 
@@ -142,7 +290,7 @@ Om svaret är nej ska funktionen inte automatiskt läggas i compassiondelen.
 
 ## Upprensning genomförd
 
-- `free-plus-preview.js` är en deterministisk bootstrap och bygger inget eget UI.
+- Äldre bootstrap via `free-plus-preview.js` har ersatts av direktladdning i `index.html`; den gamla filen finns inte längre i den granskade kodversionen.
 - `smart-kitchen.js` är ensam ägare av PLUS-lager, varumatchning och lagerminskning.
 - `meal-stock-bridge.js` använder kökets publika API i stället för att definiera en parallell lagerfunktion.
 - Den dubbla `meal-kitchen-sync.js` är borttagen.
@@ -157,9 +305,9 @@ Om svaret är nej ska funktionen inte automatiskt läggas i compassiondelen.
 - De gamla och oanvända filerna `oil-stock-fix.js`, `bread-unit-fix.js`, `natural-food-units.js`, `cook-from-kitchen.js`, `delete-meals.js`, `evening-same-as-breakfast.js`, `meal-dedupe.js` och `meal-shortcuts.js` är borttagna.
 - De små receptfilerna `taco-recipe.js`, `tomato-sauce-addon.js`, `chalaw-rice-addon.js`, `popup-bread-recipe.js`, `pasta-and-leftovers-recipes.js` och `pancake-oven-omelette-recipes.js` är samlade i `recipes-malix.js` och därefter borttagna.
 - `my-day-summary.js` översätter nu interna id:n för dagens egna städuppgifter till den text användaren faktiskt skrev.
-- Bootstrapen laddar en grupperad lista av aktiva moduler: synkning, recept/kök, matlogg, hem/historik, huvudnavigation och undervyer.
+- `index.html` laddar de aktiva modulerna direkt. Kontrollera laddningsordning och faktiska versionsparametrar där, inte i äldre bootstrapkommentarer.
 - Den dubbla bottennavigationen `tab-navigation.js`, `dashboard-cleanup.js`, `evening-reflection.js` och den gamla `my-time.js`-platshållaren är sedan tidigare borttagna.
 
 ## Nästa möjliga städpass
 
-Nästa större städning bör göras separat efter fortsatt användning. Kandidater är att konsolidera äldre receptsamlingar (`recipes-extra.js` och `recipes-more.js`) och att byta det historiska filnamnet `free-plus-preview.js` till ett tydligare bootstrap-namn. Båda påverkar många beroenden och ska därför inte blandas ihop med vardagliga funktionsändringar.
+Nästa större upprensning bör göras separat efter fortsatt användning. Äldre receptsamlingar och modulberoenden behöver inventeras före eventuell konsolidering. Slutgranskningen av Mitt hem nedan identifierar särskilda kandidater för avveckling; ta inte bort dem utan godkännande och kontroll av äldre data.
