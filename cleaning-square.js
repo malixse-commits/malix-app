@@ -130,7 +130,7 @@
    document.dispatchEvent(new CustomEvent('malix-cleaning-changed'));
   }
  }
- window.malixCleaningData=Object.freeze({read:load,save,raw,describeCompletion,takeawayLines,hasLegacyReflection,hasReflectionContent,takeawayFields,bindTakeaways});
+ window.malixCleaningData=Object.freeze({read:load,save,raw,describeCompletion,takeawayLines,hasLegacyReflection,hasReflectionContent,takeawayFields,bindTakeaways,plannedToday});
  const esc=v=>String(v||'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
  const norm=v=>String(v||'').trim().toLocaleLowerCase('sv-SE').replace(/\s+/g,' ');
  const uniqueTasks=a=>{const seen=new Set();return (a||[]).map(x=>String(x||'').trim()).filter(x=>x&&!seen.has(norm(x))&&seen.add(norm(x)))};
@@ -264,6 +264,8 @@
  function roomKeyFor(s,room){if(s.rooms[room])return room;if(/dusch|tvätt|torkrum/i.test(String(room||''))){const match=Object.keys(s.rooms).find(name=>/dusch|tvätt|torkrum/i.test(name));if(match)return match}return room}
  function todayInfo(){const s=state(),now=new Date(),key=dateKey(now),planned=s.schedule[now.getDay()]||'Vila / valfritt',room=roomKeyFor(s,planned);s.done[key]=s.done[key]||{};s.dailyTasks[key]=s.dailyTasks[key]||[];return{s,now,key,room,data:s.rooms[room]||{tasks:[],priority:[]}}}
 
+ // Samma plan som dagens städlista, utan skrivning eller ändring av valt rum.
+ function plannedToday(){const {key,room}=todayInfo();return{key,room,isRest:room==='Vila / valfritt'}}
  function takeawayFields(r={}){
   const v=r.takeawaysV1||{},choices=v.choices||[];
   return `<div data-clean-takeaways><p class="note">Du kan välja flera alternativ, eller inget alls.</p>${takeawayChoices.map(([id,label])=>`<label style="display:flex;align-items:flex-start;gap:10px;min-height:44px;margin:6px 0"><input type="checkbox" data-clean-takeaway="${id}" ${choices.includes(id)?'checked':''}><span>${esc(label)}</span></label>`).join('')}<div data-clean-takeaway-other ${choices.includes('other')?'':'hidden'}><label>Egna ord (frivilligt)<textarea data-clean-takeaway-text rows="3" style="width:100%">${esc(v.otherText||'')}</textarea></label><p class="note">Texten sparas när du lämnar fältet. Avmarkera Något annat för att ta bort texten.</p></div><p data-clean-takeaway-status class="note" role="status"></p></div>`;
