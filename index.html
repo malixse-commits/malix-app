@@ -3,7 +3,7 @@
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f7f5ef"><title>En sak i taget – Mat</title><link rel="stylesheet" href="styles.css"></head>
 <body>
 <header class="app-header"><div><p class="eyebrow">Malix</p><h1>En sak i taget</h1><p class="subtitle">En plattform för vardagen – en sak i taget.</p></div><button id="homeButton" class="secondary" type="button">Hem</button></header>
-<main>
+<main hidden inert aria-hidden="true">
 <section id="home" class="view active-view">
 <div class="hero-card"><p class="eyebrow">Mat</p><h2>Vad behöver du hjälp med just nu?</h2><p>Matdagbok, recept, rester och vardagskunskap samlat på ett ställe.</p></div>
 <section class="panel dashboard-panel"><div class="dashboard-heading"><div><p class="eyebrow">Idag</p><h2>🌞 Dagens översikt</h2><p id="todayDateLabel" class="subtitle"></p></div><button id="dayLockButton" class="secondary" type="button">🔒 Lås dagen</button></div><p id="dayLockStatus" class="status"></p><div id="mealStatus" class="meal-status-grid"></div><div class="dashboard-grid"><article class="summary-card"><span>🥩 Protein</span><strong id="proteinSummary">–</strong></article><article class="summary-card"><span>🥬 Fiber</span><strong id="fiberSummary">–</strong></article><article class="summary-card"><span>🥦 Frukt & grönt</span><strong id="produceSummary">–</strong></article><article class="summary-card"><span>🌈 Växtvariation</span><strong id="plantSummary">–</strong></article><article class="summary-card"><span>⚡ Energi</span><strong id="energySummary">Beräknas från det du loggar</strong></article><article class="summary-card"><span>💊 Vitaminer & mineraler</span><strong id="vitaminSummary">Beräknas från det du loggar</strong></article></div><div id="dailyFoodNote" class="note"></div></section>
@@ -23,7 +23,7 @@
 <script src="ingredient-catalog.js?v=20261005-1258"></script>
 <script src="recipe-bank.js?v=20260921-1009"></script>
 <script src="recipe-legacy-adapter.js?v=20261004-0800"></script>
-<script src="app.js?v=20261002-1254"></script>
+<script src="app.js?v=20261210-2k1a"></script>
 <script src="user-recipes.js?v=20261107-1400"></script>
 <script src="diary.js?v=20261003-1110"></script>
 <script src="nutrition-summary.js?v=20260906-1715"></script>
@@ -38,17 +38,17 @@
 <script src="sleep-care.js?v=20260906-1715"></script>
 <script src="cleaning-square.js?v=20261210-2j"></script>
 <script src="my-time-mobile.js?v=20260906-1715"></script>
-<script src="my-day-summary.js?v=20261210-2h"></script>
+<script src="my-day-summary.js?v=20261210-2k1a"></script>
 <script src="inner-compass.js?v=20260924-0744"></script>
 <script src="my-month.js?v=20260928-0745"></script>
 <script src="calm-ready.js?v=20260926-0619"></script>
 <script src="cloud-config.js?v=20260906-1715"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="cloud-sync.js?v=20261210-2k1"></script>
+<script src="cloud-sync.js?v=20261210-2k1a"></script>
 <script src="recipe-catalog.js?v=20260906-1715"></script>
 <script src="recipe-category-dessert.js?v=20260906-1715"></script>
 <script src="smart-kitchen.js?v=20261005-1025"></script>
-<script src="kitchen-item-cleanup.js?v=20260906-1715"></script>
+<script src="kitchen-item-cleanup.js?v=20261210-2k1a"></script>
 <script src="fridge-check-routine.js?v=20260906-1715"></script>
 <script src="smart-week-plan.js?v=20260906-1715"></script>
 <script src="recipe-serving-suggestions.js?v=20260922-1900"></script>

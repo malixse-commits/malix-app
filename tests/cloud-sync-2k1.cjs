@@ -2,7 +2,7 @@
 // No network, Supabase or real user data. Account-panel/status and hash test seams are substituted.
 const fs=require('node:fs');
 const path=require('node:path');
-const suite=async function suite(source){
+const suite=async function suite(source,daySource,appSource,kitchenSource,indexSource){
  const k="malix-cleaning-square-v2",w="malix-water-v1",t="malix-my-time-v1",META="malix-cloud-meta-v2",OWNER="malixLocalOwnerV1",J="malixSnapshotJournalV1",OLD="malixRecoveryBackupV1",FLAG="malix-explicit-logout-v1",bk=id=>OLD+":"+encodeURIComponent(id);
  const A={id:"synthetic-A",email:"a@example.invalid"},B={id:"synthetic-B",email:"b@example.invalid"},before={[k]:'{"done":{"2026-12-10":{"Kök::Bord":true}},"unknown":{"keep":true}}',[w]:'{"2026-12-10":1}',[t]:'[]'},after={[k]:'{"done":{"2026-12-10":{"Sovrum::Bädda":true}}}',[w]:'{"2026-12-10":2}',"malix-test-new":'{"value":3}'};
  const clone=x=>JSON.parse(JSON.stringify(x)),same=(a,b)=>JSON.stringify(Object.entries(a||{}).sort(([x],[y])=>x.localeCompare(y)))===JSON.stringify(Object.entries(b||{}).sort(([x],[y])=>x.localeCompare(y))),rejects=async fn=>{try{await fn();return false}catch{return true}};
@@ -112,6 +112,187 @@ const suite=async function suite(source){
  await test("72 verified owner can work locally when cloud is unavailable",async()=>{setup(before,{user:null,init:true});netError=true;await api.init();return open()&&keep(before)&&m.get(OWNER)===A.id&&api.flags().user.id===A.id&&status.includes("Molnet kunde inte verifieras")});
  await test("73 incomplete journal remains gated even for authenticated owner",async()=>{setup(before,{user:null,init:true});setJournal();m.set(k,after[k]);fail=(op,key,v)=>op==="set"&&key===k&&v===before[k];await api.init();return locked()&&has(J)&&same(journal().before,before)&&!api.flags().user});
  await test("74 wrong account cannot fall back to local use even when offline",async()=>{setup(before,{user:null,session:B,init:true});netError=true;await api.init();return locked()&&keep(before)&&!api.flags().user&&reads===0});
+
+ // 2K.1a: actual day module, old form's actual submit listener and kitchen startup code.
+ // The minimal DOM holds rendered HTML and invokes real registered callbacks; it is not a browser.
+ const LEGACY='en-sak-i-taget-mat-reflections',DAY='malix-my-day-v1',KITCHEN='malix-smart-kitchen-v1',DATE='2026-12-10',legacyRaw=JSON.stringify([{date:DATE+'T12:00:00Z',good:'PRIVATE-LEGACY-A',different:'LEGACY-PRIVATE-DIFFERENT',keep:'LEGACY-PRIVATE-KEEP'}]),timeRaw=JSON.stringify([{type:'reflection',date:DATE,localDate:DATE,text:'OWN-TIME-A'}]),kitchenRaw=JSON.stringify({stock:[{id:'one',item:'2 dl havregryn'}],shopping:[{id:'two',item:'1 kg äpplen'}],unknown:'keep'});
+ class FixedDate extends Date{constructor(...a){super(...(a.length?a:[DATE+'T12:00:00Z']))}}
+ const sourceWith=(v,key,value)=>({...v,[key]:value});
+ let nodes,submitHandler;
+ function loadDay(){
+  nodes=new Map();
+  function node(id){if(!nodes.has(id))nodes.set(id,{id,innerHTML:'',textContent:'',value:'',addEventListener(k,f){this[k]=f},querySelectorAll:()=>[]});return nodes.get(id)}
+  const origQuery=doc.querySelector;
+  doc.querySelector=sel=>sel==='main'||sel==='#malixAuthGate'?origQuery(sel):sel.startsWith('#')?node(sel.slice(1)):null;
+  window.scrollTo=()=>{};
+  new Function('window','document','localStorage','Date','setTimeout',daySource)(window,doc,ls,FixedDate,()=>1);
+  return nodes;
+ }
+ function loadFoodForm(){
+  const line=appSource.split('\n').find(x=>x.startsWith("$('#dailyReflection')?.addEventListener"));
+  if(!line)throw Error('Actual food form handler not found');
+  const st=nodes.get('reflectionSaved')||{textContent:''};nodes.set('reflectionSaved',st);
+  const form={addEventListener(k,f){if(k==='submit')submitHandler=f}};
+  const $=sel=>sel==='#dailyReflection'?form:sel==='#reflectionSaved'?st:null;
+  class FakeFormData{constructor(form){this.values=form.values}entries(){return Object.entries(this.values)[Symbol.iterator]()}}
+  new Function('$','window','FormData',line)($,window,FakeFormData);
+ }
+ function submitFood(values={good:'NEW-OWN',different:'Ny tanke',keep:'Behåll'}){
+  submitHandler({preventDefault(){},currentTarget:{values}});
+  return nodes.get('reflectionSaved').textContent;
+ }
+ function loadKitchen(){new Function('window','document','localStorage','setTimeout','console',kitchenSource)(window,doc,ls,fn=>{fn();return 1},{warn(){}})}
+ const dayText=()=>nodes.get('reflectionDay').innerHTML;
+ const ref=()=>JSON.parse(m.get(DAY)||'{}');
+ const event=(type)=>doc.dispatchEvent(new CE(type));
+ const readyEvents=()=>events.filter(x=>x==='malix-account-data-ready').length;
+ const noneLegacy=()=>!dayText().includes('PRIVATE-LEGACY')&&!dayText().includes('LEGACY-PRIVATE')&&!JSON.stringify(raw()).includes('PRIVATE-LEGACY')&&!JSON.stringify(remote?.state||{}).includes('PRIVATE-LEGACY')&&m.get(LEGACY)===legacyRaw;
+ await test("75 original key has no reader/writer in actual reflection modules; main starts hidden",()=>!daySource.includes(LEGACY)&&!appSource.includes(LEGACY)&&indexSource.includes('<main hidden inert aria-hidden="true">'));
+ await test("76 before cloud startup, actual day init performs no reads of legacy or writes",()=>{
+  setup({...before,[LEGACY]:legacyRaw,[t]:timeRaw},{user:null,init:true});
+  delete window.malixAccountDataReady;const og=ls.getItem.bind(ls),access=[];
+  ls.getItem=key=>{access.push(key);return og(key)};
+  loadDay();loadFoodForm();const result=submitFood();
+  return !has(DAY)&&!access.includes(LEGACY)&&!access.includes(t)&&!dayText().includes('OWN-TIME')&&m.get(LEGACY)===legacyRaw&&!result.includes('✓');
+ });
+ await test("77 known account owner cannot automatically claim unowned legacy food reflection",async()=>{
+  setup({...before,[LEGACY]:legacyRaw},{user:null,init:true});loadDay();loadFoodForm();await api.init();
+  return open()&&window.malixAccountDataReady()&&!has(DAY)&&noneLegacy()&&readyEvents()===1;
+ });
+ await test("78 new account can start with unknown legacy bytes on browser without inheriting them",async()=>{
+  setup({[LEGACY]:legacyRaw},{owner:null,user:null,session:B,remote:null,init:true});loadDay();await api.init();
+  return open()&&m.get(OWNER)===B.id&&keep({})&&noneLegacy()&&remote===null;
+ });
+ await test("79 legacy reads masked and writes/removals rejected, raw bytes unchanged",async()=>{
+  setup({...before,[LEGACY]:legacyRaw},{user:null,init:true});loadDay();await api.init();
+  return ls.getItem(LEGACY)===null&&await rejects(()=>ls.setItem(LEGACY,'[]'))&&await rejects(()=>ls.removeItem(LEGACY))&&noneLegacy();
+ });
+ await test("80 actual food submit writes canonical day, preserves diary, need, metadata and previous dates",async()=>{
+  const existing={[DATE]:{diary:'OLD-OWN-DIARY',need:'OLD-OWN-NEED',unknown:{keep:true}},'2026-12-09':{good:'OLDER-OWN'}};
+  const v={...before,[DAY]:JSON.stringify(existing)},all={...v,[LEGACY]:legacyRaw};
+  setup(all,{user:null,remote:{state:v,updated_at:'t1'},init:true});loadDay();loadFoodForm();await api.init();
+  const status=submitFood({good:' NEW-OWN ',different:'Different',keep:'Keep'});
+  const data=ref(),d=data[DATE];
+  if(!status.includes('✓')||d.good!=='NEW-OWN'||d.diary!==existing[DATE].diary||d.need!==existing[DATE].need||d.unknown?.keep!==true||data['2026-12-09'].good!=='OLDER-OWN'||!noneLegacy())return false;
+  return await api.push()==='pushed'&&JSON.parse(remote.state[DAY])[DATE].good==='NEW-OWN'&&!Object.hasOwn(remote.state,LEGACY);
+ });
+ await test("81 explicit food submit before account verification is blocked honestly",()=>{
+  setup({...before,[LEGACY]:legacyRaw},{user:null,init:true});loadDay();loadFoodForm();
+  const status=submitFood();return !status.includes('✓')&&!has(DAY)&&noneLegacy();
+ });
+ await test("82 malformed canonical raw values preserved, no false success",async()=>{
+  for(const rawDay of ['{broken','[]','null',JSON.stringify({[DATE]:null})]){
+   const v={...before,[DAY]:rawDay};setup({...v,[LEGACY]:legacyRaw},{user:null,remote:{state:v,updated_at:'t1'},init:true});loadDay();loadFoodForm();await api.init();
+   if(submitFood().includes('✓')||m.get(DAY)!==rawDay||!noneLegacy())return false;
+  }return true;
+ });
+ await test("83 both day lock types prevent food form changes",async()=>{
+  for(const key of ['malix-food-day-locks-v1','malix-time-day-locks-v1']){
+   const v={...before,[key]:JSON.stringify({[DATE]:true})};setup({...v,[LEGACY]:legacyRaw},{user:null,remote:{state:v,updated_at:'t1'},init:true});loadDay();loadFoodForm();await api.init();
+   if(submitFood().includes('✓')||has(DAY)||m.get(key)!==v[key]||!noneLegacy())return false;
+  }return true;
+ });
+ await test("84 food submit quota error does not report success or change original",async()=>{
+  const v={...before,[DAY]:JSON.stringify({[DATE]:{good:'KEEP-OLD'}})};setup({...v,[LEGACY]:legacyRaw},{user:null,remote:{state:v,updated_at:'t1'},init:true});loadDay();loadFoodForm();await api.init();fail=(op,key)=>op==='set'&&key===DAY;
+  return !submitFood().includes('✓')&&m.get(DAY)===v[DAY]&&noneLegacy();
+ });
+ await test("85 actual time migration waits until auth, first sync and base are verified",async()=>{
+  const v={...before,[t]:timeRaw};setup({...v,[LEGACY]:legacyRaw},{user:null,remote:{state:v,updated_at:'t1'},init:true});loadDay();let checked=false;
+  onSelect=async()=>{checked=!has(DAY)&&!window.malixAccountDataReady(true)&&!dayText().includes('OWN-TIME-A')&&main.hidden&&main.inert};
+  await api.init();return checked&&open()&&ref()[DATE]?.diary==='OWN-TIME-A'&&ref()[DATE].migrated===true&&dayText().includes('OWN-TIME-A')&&noneLegacy()&&readyEvents()===1;
+ });
+ await test("86 time migration after first pull uses fetched owned data, not old local or unknown legacy",async()=>{
+  const remoteTime=JSON.stringify([{type:'reflection',localDate:DATE,text:'OWN-REMOTE-TIME'}]),v={...before,[t]:remoteTime};
+  setup({[LEGACY]:legacyRaw},{owner:null,user:null,remote:{state:v,updated_at:'t2'},init:true});loadDay();await api.init();
+  return ref()[DATE]?.diary==='OWN-REMOTE-TIME'&&dayText().includes('OWN-REMOTE-TIME')&&noneLegacy()&&api.baseMeta()?.lastSeenRemoteAt==='t2';
+ });
+ await test("87 existing canonical day never overwritten by time migration",async()=>{
+  const d=JSON.stringify({[DATE]:{diary:'CANONICAL',unknown:'keep'}}),v={...before,[t]:timeRaw,[DAY]:d};
+  setup({...v,[LEGACY]:legacyRaw},{user:null,remote:{state:v,updated_at:'t1'},init:true});loadDay();await api.init();
+  return m.get(DAY)===d&&dayText().includes('CANONICAL')&&!dayText().includes('OWN-TIME-A')&&noneLegacy();
+ });
+ await test("88 conflict blocks startup time migration and kitchen cleanup",async()=>{
+  const v={...before,[t]:timeRaw,[KITCHEN]:kitchenRaw};setup({...v,[LEGACY]:legacyRaw},{user:null,remote:{state:{...v,[k]:'{"otherDevice":true}'},updated_at:'t2'},init:true});
+  loadDay();loadKitchen();await api.init();
+  return open()&&api.flags().conflictStatus&&!window.malixAccountDataReady(true)&&!has(DAY)&&m.get(KITCHEN)===kitchenRaw&&noneLegacy();
+ });
+ await test("89 later cloud pull migrates time only after base saved; no writes while applying",async()=>{
+  setup({...before,[LEGACY]:legacyRaw},{user:null,init:true});loadDay();await api.init();
+  remote={state:{...before,[t]:timeRaw},updated_at:'t2'};let during=false;
+  doc.addEventListener('malix-cloud-updated',()=>{during=!has(DAY)&&!window.malixAccountDataReady(true)});
+  const res=await api.pull(true);return res==='remote'&&during&&ref()[DATE]?.diary==='OWN-TIME-A'&&api.baseMeta()?.lastSeenRemoteAt==='t2'&&noneLegacy()&&readyEvents()===2;
+ });
+ await test("90 verified owner can save a new food reflection offline without importing legacy",async()=>{
+  setup({...before,[LEGACY]:legacyRaw},{user:null,init:true});loadDay();loadFoodForm();netError=true;await api.init();
+  return open()&&submitFood().includes('✓')&&ref()[DATE]?.good==='NEW-OWN'&&noneLegacy()&&api.flags().pendingLocal;
+ });
+ await test("91 kitchen startup waits for account and first sync; actual normalization is preserved",async()=>{
+  const v={...before,[KITCHEN]:kitchenRaw};setup({...v,[LEGACY]:legacyRaw},{user:null,remote:{state:v,updated_at:'t1'},init:true});loadKitchen();if(m.get(KITCHEN)!==kitchenRaw)return false;
+  let untouchedDuringRead=false;onSelect=async()=>{untouchedDuringRead=m.get(KITCHEN)===kitchenRaw&&!window.malixAccountDataReady(true)};await api.init();
+  const q=JSON.parse(m.get(KITCHEN));return untouchedDuringRead&&q.stock[0].item==='havregryn'&&q.shopping[0].item==='äpplen'&&q.unknown==='keep'&&api.flags().pendingLocal&&m.get(LEGACY)===legacyRaw;
+ });
+ await test("92 kitchen quota failure does not latch busy; later safe event retries",async()=>{
+  const v={...before,[KITCHEN]:kitchenRaw};setup({...v,[LEGACY]:legacyRaw},{user:null,remote:{state:v,updated_at:'t1'},init:true});loadKitchen();fail=(op,key)=>op==='set'&&key===KITCHEN;await api.init();
+  if(m.get(KITCHEN)!==kitchenRaw)return false;fail=null;event('malix-account-data-ready');return JSON.parse(m.get(KITCHEN)).stock[0].item==='havregryn';
+ });
+ await test("93 automatic cleanup does not write during sync or after unexpected signout",async()=>{
+  setup({...before,[LEGACY]:legacyRaw},{user:null,init:true});loadKitchen();await api.init();m.set(KITCHEN,kitchenRaw);api.setBusy(true);event('malix-smart-kitchen-updated');if(m.get(KITCHEN)!==kitchenRaw)return false;
+  api.setBusy(false);api.handleAuthEvent('SIGNED_OUT',null);event('malix-account-data-ready');return m.get(KITCHEN)===kitchenRaw&&main.hidden&&main.inert;
+ });
+ await test("94 time migration quota failure preserves old source and retries after a safe event",async()=>{
+  const v={...before,[t]:timeRaw};setup({...v,[LEGACY]:legacyRaw},{user:null,remote:{state:v,updated_at:'t1'},init:true});loadDay();fail=(op,key)=>op==='set'&&key===DAY;await api.init();
+  if(has(DAY)||m.get(t)!==timeRaw||!dayText().includes('Äldre tidsreflektion'))return false;fail=null;event('malix-account-data-ready');return ref()[DATE]?.diary==='OWN-TIME-A'&&noneLegacy();
+ });
+ await test("95 wrong account blocked before any migration even with its own remote available",async()=>{
+  const v={...before,[t]:timeRaw,[KITCHEN]:kitchenRaw};setup({...v,[LEGACY]:legacyRaw},{user:null,session:B,remote:{state:{},updated_at:'t2'},init:true});loadDay();loadKitchen();await api.init();
+  return main.hidden&&main.inert&&!has(DAY)&&m.get(KITCHEN)===kitchenRaw&&m.get(OWNER)===A.id&&reads===0&&noneLegacy();
+ });
+ await test("96 missing cloud client fails closed, no visible data or automatic writes",async()=>{
+  const v={...before,[t]:timeRaw,[KITCHEN]:kitchenRaw};setup({...v,[LEGACY]:legacyRaw},{user:null,init:true});loadDay();loadKitchen();delete window.supabase;await api.init();
+  return main.hidden&&main.inert&&!has(DAY)&&m.get(KITCHEN)===kitchenRaw&&noneLegacy()&&await rejects(()=>ls.setItem(DAY,'{}'));
+ });
+ await test("97 regular no-op push does not re-render day via repeated ready event",async()=>{
+  setup({...before,[LEGACY]:legacyRaw},{user:null,init:true});loadDay();await api.init();const n=readyEvents();return await api.push()==='none'&&readyEvents()===n&&noneLegacy();
+ });
+ await test("98 week snapshot not constructed before authenticated readiness",async()=>{
+  setup({...before,[LEGACY]:legacyRaw},{user:null,init:true});loadDay();
+  return await rejects(()=>window.malixWeekSnapshotBuilder.buildWeekSnapshot(DATE))&&!has(DAY)&&noneLegacy();
+ });
+ await test("99 malformed legacy raw preserved exactly, never parsed as day data",async()=>{
+  const invalid='{not-json';setup({...before,[LEGACY]:invalid},{user:null,init:true});loadDay();await api.init();return open()&&!has(DAY)&&m.get(LEGACY)===invalid&&ls.getItem(LEGACY)===null;
+ });
+ await test("100 two-account sync flows in mock: A signs out, B signs in, both save own day, A returns",async()=>{
+  setup({...before,[LEGACY]:legacyRaw},{user:null,init:true});loadDay();loadFoodForm();await api.init();
+  if(!submitFood({good:'OWN-A-REF',different:'A',keep:'A'}).includes('✓'))return false;
+  if(await api.signOut()!=='logged-out'||!keep({})||m.get(LEGACY)!==legacyRaw||!main.hidden||reloads!==1)return false;
+  const remoteA=clone(remote),remaining=Object.fromEntries(m);
+  setup(remaining,{owner:null,user:null,session:B,remote:null});loadDay();loadFoodForm();api.wire();await api.signIn('synthetic-B','synthetic');
+  if(!open()||m.get(OWNER)!==B.id||has(DAY)||dayText().includes('OWN-A-REF')||!noneLegacy())return false;
+  if(!submitFood({good:'OWN-B-REF',different:'B',keep:'B'}).includes('✓')||await api.signOut()!=='logged-out')return false;
+  const remoteB=clone(remote),remainingB=Object.fromEntries(m);
+  if(JSON.parse(remoteA.state[DAY])[DATE].good!=='OWN-A-REF'||JSON.parse(remoteB.state[DAY])[DATE].good!=='OWN-B-REF'||JSON.stringify(remoteB.state).includes('OWN-A-REF')||Object.hasOwn(remoteA.state,LEGACY)||Object.hasOwn(remoteB.state,LEGACY))return false;
+  setup(remainingB,{owner:null,user:null,session:A,remote:remoteA});loadDay();api.wire();await api.signIn('synthetic-A','synthetic');
+  return open()&&dayText().includes('OWN-A-REF')&&!dayText().includes('OWN-B-REF')&&noneLegacy()&&m.get(OWNER)===A.id;
+ });
+ await test("101 old time migration remains available if food form saved during busy sync",async()=>{
+  setup({...before,[LEGACY]:legacyRaw},{user:null,init:true});loadDay();loadFoodForm();await api.init();m.set(t,timeRaw);api.setBusy(true);
+  return submitFood().includes('✓')&&ref()[DATE]?.diary==='OWN-TIME-A'&&ref()[DATE]?.good==='NEW-OWN'&&noneLegacy();
+ });
+ await test("102 session interruption before auth-ready never migrates or shows old entries",async()=>{
+  const v={...before,[t]:timeRaw,[KITCHEN]:kitchenRaw};setup({...v,[LEGACY]:legacyRaw},{user:null,remote:{state:v,updated_at:'t1'},init:true});loadDay();loadKitchen();
+  onSelect=async()=>{session={user:B};api.handleAuthEvent('SIGNED_IN',session)};
+  await api.init();return main.hidden&&main.inert&&!has(DAY)&&m.get(KITCHEN)===kitchenRaw&&noneLegacy()&&!window.malixAccountDataReady();
+ });
+ await test("103 new canonical food reflection cannot leak through stale account callback",async()=>{
+  setup({...before,[LEGACY]:legacyRaw},{user:null,init:true});loadDay();loadFoodForm();await api.init();session={user:B};api.handleAuthEvent('SIGNED_IN',session);
+  return !submitFood().includes('✓')&&!has(DAY)&&main.hidden&&noneLegacy();
+ });
+ await test("104 valid future auth ready signal does not include legacy in snapshot",async()=>{
+  setup({...before,[LEGACY]:legacyRaw},{user:null,init:true});loadDay();let ready=false;
+  doc.addEventListener('malix-account-data-ready',()=>{ready=window.malixAccountDataReady(true)&&!Object.hasOwn(api.snapshot(),LEGACY)});
+  await api.init();return ready&&noneLegacy();
+ });
  return results;
 };
-suite(fs.readFileSync(path.join(__dirname,'..','cloud-sync.js'),'utf8')).then(results=>{for(const t of results)console.log((t.pass?'PASS ':'FAIL ')+t.id+(t.error?' '+t.error:''));console.log(results.filter(t=>t.pass).length+'/'+results.length);if(results.some(t=>!t.pass))process.exitCode=1;}).catch(error=>{console.error(error);process.exitCode=1;});
+const root=path.join(__dirname,'..'),read=name=>fs.readFileSync(path.join(root,name),'utf8');
+suite(read('cloud-sync.js'),read('my-day-summary.js'),read('app.js'),read('kitchen-item-cleanup.js'),read('index.html')).then(results=>{for(const t of results)console.log((t.pass?'PASS ':'FAIL ')+t.id+(t.error?' '+t.error:''));console.log(results.filter(t=>t.pass).length+'/'+results.length);if(results.some(t=>!t.pass))process.exitCode=1;}).catch(error=>{console.error(error);process.exitCode=1;});
