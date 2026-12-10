@@ -1,15 +1,16 @@
 (()=>{
-  const PREFIX='malix-', META='malix-cloud-meta-v2', LOGOUT_FLAG='malix-explicit-logout-v1', RECOVERY_BACKUP='malixRecoveryBackupV1', CONFIG=window.MALIX_CLOUD||{};
+  const PREFIX='malix-', META='malix-cloud-meta-v2', LOGOUT_FLAG='malix-explicit-logout-v1', RECOVERY_BACKUP='malixRecoveryBackupV1', OWNER='malixLocalOwnerV1', JOURNAL='malixSnapshotJournalV1', CONFIG=window.MALIX_CLOUD||{};
   const isAppKey=k=>String(k).startsWith(PREFIX)&&!String(k).startsWith('malix-cloud-meta')&&String(k)!==LOGOUT_FLAG;
   const esc=s=>String(s||'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot',"'":'&#39;'}[m]));
   const CONFLICT_STATUS='Synkningen är pausad eftersom uppgifterna på den här enheten skiljer sig från molnet. Inga uppgifter har skrivits över.';
   let client=null,user=null,syncTimer=null,applying=false,syncing=false,pendingLocal=false,localGeneration=0,conflictStatus=false,recoveryMode=false,legacyRecoveryState=null,legacyRecoveryBusy=false;
+  let logoutInProgress=false,logoutAuthStarted=false,authBusy=false,authInterrupted=false,authRecoverySeen=false,syncOwner=null,reloadRequired=false;
   let authReady=false,entitlementGeneration=0,entitlementTimer=null,entitlementChecking=false,entitlementRerun=false;
   const entitlementSnapshot=(status='checking',isPlus=false,error=null)=>Object.freeze({authReady,status,isPlus:!!isPlus,error:error==null?null:String(error)});
   function publishEntitlement(status,isPlus=false,error=null){const next=entitlementSnapshot(status,isPlus,error),current=window.malixEntitlement;if(current&&current.authReady===next.authReady&&current.status===next.status&&current.isPlus===next.isPlus&&current.error===next.error)return current;window.malixEntitlement=next;document.dispatchEvent(new CustomEvent('malix-entitlement-changed',{detail:next}));return next}
   function invalidateEntitlement(){entitlementGeneration++;if(entitlementTimer!==null){clearTimeout(entitlementTimer);entitlementTimer=null}entitlementRerun=false}
   function scheduleEntitlementCheck(){if(!authReady)return;if(entitlementChecking){entitlementRerun=true;return}if(entitlementTimer!==null)return;entitlementTimer=setTimeout(()=>{entitlementTimer=null;checkPlus().catch(console.error)},0)}
-  function setCurrentUser(next){const nextUser=next||null,previousId=user?.id||null,nextId=nextUser?.id||null;if(previousId!==nextId)invalidateEntitlement();user=nextUser;if(!authReady){publishEntitlement('checking',false,null);return}if(!user){publishEntitlement('free',false,null);return}publishEntitlement('checking',false,null);scheduleEntitlementCheck()}
+  function setCurrentUser(next){const nextUser=next||null,previousId=user?.id||null,nextId=nextUser?.id||null;if(previousId!==nextId){invalidateEntitlement();localGeneration++;clearTimeout(syncTimer);pendingLocal=false;legacyRecoveryState=null;conflictStatus=false;}user=nextUser;if(!authReady){publishEntitlement('checking',false,null);return}if(!user){publishEntitlement('free',false,null);return}publishEntitlement('checking',false,null);scheduleEntitlementCheck()}
   function setAuthReady(){if(authReady)return;authReady=true;if(!user)publishEntitlement('free',false,null);else{publishEntitlement('checking',false,null);scheduleEntitlementCheck()}}
   async function checkPlus(){if(!authReady){publishEntitlement('checking',false,null);return'checking'}if(!user){publishEntitlement('free',false,null);return'free'}if(!client){publishEntitlement('error',false,'Supabase-klienten är inte tillgänglig.');return'error'}if(entitlementChecking){entitlementRerun=true;return'checking'}const generation=entitlementGeneration,userId=user.id;entitlementChecking=true;publishEntitlement('checking',false,null);try{const {data,error}=await client.from('user_plus_entitlements').select('user_id').eq('user_id',userId).maybeSingle();if(generation!==entitlementGeneration||user?.id!==userId||!authReady)return'stale';if(error)throw error;const isPlus=!!data;publishEntitlement(isPlus?'plus':'free',isPlus,null);return isPlus?'plus':'free'}catch(error){if(generation!==entitlementGeneration||user?.id!==userId||!authReady)return'stale';publishEntitlement('error',false,error?.message||String(error));return'error'}finally{entitlementChecking=false;if(entitlementRerun){entitlementRerun=false;scheduleEntitlementCheck()}}}
   window.malixEntitlement=entitlementSnapshot();
@@ -17,6 +18,111 @@
   function appSnapshot(data){const d={};Object.entries(data||{}).forEach(([k,v])=>{if(isAppKey(k)&&v!=null)d[k]=String(v)});return d}
   function snapshotEmpty(data){return Object.keys(appSnapshot(data)).length===0}
   function snapshotsEqual(a,b){const x=appSnapshot(a),y=appSnapshot(b),kx=Object.keys(x).sort(),ky=Object.keys(y).sort();return kx.length===ky.length&&kx.every((k,i)=>k===ky[i]&&x[k]===y[k])}
+
+  // Säkerhetsmetadata ligger utanför appens synkprefix. Gamla lagringsnycklar bevaras.
+  const ownershipMessage='De sparade uppgifterna på den här enheten kan inte säkert kopplas till det här kontot. Inga uppgifter raderas. Logga in med det tidigare kontot eller kontakta support.';
+  const journalMessage='Synkningen är pausad. En lokal återställning behöver slutföras innan nya uppgifter kan sparas. Dina tidigare uppgifter finns i återställningsjournalen.';
+  const logoutMessage='Utloggningen kunde inte slutföras säkert. Osynkade uppgifter rensas inte. Försök igen när synkningen är klar eller logga in med samma konto.';
+  function ownerInfo(){
+    const marker=localStorage.getItem(OWNER),raw=localStorage.getItem(META);
+    let id=null;
+    if(raw!==null){let value;try{value=JSON.parse(raw)}catch{throw new Error(ownershipMessage)}if(!isPlainObject(value))throw new Error(ownershipMessage);if(own(value,'userId')){if(typeof value.userId!=='string'||!value.userId)throw new Error(ownershipMessage);id=value.userId}}
+    if(marker!==null&&(!marker||id&&marker!==id))throw new Error(ownershipMessage);
+    return marker||id;
+  }
+  function claimAccount(id){
+    if(typeof id!=='string'||!id)throw new Error(ownershipMessage);
+    const known=ownerInfo();
+    if(known&&known!==id||!known&&(!snapshotEmpty(snapshot())||localStorage.getItem(JOURNAL)!==null))throw new Error(ownershipMessage);
+    if(localStorage.getItem(OWNER)!==id){localStorage.setItem(OWNER,id);if(localStorage.getItem(OWNER)!==id)throw new Error(ownershipMessage)}
+    return id;
+  }
+  function assertAccount(id=user?.id,allowJournal=false){
+    if(!id||user?.id!==id||ownerInfo()!==id||localStorage.getItem(OWNER)!==id||syncOwner&&syncOwner!==id||authInterrupted)throw new Error(ownershipMessage);
+    if(!allowJournal&&localStorage.getItem(JOURNAL)!==null)throw new Error(journalMessage);
+    return id;
+  }
+  function strictSnapshot(data){
+    if(!isPlainObject(data))throw new Error('Molndata kunde inte läsas säkert.');
+    const clean={};
+    for(const [k,v] of Object.entries(data))if(isAppKey(k)){if(typeof v!=='string')throw new Error('Molndata kunde inte läsas säkert.');clean[k]=v}
+    return clean;
+  }
+  function readJournal(){
+    const raw=localStorage.getItem(JOURNAL);if(raw===null)return null;
+    let j;try{j=JSON.parse(raw)}catch{throw new Error(journalMessage)}
+    if(!isPlainObject(j)||j.version!==1||typeof j.userId!=='string'||!j.userId||!isPlainObject(j.before)||!isPlainObject(j.after))throw new Error(journalMessage);
+    if(!snapshotsEqual(j.before,strictSnapshot(j.before))||!snapshotsEqual(j.after,strictSnapshot(j.after))||Object.keys(j.before).some(k=>!isAppKey(k))||Object.keys(j.after).some(k=>!isAppKey(k)))throw new Error(journalMessage);
+    return {raw,j};
+  }
+  function verifyJournal(raw,id){
+    assertAccount(id,true);
+    if(localStorage.getItem(JOURNAL)!==raw)throw new Error(journalMessage);
+  }
+  // Ett avbrott kan lämna en blandning av före/efter. Skriv inte över en tredje version.
+  function compatibleJournalState(current,j){
+    return [...new Set([...Object.keys(current),...Object.keys(j.before),...Object.keys(j.after)])].every(k=>stateEqual(rawState(current,k),rawState(j.before,k))||stateEqual(rawState(current,k),rawState(j.after,k)));
+  }
+  function writeSnapshotExact(target,raw,id,current=strictSnapshot(snapshot())){
+    if(!snapshotsEqual(snapshot(),current))throw new Error(journalMessage);
+    for(const k of Object.keys(current))if(!own(target,k)){
+      verifyJournal(raw,id);if(localStorage.getItem(k)!==current[k])throw new Error(journalMessage);localStorage.removeItem(k)
+    }
+    for(const [k,v] of Object.entries(target)){
+      verifyJournal(raw,id);
+      const previous=own(current,k)?current[k]:null;
+      if(localStorage.getItem(k)!==previous)throw new Error(journalMessage);
+      if(previous!==v)localStorage.setItem(k,v)
+    }
+    verifyJournal(raw,id);
+    if(!snapshotsEqual(snapshot(),target))throw new Error(journalMessage);
+  }
+  function releaseJournal(raw,id){
+    verifyJournal(raw,id);localStorage.removeItem(JOURNAL);
+    if(localStorage.getItem(JOURNAL)!==null)throw new Error(journalMessage);
+  }
+  function recoverJournal(id){
+    assertAccount(id,true);
+    const entry=readJournal();if(!entry)return;
+    const {raw,j}=entry;
+    if(j.userId!==id||!compatibleJournalState(strictSnapshot(snapshot()),j))throw new Error(journalMessage);
+    applying=true;
+    try{writeSnapshotExact(j.before,raw,id);releaseJournal(raw,id)}
+    finally{applying=false}
+    document.dispatchEvent(new CustomEvent('malix-cloud-updated'));
+  }
+  function replaceLocalSnapshot(data,expected=null){
+    const id=assertAccount(),before=strictSnapshot(snapshot()),after=strictSnapshot(data);
+    if(expected!==null&&!snapshotsEqual(before,expected))throw new Error('Dina lokala uppgifter ändrades. Synkningen avbröts utan att skriva över dem.');
+    if(snapshotsEqual(before,after))return;
+    const raw=JSON.stringify({version:1,userId:id,before,after,createdAt:new Date().toISOString()});
+    // Journalen måste få plats och läsas tillbaka innan första appnyckeln ändras.
+    try{localStorage.setItem(JOURNAL,raw);verifyJournal(raw,id)}catch{throw new Error('Det finns inte tillräckligt med säker lokal lagring för återställningen. Inga appuppgifter har ändrats.')}
+    if(!snapshotsEqual(snapshot(),before))throw new Error(journalMessage);
+    applying=true;
+    try{writeSnapshotExact(after,raw,id,before);releaseJournal(raw,id)}
+    catch(error){
+      try{
+        if(localStorage.getItem(JOURNAL)!==raw||!compatibleJournalState(strictSnapshot(snapshot()),{before,after}))throw new Error(journalMessage);
+        writeSnapshotExact(before,raw,id);releaseJournal(raw,id);
+      }catch{throw new Error(journalMessage)}
+      throw new Error('Molndata kunde inte sparas fullständigt. Den tidigare lokala versionen är återställd.');
+    }finally{applying=false}
+  }
+  function pauseForJournal(){
+    if(localStorage.getItem(JOURNAL)===null)return false;
+    clearTimeout(syncTimer);pendingLocal=false;conflictStatus=true;showGate();setStatus(journalMessage);return true;
+  }
+  function activateAccount(next){
+    const id=claimAccount(next?.id);
+    setCurrentUser(next);
+    try{recoverJournal(id)}catch(error){showGate();setStatus(journalMessage);throw error}
+    return id;
+  }
+  function assertLocalMutation(){
+    if(localStorage.getItem(JOURNAL)!==null)throw new Error(journalMessage);
+    if(configured())assertAccount();
+  }
 
   const V1_KEY_MODE=Object.freeze({'malix-food-preferences-v1':'fields','malix-water-v1':'date-map','malix-inner-compass-v1':'compass-map','malix-my-time-v1':'id-array-time','malix-self-care-v1':'id-array-self-care','malix-presence-reflections-v1':'id-array-presence','malix-shopping-list-v1':'id-array-shopping','malix-daily-compass-v2':'date-map','malix-my-day-v1':'date-map'});
   const V1_ATOMIC_CROSS_KEY_GROUPS=Object.freeze([Object.freeze(['malix-meals','malix-smart-kitchen-v1','malix-cooked-recipes','malix-inventory-v1'])]);
@@ -41,80 +147,191 @@
   async function fingerprint(data){const entries=Object.entries(appSnapshot(data)).sort(([a],[b])=>a<b?-1:a>b?1:0),bytes=new TextEncoder().encode(JSON.stringify(entries)),digest=await crypto.subtle.digest('SHA-256',bytes);return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')}
   function baseMeta(){const m=meta();return m.userId===user?.id&&m.lastSeenRemoteAt&&m.lastSyncedSnapshotHash?m:null}
   function baseSnapshot(){const b=baseMeta();return b&&b.lastSyncedSnapshot&&typeof b.lastSyncedSnapshot==='object'?appSnapshot(b.lastSyncedSnapshot):null}
-  async function saveBase(at,data){const clean=appSnapshot(data);saveMeta({userId:user.id,lastSeenRemoteAt:at,lastSyncedSnapshotHash:await fingerprint(clean),lastSyncedSnapshot:clean})}
+  async function saveBase(at,data){const id=assertAccount(),clean=appSnapshot(data),hash=await fingerprint(clean);assertAccount(id);saveMeta({userId:id,lastSeenRemoteAt:at,lastSyncedSnapshotHash:hash,lastSyncedSnapshot:clean})}
   async function syncDecision(local,r){const remote=r?.state||{},b=baseMeta();if(r&&snapshotsEqual(local,remote))return'none';if(!r){if(b)return'conflict';return snapshotEmpty(local)?'none':'insert'}if(!b)return snapshotEmpty(local)?'pull':'conflict';const localIsBase=(await fingerprint(local))===b.lastSyncedSnapshotHash,remoteIsBase=r.updated_at===b.lastSeenRemoteAt;if(localIsBase&&!remoteIsBase)return'pull';if(!localIsBase&&remoteIsBase)return'push';const base=baseSnapshot();if(!base||(await fingerprint(base))!==b.lastSyncedSnapshotHash)return'conflict';const merged=mergeSnapshotsV1(base,appSnapshot(local),appSnapshot(remote));return merged.status==='merged'?{action:'merge',state:merged.state}:'conflict'}
   const decisionAction=decision=>typeof decision==='string'?decision:decision?.action;
   async function legacyRecoveryEligible(local,r,decision){if(decisionAction(decision)!=='conflict'||!user||!r?.updated_at)return false;const m=meta();if(m.userId!==user.id||!m.lastSyncedSnapshotHash||!m.lastSeenRemoteAt||own(m,'lastSyncedSnapshot'))return false;if((await fingerprint(local))===m.lastSyncedSnapshotHash)return false;if(r.updated_at===m.lastSeenRemoteAt)return false;return true}
   function newRecoveryId(){return crypto.randomUUID?crypto.randomUUID():'recovery-'+Date.now()+'-'+Math.random().toString(36).slice(2)}
   async function enterLegacyRecovery(local,r,decision){if(!(await legacyRecoveryEligible(local,r,decision)))return false;clearTimeout(syncTimer);pendingLocal=false;conflictStatus=true;legacyRecoveryState={userId:user.id,recoveryId:newRecoveryId(),local:appSnapshot(local),remote:appSnapshot(r.state||{}),remoteAt:r.updated_at,localGeneration};renderAccount();setStatus('Synkningen är pausad. Välj vilken version du vill behålla.');return true}
-  function recoveryBackup(){try{return JSON.parse(localStorage.getItem(RECOVERY_BACKUP)||'null')}catch{return null}}
-  function saveRecoveryBackup(state,local,remote,remoteAt){const createdAt=new Date().toISOString(),bundle={version:1,recoveryId:state.recoveryId,userId:user.id,createdAt,backups:[{recoveryId:state.recoveryId,userId:user.id,createdAt,source:'LOCAL',snapshot:appSnapshot(local),remoteUpdatedAt:remoteAt},{recoveryId:state.recoveryId,userId:user.id,createdAt,source:'REMOTE',snapshot:appSnapshot(remote),remoteUpdatedAt:remoteAt}]},raw=JSON.stringify(bundle);localStorage.setItem(RECOVERY_BACKUP,raw);if(localStorage.getItem(RECOVERY_BACKUP)!==raw)throw new Error('Säkerhetskopian kunde inte verifieras.');return bundle}
-  function downloadRecoveryBackup(){const b=recoveryBackup();if(!b||b.userId!==user?.id)throw new Error('Det finns ingen recovery-säkerhetskopia att ladda ner för det här kontot.');const blob=new Blob([JSON.stringify(b,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='malix-legacy-recovery-'+b.recoveryId+'.json';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),0)}
+  function recoveryBackupKey(id){return RECOVERY_BACKUP+':'+encodeURIComponent(id)}
+  function recoveryBackup(){if(!user)return null;try{assertAccount();const ownRaw=localStorage.getItem(recoveryBackupKey(user.id)),old=ownRaw===null?localStorage.getItem(RECOVERY_BACKUP):ownRaw;const b=JSON.parse(old||'null');return b?.userId===user.id&&Array.isArray(b.backups)&&b.backups.every(x=>x.userId===user.id)?b:null}catch{return null}}
+  function saveRecoveryBackup(state,local,remote,remoteAt){const id=assertAccount();if(state.userId!==id)throw new Error(ownershipMessage);const createdAt=new Date().toISOString(),bundle={version:1,recoveryId:state.recoveryId,userId:user.id,createdAt,backups:[{recoveryId:state.recoveryId,userId:user.id,createdAt,source:'LOCAL',snapshot:appSnapshot(local),remoteUpdatedAt:remoteAt},{recoveryId:state.recoveryId,userId:user.id,createdAt,source:'REMOTE',snapshot:appSnapshot(remote),remoteUpdatedAt:remoteAt}]},raw=JSON.stringify(bundle);localStorage.setItem(recoveryBackupKey(id),raw);if(localStorage.getItem(recoveryBackupKey(id))!==raw)throw new Error('Säkerhetskopian kunde inte verifieras.');return bundle}
+  function downloadRecoveryBackup(){assertAccount();const b=recoveryBackup();if(!b||b.userId!==user?.id)throw new Error('Det finns ingen recovery-säkerhetskopia att ladda ner för det här kontot.');const blob=new Blob([JSON.stringify(b,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='malix-legacy-recovery-'+b.recoveryId+'.json';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),0)}
   function recoveryUnchanged(state,local,r){return !!state&&user?.id===state.userId&&localGeneration===state.localGeneration&&snapshotsEqual(local,state.local)&&r?.updated_at===state.remoteAt&&snapshotsEqual(r.state||{},state.remote)}
   async function refreshRecoveryAfterChange(message){legacyRecoveryState=null;conflictStatus=true;pendingLocal=false;const local=snapshot(),r=await remoteRow(),decision=await syncDecision(local,r);if(await enterLegacyRecovery(local,r,decision)){setStatus(message);return'conflict'}return stopConflict()}
   async function rollbackLocalRecoveryWrite(state,writeAt){const rollback=await updateConditionalAt(state.remote,writeAt,false);if(rollback.result!=='pushed'){legacyRecoveryState=null;conflictStatus=true;pendingLocal=false;setStatus('Uppgifterna på den här enheten ändrades under recovery. Molnversionen kunde inte återställas automatiskt. Båda tidigare versionerna finns kvar i recovery-säkerhetskopian och synkningen är pausad.');return'conflict'}const verify=await remoteRow();if(!verify||verify.updated_at!==rollback.at||!snapshotsEqual(verify.state||{},state.remote)){legacyRecoveryState=null;conflictStatus=true;pendingLocal=false;setStatus('Recovery stoppades efter en samtidig ändring. Båda tidigare versionerna finns kvar i recovery-säkerhetskopian och synkningen är pausad.');return'conflict'}return await refreshRecoveryAfterChange('Uppgifterna på den här enheten ändrades under recovery. Den tidigare molnversionen återställdes säkert och recovery måste börja om.')}
-  async function runLegacyRecovery(choice){const state=legacyRecoveryState;if(!state||legacyRecoveryBusy||!user)return'conflict';legacyRecoveryBusy=true;syncing=true;try{let local=snapshot(),r=await remoteRow();if(!recoveryUnchanged(state,local,r))return await refreshRecoveryAfterChange('Uppgifterna ändrades. Recovery måste börja om.');try{saveRecoveryBackup(state,local,r.state||{},r.updated_at)}catch(e){setStatus('Säkerhetskopian kunde inte sparas. Inga uppgifter ändrades.');return'conflict'}if(localGeneration!==state.localGeneration||!snapshotsEqual(snapshot(),state.local))return await refreshRecoveryAfterChange('Uppgifterna på den här enheten ändrades. Recovery måste börja om.');const freshRemote=await remoteRow();if(!recoveryUnchanged(state,snapshot(),freshRemote))return await refreshRecoveryAfterChange('Molnversionen ändrades. Recovery måste börja om.');r=freshRemote;
+  async function runLegacyRecovery(choice){const state=legacyRecoveryState;if(!state||legacyRecoveryBusy||!user||syncing||logoutInProgress||authBusy)return'conflict';const id=assertAccount();if(state.userId!==id)return'conflict';legacyRecoveryBusy=true;syncing=true;syncOwner=id;try{let local=snapshot(),r=await remoteRow();if(!recoveryUnchanged(state,local,r))return await refreshRecoveryAfterChange('Uppgifterna ändrades. Recovery måste börja om.');let backup;try{backup=saveRecoveryBackup(state,local,r.state||{},r.updated_at)}catch(e){setStatus('Säkerhetskopian kunde inte sparas. Inga uppgifter ändrades.');return'conflict'}if(localGeneration!==state.localGeneration||!snapshotsEqual(snapshot(),state.local))return await refreshRecoveryAfterChange('Uppgifterna på den här enheten ändrades. Recovery måste börja om.');const freshRemote=await remoteRow();if(!recoveryUnchanged(state,snapshot(),freshRemote))return await refreshRecoveryAfterChange('Molnversionen ändrades. Recovery måste börja om.');r=freshRemote;
+      const verifiedBackup=()=>{assertAccount(id);if(localStorage.getItem(recoveryBackupKey(id))!==JSON.stringify(backup))throw new Error('Säkerhetskopian kunde inte verifieras.')};
+      verifiedBackup();
       if(choice==='local'){const write=await updateConditionalAt(state.local,state.remoteAt,false);if(write.result!=='pushed')return await refreshRecoveryAfterChange('Molnversionen ändrades. Recovery måste börja om.');if(localGeneration!==state.localGeneration||!snapshotsEqual(snapshot(),state.local))return await rollbackLocalRecoveryWrite(state,write.at);const verify=await remoteRow();if(!verify||verify.updated_at!==write.at||!snapshotsEqual(verify.state||{},state.local))return await refreshRecoveryAfterChange('Molnversionen kunde inte verifieras. Recovery stoppades.');if(localGeneration!==state.localGeneration||!snapshotsEqual(snapshot(),state.local))return await rollbackLocalRecoveryWrite(state,write.at);await saveBase(write.at,state.local);if(localGeneration!==state.localGeneration||!snapshotsEqual(snapshot(),state.local)){pendingLocal=true;legacyRecoveryState=null;setStatus('Uppgifterna ändrades under recovery. Den nya ändringen är bevarad men status är inte Synkad ännu.');return'local-changed'}if(!baseSnapshot()||!snapshotsEqual(baseSnapshot(),state.local))return stopConflict();legacyRecoveryState=null;pendingLocal=false;clearConflictStatus();renderAccount();setStatus('Synkad');return'recovered'}
-      if(choice==='remote'){if(localGeneration!==state.localGeneration||!snapshotsEqual(snapshot(),state.local))return await refreshRecoveryAfterChange('Uppgifterna på den här enheten ändrades. Recovery måste börja om.');const verify=await remoteRow();if(!verify||verify.updated_at!==state.remoteAt||!snapshotsEqual(verify.state||{},state.remote))return await refreshRecoveryAfterChange('Molnversionen ändrades. Recovery måste börja om.');applySnapshot(state.remote);if(!snapshotsEqual(snapshot(),state.remote)){setStatus('Uppgifterna kunde inte återställas lokalt. Synkningen är fortsatt pausad.');return'conflict'}await saveBase(state.remoteAt,state.remote);if(localGeneration!==state.localGeneration||!snapshotsEqual(snapshot(),state.remote)){pendingLocal=true;legacyRecoveryState=null;setStatus('Uppgifterna ändrades under recovery. Den nya ändringen är bevarad men status är inte Synkad ännu.');return'local-changed'}if(!baseSnapshot()||!snapshotsEqual(baseSnapshot(),state.remote))return stopConflict();legacyRecoveryState=null;pendingLocal=false;clearConflictStatus();renderAccount();setStatus('Synkad');return'recovered'}
+      if(choice==='remote'){if(localGeneration!==state.localGeneration||!snapshotsEqual(snapshot(),state.local))return await refreshRecoveryAfterChange('Uppgifterna på den här enheten ändrades. Recovery måste börja om.');const verify=await remoteRow();if(!verify||verify.updated_at!==state.remoteAt||!snapshotsEqual(verify.state||{},state.remote))return await refreshRecoveryAfterChange('Molnversionen ändrades. Recovery måste börja om.');if(!recoveryUnchanged(state,snapshot(),verify))return await refreshRecoveryAfterChange('Uppgifterna ändrades. Recovery måste börja om.');verifiedBackup();applySnapshot(state.remote,state.local);if(!snapshotsEqual(snapshot(),state.remote)){setStatus('Uppgifterna kunde inte återställas lokalt. Synkningen är fortsatt pausad.');return'conflict'}await saveBase(state.remoteAt,state.remote);if(localGeneration!==state.localGeneration||!snapshotsEqual(snapshot(),state.remote)){pendingLocal=true;legacyRecoveryState=null;setStatus('Uppgifterna ändrades under recovery. Den nya ändringen är bevarad men status är inte Synkad ännu.');return'local-changed'}if(!baseSnapshot()||!snapshotsEqual(baseSnapshot(),state.remote))return stopConflict();legacyRecoveryState=null;pendingLocal=false;clearConflictStatus();renderAccount();setStatus('Synkad');return'recovered'}
       return'conflict'
-    }catch(e){console.error(e);conflictStatus=true;setStatus('Recovery kunde inte slutföras. Synkningen är fortsatt pausad.');return'conflict'}finally{syncing=false;legacyRecoveryBusy=false;if(pendingLocal&&user&&!explicitlyLoggedOut())schedulePush()}}
+    }catch(e){console.error(e);conflictStatus=true;setStatus('Recovery kunde inte slutföras. Synkningen är fortsatt pausad.');return'conflict'}finally{syncing=false;syncOwner=null;legacyRecoveryBusy=false;if(!pauseForJournal()&&pendingLocal&&user&&!explicitlyLoggedOut()&&!logoutInProgress)schedulePush()}}
   function stopConflict(){clearTimeout(syncTimer);pendingLocal=false;setStatus(CONFLICT_STATUS);return'conflict'}
-  function clearAppData(){applying=true;try{const ks=[];for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(isAppKey(k)||k===META)ks.push(k)}ks.forEach(k=>localStorage.removeItem(k))}finally{applying=false}pendingLocal=false;document.dispatchEvent(new CustomEvent('malix-cloud-updated'))}
-  function applySnapshot(data){applying=true;try{const ks=[];for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(isAppKey(k))ks.push(k)}ks.forEach(k=>localStorage.removeItem(k));Object.entries(data||{}).forEach(([k,v])=>{if(isAppKey(k)&&v!=null)localStorage.setItem(k,String(v))})}finally{applying=false}pendingLocal=false;document.dispatchEvent(new CustomEvent('malix-cloud-updated'))}
-  function meta(){try{return JSON.parse(localStorage.getItem(META)||'{}')}catch{return{}}}function saveMeta(x){localStorage.setItem(META,JSON.stringify(x))}
+  // Rensning används endast efter verifierad utloggning eller uttrycklig radering.
+  function clearAppData(id,expected){
+    assertAccount(id);replaceLocalSnapshot({},expected);
+    if(!snapshotEmpty(snapshot())||localStorage.getItem(JOURNAL)!==null)throw new Error(logoutMessage);
+    localStorage.removeItem(META);localStorage.removeItem(OWNER);
+    if(localStorage.getItem(META)!==null||localStorage.getItem(OWNER)!==null)throw new Error(logoutMessage);
+    pendingLocal=false;
+  }
+  function applySnapshot(data,expected=null){
+    replaceLocalSnapshot(data,expected);pendingLocal=false;
+    document.dispatchEvent(new CustomEvent('malix-cloud-updated'));
+  }
+  function meta(){try{return JSON.parse(localStorage.getItem(META)||'{}')}catch{return{}}}function saveMeta(x){const raw=JSON.stringify(x);localStorage.setItem(META,raw);if(localStorage.getItem(META)!==raw)throw new Error('Synkversionen kunde inte verifieras lokalt.')}
   function configured(){return !!(CONFIG.url&&CONFIG.anonKey&&window.supabase?.createClient)}
   function setStatus(t){if(t===CONFLICT_STATUS){conflictStatus=true;document.querySelectorAll('[data-cloud-summary-status]').forEach(x=>x.textContent='Pausad')}document.querySelectorAll('[data-cloud-status],[data-gate-status]').forEach(x=>x.textContent=t)}
   function clearConflictStatus(){conflictStatus=false;document.querySelectorAll('[data-cloud-summary-status]').forEach(x=>x.textContent='Synkad')}
   function explicitlyLoggedOut(){return localStorage.getItem(LOGOUT_FLAG)==='1'}
   function setExplicitLogout(v){if(v)localStorage.setItem(LOGOUT_FLAG,'1');else localStorage.removeItem(LOGOUT_FLAG)}
-  async function remoteRow(){if(!client||!user)return null;const {data,error}=await client.from('user_app_state').select('state,updated_at').eq('user_id',user.id).maybeSingle();if(error)throw error;return data}
-  async function insertInitial(local){const {data,error}=await client.from('user_app_state').insert({user_id:user.id,state:local}).select('updated_at');if(error){const r=await remoteRow().catch(()=>null);if(r)return{result:stopConflict()};throw error}if(!Array.isArray(data)||data.length!==1)return{result:stopConflict()};const at=data[0]?.updated_at;if(!at)return{result:stopConflict()};await saveBase(at,local);return{result:'pushed',at}}
-  async function updateConditionalAt(local,expectedAt,saveAsBase=true){const {data,error}=await client.from('user_app_state').update({state:local}).eq('user_id',user.id).eq('updated_at',expectedAt).select('updated_at');if(error)throw error;if(!Array.isArray(data)||data.length!==1)return{result:stopConflict()};const at=data[0]?.updated_at;if(!at)return{result:stopConflict()};if(saveAsBase)await saveBase(at,local);return{result:'pushed',at}}
+  async function remoteRow(){const id=assertAccount();if(!client)throw new Error('Molnet är inte tillgängligt.');const {data,error}=await client.from('user_app_state').select('state,updated_at').eq('user_id',id).maybeSingle();assertAccount(id);if(error)throw error;if(data){strictSnapshot(data.state);if(!data.updated_at)throw new Error('Molnversionen kunde inte verifieras.')}return data}
+  async function insertInitial(local){const id=assertAccount();const {data,error}=await client.from('user_app_state').insert({user_id:id,state:local}).select('updated_at');assertAccount(id);if(error){const r=await remoteRow().catch(()=>null);if(r)return{result:stopConflict()};throw error}if(!Array.isArray(data)||data.length!==1)return{result:stopConflict()};const at=data[0]?.updated_at;if(!at)return{result:stopConflict()};await saveBase(at,local);return{result:'pushed',at}}
+  async function updateConditionalAt(local,expectedAt,saveAsBase=true){const id=assertAccount();const {data,error}=await client.from('user_app_state').update({state:local}).eq('user_id',id).eq('updated_at',expectedAt).select('updated_at');assertAccount(id);if(error)throw error;if(!Array.isArray(data)||data.length!==1)return{result:stopConflict()};const at=data[0]?.updated_at;if(!at)return{result:stopConflict()};if(saveAsBase)await saveBase(at,local);return{result:'pushed',at}}
   async function updateConditional(local,b){return updateConditionalAt(local,b.lastSeenRemoteAt)}
   function rebaseConcurrentLocal(localAtStart,currentLocal,merged){return mergeSnapshotsV1(appSnapshot(localAtStart),appSnapshot(currentLocal),appSnapshot(merged))}
-  async function finishMergedLocal(merged,baseAt,generationAtStart,localAtStart){if(localGeneration!==generationAtStart){const rebased=rebaseConcurrentLocal(localAtStart,snapshot(),merged);if(rebased.status!=='merged')return stopConflict();applySnapshot(rebased.state);await saveBase(baseAt,merged);pendingLocal=true;return'local-changed'}applySnapshot(merged);await saveBase(baseAt,merged);if(localGeneration!==generationAtStart){pendingLocal=true;return'local-changed'}clearConflictStatus();return'merged'}
+  async function finishMergedLocal(merged,baseAt,generationAtStart,localAtStart){const current=snapshot();if(localGeneration!==generationAtStart||!snapshotsEqual(current,localAtStart)){const rebased=rebaseConcurrentLocal(localAtStart,current,merged);if(rebased.status!=='merged')return stopConflict();applySnapshot(rebased.state,current);await saveBase(baseAt,merged);pendingLocal=true;return'local-changed'}applySnapshot(merged,localAtStart);await saveBase(baseAt,merged);if(localGeneration!==generationAtStart){pendingLocal=true;return'local-changed'}clearConflictStatus();return'merged'}
   async function reconcileMerged(merged,r,generationAtStart,localAtStart){if(!r?.updated_at)return stopConflict();if(snapshotsEqual(merged,r.state||{}))return finishMergedLocal(merged,r.updated_at,generationAtStart,localAtStart);const write=await updateConditionalAt(merged,r.updated_at,false);if(write.result!=='pushed')return write.result;const result=await finishMergedLocal(merged,write.at,generationAtStart,localAtStart);if(result==='merged')setStatus('Synkad '+new Date(write.at).toLocaleTimeString('sv-SE',{hour:'2-digit',minute:'2-digit'}));return result}
-  function schedulePush(){clearTimeout(syncTimer);syncTimer=setTimeout(()=>{syncTimer=null;if(!user||explicitlyLoggedOut()||!pendingLocal)return;if(syncing){schedulePush();return}push().catch(e=>setStatus(e.message||'Kunde inte synka'))},700)}
-  async function push(){if(!client||!user||applying||syncing)return;const generationAtStart=localGeneration;syncing=true;try{const local=snapshot(),r=await remoteRow();if(localGeneration!==generationAtStart)return'local-changed';const decision=await syncDecision(local,r),action=decisionAction(decision);if(localGeneration!==generationAtStart)return'local-changed';if(action==='conflict')return await enterLegacyRecovery(local,r,decision)?'legacy-recovery':stopConflict();if(action==='merge')return await reconcileMerged(decision.state,r,generationAtStart,local);if(action==='none'){if(r)await saveBase(r.updated_at,local);if(localGeneration!==generationAtStart){pendingLocal=true;return'local-changed'}pendingLocal=false;clearConflictStatus();return'none'}if(action==='pull'){applySnapshot(r.state||{});await saveBase(r.updated_at,r.state||{});if(localGeneration!==generationAtStart){pendingLocal=true;return'local-changed'}pendingLocal=false;clearConflictStatus();return'pulled'}if(action==='insert'){const write=await insertInitial(local);if(write.result!=='pushed')return write.result;const changed=localGeneration!==generationAtStart;pendingLocal=changed;if(changed)return'local-changed';clearConflictStatus();setStatus('Synkad '+new Date(write.at).toLocaleTimeString('sv-SE',{hour:'2-digit',minute:'2-digit'}));return'pushed'}if(action==='push'){const b=baseMeta();if(!b)return stopConflict();const write=await updateConditional(local,b);if(write.result!=='pushed')return write.result;const changed=localGeneration!==generationAtStart;pendingLocal=changed;if(changed)return'local-changed';clearConflictStatus();setStatus('Synkad '+new Date(write.at).toLocaleTimeString('sv-SE',{hour:'2-digit',minute:'2-digit'}));return'pushed'}return stopConflict()}finally{syncing=false;if(pendingLocal&&user&&!explicitlyLoggedOut())schedulePush()}}
-  async function pull(force=false){if(!client||!user||syncing)return'busy';if(pendingLocal&&!force)return'local-pending';const generationAtStart=localGeneration;syncing=true;try{const r=await remoteRow(),local=snapshot();if(localGeneration!==generationAtStart)return'local-changed';const decision=await syncDecision(local,r),action=decisionAction(decision);if(localGeneration!==generationAtStart)return'local-changed';if(action==='conflict')return await enterLegacyRecovery(local,r,decision)?'legacy-recovery':stopConflict();if(action==='merge')return await reconcileMerged(decision.state,r,generationAtStart,local);if(action==='none'){if(r)await saveBase(r.updated_at,local);if(localGeneration!==generationAtStart){pendingLocal=true;return'local-changed'}pendingLocal=false;clearConflictStatus();return'same'}if(action==='pull'){applySnapshot(r.state||{});await saveBase(r.updated_at,r.state||{});if(localGeneration!==generationAtStart){pendingLocal=true;return'local-changed'}pendingLocal=false;clearConflictStatus();return'remote'}if(action==='push'||action==='insert')return'local';return stopConflict()}finally{syncing=false;if(pendingLocal&&user&&!explicitlyLoggedOut())schedulePush()}}
-  function queuePush(){if(!user||applying||explicitlyLoggedOut())return;localGeneration++;pendingLocal=true;schedulePush()}
-  async function firstSync(){const generationAtStart=localGeneration,r=await remoteRow(),local=snapshot();if(localGeneration!==generationAtStart)return'local-changed';const decision=await syncDecision(local,r),action=decisionAction(decision);if(localGeneration!==generationAtStart)return'local-changed';if(action==='conflict')return await enterLegacyRecovery(local,r,decision)?'legacy-recovery':stopConflict();if(action==='merge')return await reconcileMerged(decision.state,r,generationAtStart,local);if(action==='pull'){applySnapshot(r.state||{});await saveBase(r.updated_at,r.state||{});if(localGeneration!==generationAtStart){pendingLocal=true;schedulePush();return'local-changed'}pendingLocal=false;clearConflictStatus();return'remote'}if(action==='push'||action==='insert')return await push();if(r)await saveBase(r.updated_at,local);if(localGeneration!==generationAtStart){pendingLocal=true;schedulePush();return'local-changed'}pendingLocal=false;clearConflictStatus();return'none'}
-  function gate(){let g=document.querySelector('#malixAuthGate');if(!g){g=document.createElement('div');g.id='malixAuthGate';g.style.cssText='position:fixed;inset:0;z-index:99999;background:#f7f4ed;padding:20px;overflow:auto';document.body.appendChild(g)}return g}
-  function showGate(){const g=gate();g.style.display='block';g.innerHTML=`<div style="max-width:520px;margin:6vh auto;background:#fff;padding:24px;border-radius:18px;box-shadow:0 8px 30px rgba(0,0,0,.08)"><p style="font-size:2rem;margin:0">🌿</p><h1>En sak i taget</h1><h2>Logga in</h2><p>Dina registreringar visas först när du är inloggad.</p><label>E-post<input type="email" data-gate-email autocomplete="email"></label><label>Lösenord<input type="password" data-gate-password autocomplete="current-password" minlength="8"></label><div class="chips"><button type="button" class="primary" data-gate-signin>Logga in</button><button type="button" class="secondary" data-gate-signup>Skapa konto</button></div><p><button type="button" class="secondary" data-gate-forgot>Glömt lösenord?</button></p><p class="status" data-gate-status></p></div>`}
-  function showForgotPassword(){const g=gate();g.style.display='block';g.innerHTML=`<div style="max-width:520px;margin:6vh auto;background:#fff;padding:24px;border-radius:18px;box-shadow:0 8px 30px rgba(0,0,0,.08)"><p style="font-size:2rem;margin:0">🌿</p><h1>En sak i taget</h1><h2>Återställ lösenord</h2><p>Skriv e-postadressen för kontot. Om adressen kan användas för återställning får du ett mejl med nästa steg.</p><label>E-post<input type="email" data-reset-email autocomplete="email"></label><div class="chips"><button type="button" class="primary" data-reset-send>Skicka återställningsmejl</button><button type="button" class="secondary" data-reset-back>Tillbaka</button></div><p class="status" data-gate-status></p></div>`}
-  function showRecoveryPassword(message=''){const g=gate();g.style.display='block';g.innerHTML=`<div style="max-width:520px;margin:6vh auto;background:#fff;padding:24px;border-radius:18px;box-shadow:0 8px 30px rgba(0,0,0,.08)"><p style="font-size:2rem;margin:0">🌿</p><h1>En sak i taget</h1><h2>Välj nytt lösenord</h2><p>Välj ett nytt lösenord med minst 8 tecken.</p><label>Nytt lösenord<input type="password" data-recovery-password autocomplete="new-password" minlength="8"></label><label>Upprepa nytt lösenord<input type="password" data-recovery-password-again autocomplete="new-password" minlength="8"></label><button type="button" class="primary" data-recovery-save>Spara nytt lösenord</button><p class="status" data-gate-status>${esc(message)}</p></div>`}
-  function showRecoveryError(){const g=gate();g.style.display='block';g.innerHTML=`<div style="max-width:520px;margin:6vh auto;background:#fff;padding:24px;border-radius:18px;box-shadow:0 8px 30px rgba(0,0,0,.08)"><p style="font-size:2rem;margin:0">🌿</p><h1>En sak i taget</h1><h2>Återställningslänken fungerar inte</h2><p>Länken kan vara ogiltig eller ha gått ut. Begär ett nytt återställningsmejl och försök igen.</p><button type="button" class="primary" data-recovery-restart>Begär nytt återställningsmejl</button><p class="status" data-gate-status></p></div>`}
-  function recoveryHint(){const u=location.href;return /(?:[?#&])type=recovery(?:[&#]|$)/.test(u)}
-  function hideGate(){gate().style.display='none'}
-  async function requestPasswordReset(email){const {error}=await client.auth.resetPasswordForEmail(email,{redirectTo:'https://app.malix.se/'});if(error)throw error;setStatus('Om adressen kan användas för återställning har ett mejl skickats. Kontrollera din inkorg och skräppost.')}
-  async function finishPasswordRecovery(password){const before=user?.id;if(!before)throw new Error('Återställningslänken är ogiltig eller har gått ut. Begär ett nytt återställningsmejl.');const {data,error}=await client.auth.updateUser({password});if(error)throw error;if(!data.user||data.user.id!==before)throw new Error('Kontot kunde inte verifieras efter lösenordsbytet.');setCurrentUser(data.user);recoveryMode=false;setExplicitLogout(false);await firstSync();hideGate();renderAccount()}
-  async function signIn(email,password){setExplicitLogout(false);const {data,error}=await client.auth.signInWithPassword({email,password});if(error){setExplicitLogout(true);throw error}setCurrentUser(data.user);await firstSync();hideGate();renderAccount()}
-  async function signUp(email,password){setExplicitLogout(false);const {data,error}=await client.auth.signUp({email,password});if(error){setExplicitLogout(true);throw error}if(!data.session){setCurrentUser(null);setStatus('Kontrollera din e-post och bekräfta kontot.');setExplicitLogout(true);return}setCurrentUser(data.user);await firstSync();hideGate();renderAccount()}
-  async function signOut(){setExplicitLogout(true);if(user){const result=await push();if(result==='conflict'){setExplicitLogout(false);return}if(result==='local-changed'){setExplicitLogout(false);pendingLocal=true;schedulePush();return}}const {error}=await client.auth.signOut({scope:'local'});if(error)console.error(error);setCurrentUser(null);clearConflictStatus();clearAppData();renderAccount();showGate()}
+  function schedulePush(){clearTimeout(syncTimer);if(logoutInProgress||authBusy||localStorage.getItem(JOURNAL)!==null)return;syncTimer=setTimeout(()=>{syncTimer=null;if(!user||explicitlyLoggedOut()||!pendingLocal||logoutInProgress||authBusy||localStorage.getItem(JOURNAL)!==null)return;if(syncing){schedulePush();return}push().catch(e=>setStatus(e.message||'Kunde inte synka'))},700)}
+  async function push(forLogout=false){if(!client||!user||applying||syncing||logoutInProgress&&!forLogout)return'busy';if(pauseForJournal())return'conflict';if(legacyRecoveryState)return'legacy-recovery';const id=assertAccount(),generationAtStart=localGeneration;syncing=true;syncOwner=id;try{const local=snapshot(),r=await remoteRow();if(localGeneration!==generationAtStart||!snapshotsEqual(snapshot(),local)){pendingLocal=true;return'local-changed'}const decision=await syncDecision(local,r),action=decisionAction(decision);if(localGeneration!==generationAtStart||!snapshotsEqual(snapshot(),local)){pendingLocal=true;return'local-changed'}if(action==='conflict')return await enterLegacyRecovery(local,r,decision)?'legacy-recovery':stopConflict();if(action==='merge')return await reconcileMerged(decision.state,r,generationAtStart,local);if(action==='none'){if(r)await saveBase(r.updated_at,local);if(localGeneration!==generationAtStart){pendingLocal=true;return'local-changed'}pendingLocal=false;clearConflictStatus();return'none'}if(action==='pull'){applySnapshot(r.state||{},local);await saveBase(r.updated_at,r.state||{});if(localGeneration!==generationAtStart){pendingLocal=true;return'local-changed'}pendingLocal=false;clearConflictStatus();return'pulled'}if(action==='insert'){const write=await insertInitial(local);if(write.result!=='pushed')return write.result;const changed=localGeneration!==generationAtStart;pendingLocal=changed;if(changed)return'local-changed';clearConflictStatus();setStatus('Synkad '+new Date(write.at).toLocaleTimeString('sv-SE',{hour:'2-digit',minute:'2-digit'}));return'pushed'}if(action==='push'){const b=baseMeta();if(!b)return stopConflict();const write=await updateConditional(local,b);if(write.result!=='pushed')return write.result;const changed=localGeneration!==generationAtStart;pendingLocal=changed;if(changed)return'local-changed';clearConflictStatus();setStatus('Synkad '+new Date(write.at).toLocaleTimeString('sv-SE',{hour:'2-digit',minute:'2-digit'}));return'pushed'}return stopConflict()}finally{syncing=false;syncOwner=null;if(!pauseForJournal()&&pendingLocal&&user&&!explicitlyLoggedOut()&&!logoutInProgress&&!authBusy)schedulePush()}}
+  async function pull(force=false){if(!client||!user||syncing||logoutInProgress||authBusy)return'busy';if(pauseForJournal())return'conflict';if(legacyRecoveryState)return'legacy-recovery';if(pendingLocal&&!force)return'local-pending';const id=assertAccount(),generationAtStart=localGeneration;syncing=true;syncOwner=id;try{const r=await remoteRow(),local=snapshot();if(localGeneration!==generationAtStart||!snapshotsEqual(snapshot(),local)){pendingLocal=true;return'local-changed'}const decision=await syncDecision(local,r),action=decisionAction(decision);if(localGeneration!==generationAtStart||!snapshotsEqual(snapshot(),local)){pendingLocal=true;return'local-changed'}if(action==='conflict')return await enterLegacyRecovery(local,r,decision)?'legacy-recovery':stopConflict();if(action==='merge')return await reconcileMerged(decision.state,r,generationAtStart,local);if(action==='none'){if(r)await saveBase(r.updated_at,local);if(localGeneration!==generationAtStart){pendingLocal=true;return'local-changed'}pendingLocal=false;clearConflictStatus();return'same'}if(action==='pull'){applySnapshot(r.state||{},local);await saveBase(r.updated_at,r.state||{});if(localGeneration!==generationAtStart){pendingLocal=true;return'local-changed'}pendingLocal=false;clearConflictStatus();return'remote'}if(action==='push'||action==='insert')return'local';return stopConflict()}finally{syncing=false;syncOwner=null;if(!pauseForJournal()&&pendingLocal&&user&&!explicitlyLoggedOut()&&!logoutInProgress&&!authBusy)schedulePush()}}
+  function queuePush(){if(!user||applying)return;localGeneration++;pendingLocal=true;if(!explicitlyLoggedOut()&&!logoutInProgress&&!authBusy)schedulePush()}
+  // Samma serialiserade synkväg för första synk och senare sparning.
+  async function firstSync(){return push()}
+  async function verifiedSession(expected){
+    const {data,error}=await client.auth.getSession();
+    if(error||data?.session?.user?.id!==expected)throw new Error(ownershipMessage);
+    return data.session.user;
+  }
+  async function finishAuthentication(next){
+    const current=await verifiedSession(next?.id);
+    activateAccount(current);setExplicitLogout(false);
+    let syncError=null,result;
+    try{result=await firstSync()}catch(error){syncError=error}
+    // Endast en redan verifierad kontoägare får använda sin lokala kopia utan nät.
+    // En ofullständig återställningsjournal eller ett kontobyte håller fortfarande vyn stängd.
+    if(result==='busy')throw new Error('En synkning pågår redan. Logga in igen när den är klar.');
+    assertAccount(current.id);await verifiedSession(current.id);assertAccount(current.id);
+    hideGate();renderAccount();
+    if(syncError){document.querySelectorAll('[data-cloud-summary-status]').forEach(x=>x.textContent='Inte verifierad');setStatus('Molnet kunde inte verifieras just nu. Du kan använda dina lokala uppgifter. Försök synka igen när anslutningen fungerar.');}
+  }
+  function blockAuthentication(error){
+    setCurrentUser(null);showGate();renderAccount();setStatus(error?.message||ownershipMessage);
+  }
+  async function signIn(email,password){
+    if(reloadRequired){setStatus('Ladda om sidan innan du loggar in igen.');return}
+    if(authBusy||syncing||logoutInProgress)return;
+    authBusy=true;authInterrupted=false;showGate();
+    try{const {data,error}=await client.auth.signInWithPassword({email,password});if(error)throw error;await finishAuthentication(data.user)}
+    catch(error){blockAuthentication(error)}finally{authBusy=false;if(pendingLocal&&user&&!explicitlyLoggedOut())schedulePush()}
+  }
+  async function signUp(email,password){
+    if(reloadRequired){setStatus('Ladda om sidan innan du skapar ett konto.');return}
+    if(authBusy||syncing||logoutInProgress)return;
+    authBusy=true;authInterrupted=false;
+    try{const {data,error}=await client.auth.signUp({email,password});if(error)throw error;if(!data.session){setCurrentUser(null);setStatus('Kontrollera din e-post och bekräfta kontot.');return}await finishAuthentication(data.user)}
+    catch(error){blockAuthentication(error)}finally{authBusy=false;if(pendingLocal&&user&&!explicitlyLoggedOut())schedulePush()}
+  }
+  function logoutBlocked(){setStatus(logoutMessage);return'blocked'}
+  // Supabase SIGNED_OUT är inte i sig ett kvitto på att appdata har synkats.
+  async function finishLogoutAuth(){
+    logoutAuthStarted=true;
+    const {error}=await client.auth.signOut({scope:'local'});if(error)throw error;
+    const session=await client.auth.getSession();if(session.error||session.data?.session)throw new Error(logoutMessage);
+  }
+  function completeLogout(id,expected){
+    setExplicitLogout(true);clearAppData(id,expected);setCurrentUser(null);clearConflictStatus();renderAccount();showGate();
+    document.dispatchEvent(new CustomEvent('malix-cloud-updated'));
+    // Bygg om vyerna från tomt lokalt applager innan nästa konto kan visas.
+    reloadRequired=true;
+    try{window.location?.reload?.()}catch{setStatus('Ladda om sidan innan du loggar in igen.')}
+  }
+  async function retainAfterLogoutError(id){
+    // Misslyckad eller delvis lyckad autentiseringsutloggning: rensa aldrig appdata.
+    try{
+      const current=await verifiedSession(id);assertAccount(id);setCurrentUser(current);setExplicitLogout(false);
+    }catch{setCurrentUser(null);showGate();renderAccount()}
+    pauseForJournal();setStatus(logoutMessage);
+    return'blocked';
+  }
+  async function signOut(){
+    if(!client||!user||syncing||applying||legacyRecoveryBusy||authBusy||logoutInProgress||conflictStatus||legacyRecoveryState||localStorage.getItem(JOURNAL)!==null)return logoutBlocked();
+    let id;try{id=assertAccount()}catch{return logoutBlocked()}
+    logoutInProgress=true;authInterrupted=false;clearTimeout(syncTimer);
+    const generation=localGeneration;
+    let authStarted=false;
+    try{
+      const result=await push(true);
+      if(!['none','pushed','pulled','merged'].includes(result)||conflictStatus||legacyRecoveryState||pendingLocal||localGeneration!==generation)return logoutBlocked();
+      const verified=strictSnapshot(snapshot()),r=await remoteRow();
+      if(localGeneration!==generation||pendingLocal||!snapshotsEqual(snapshot(),verified)||!snapshotsEqual(verified,r?.state||{})||conflictStatus||legacyRecoveryState)return logoutBlocked();
+      assertAccount(id);authStarted=true;await finishLogoutAuth();
+      assertAccount(id);
+      if(localGeneration!==generation||pendingLocal||!snapshotsEqual(snapshot(),verified))throw new Error(logoutMessage);
+      completeLogout(id,verified);return'logged-out';
+    }catch(error){console.error(error);if(authStarted)return await retainAfterLogoutError(id);pauseForJournal();return logoutBlocked()}
+    finally{logoutInProgress=false;logoutAuthStarted=false;authInterrupted=false;if(pendingLocal&&user&&!explicitlyLoggedOut()&&!conflictStatus)schedulePush()}
+  }
   async function deleteSyncedData(){
-    if(!client||!user)return;
+    if(!client||!user||syncing||logoutInProgress||authBusy||conflictStatus||legacyRecoveryState||localStorage.getItem(JOURNAL)!==null)return logoutBlocked();
+    const id=assertAccount();
     const ok=window.confirm('Detta raderar alla synkade appuppgifter från molnet och från den här webbläsaren. Ditt inloggningskonto finns kvar. Vill du fortsätta?');
     if(!ok)return;
-    clearTimeout(syncTimer);
-    pendingLocal=false;
-    const currentUser=user;
-    syncing=true;
+    clearTimeout(syncTimer);logoutInProgress=true;syncing=true;syncOwner=id;authInterrupted=false;
+    const generation=localGeneration,local=snapshot();let authStarted=false;
     try{
-      const {error}=await client.from('user_app_state').delete().eq('user_id',currentUser.id);
-      if(error)throw error;
-    }finally{syncing=false}
-    setExplicitLogout(true);
-    clearAppData();
-    const {error:signOutError}=await client.auth.signOut({scope:'local'});
-    if(signOutError)console.error(signOutError);
-    setCurrentUser(null);
-    renderAccount();
-    showGate();
-    setStatus('Dina synkade appuppgifter är raderade. Kontot finns kvar och du kan logga in igen.');
+      const {error}=await client.from('user_app_state').delete().eq('user_id',id);assertAccount(id);if(error)throw error;
+      if(generation!==localGeneration||!snapshotsEqual(snapshot(),local))throw new Error(logoutMessage);
+      authStarted=true;await finishLogoutAuth();assertAccount(id);
+      if(generation!==localGeneration||!snapshotsEqual(snapshot(),local))throw new Error(logoutMessage);
+      completeLogout(id,local);setStatus('Dina synkade appuppgifter är raderade. Kontot finns kvar och du kan logga in igen.');
+    }catch(error){console.error(error);if(authStarted)await retainAfterLogoutError(id);else logoutBlocked()}
+    finally{syncing=false;syncOwner=null;logoutInProgress=false;logoutAuthStarted=false;authInterrupted=false}
   }
+
+  function gate(){let g=document.querySelector('#malixAuthGate');if(!g){g=document.createElement('div');g.id='malixAuthGate';g.style.cssText='position:fixed;inset:0;z-index:99999;background:#f7f4ed;padding:20px;overflow:auto';document.body.appendChild(g)}return g}
+  function setGateOpen(open){const main=document.querySelector('main');if(main){main.inert=open;if(open)main.setAttribute('aria-hidden','true');else main.removeAttribute('aria-hidden')}gate().style.display=open?'block':'none'}
+  function showGate(){const g=gate();setGateOpen(true);g.innerHTML=`<div style="max-width:520px;margin:6vh auto;background:#fff;padding:24px;border-radius:18px;box-shadow:0 8px 30px rgba(0,0,0,.08)"><p style="font-size:2rem;margin:0">🌿</p><h1>En sak i taget</h1><h2>Logga in</h2><p>Dina registreringar visas först när du är inloggad.</p><label>E-post<input type="email" data-gate-email autocomplete="email"></label><label>Lösenord<input type="password" data-gate-password autocomplete="current-password" minlength="8"></label><div class="chips"><button type="button" class="primary" data-gate-signin>Logga in</button><button type="button" class="secondary" data-gate-signup>Skapa konto</button></div><p><button type="button" class="secondary" data-gate-forgot>Glömt lösenord?</button></p><p class="status" data-gate-status></p></div>`}
+  function showForgotPassword(){const g=gate();setGateOpen(true);g.innerHTML=`<div style="max-width:520px;margin:6vh auto;background:#fff;padding:24px;border-radius:18px;box-shadow:0 8px 30px rgba(0,0,0,.08)"><p style="font-size:2rem;margin:0">🌿</p><h1>En sak i taget</h1><h2>Återställ lösenord</h2><p>Skriv e-postadressen för kontot. Om adressen kan användas för återställning får du ett mejl med nästa steg.</p><label>E-post<input type="email" data-reset-email autocomplete="email"></label><div class="chips"><button type="button" class="primary" data-reset-send>Skicka återställningsmejl</button><button type="button" class="secondary" data-reset-back>Tillbaka</button></div><p class="status" data-gate-status></p></div>`}
+  function showRecoveryPassword(message=''){const g=gate();setGateOpen(true);g.innerHTML=`<div style="max-width:520px;margin:6vh auto;background:#fff;padding:24px;border-radius:18px;box-shadow:0 8px 30px rgba(0,0,0,.08)"><p style="font-size:2rem;margin:0">🌿</p><h1>En sak i taget</h1><h2>Välj nytt lösenord</h2><p>Välj ett nytt lösenord med minst 8 tecken.</p><label>Nytt lösenord<input type="password" data-recovery-password autocomplete="new-password" minlength="8"></label><label>Upprepa nytt lösenord<input type="password" data-recovery-password-again autocomplete="new-password" minlength="8"></label><button type="button" class="primary" data-recovery-save>Spara nytt lösenord</button><p class="status" data-gate-status>${esc(message)}</p></div>`}
+  function showRecoveryError(){const g=gate();setGateOpen(true);g.innerHTML=`<div style="max-width:520px;margin:6vh auto;background:#fff;padding:24px;border-radius:18px;box-shadow:0 8px 30px rgba(0,0,0,.08)"><p style="font-size:2rem;margin:0">🌿</p><h1>En sak i taget</h1><h2>Återställningslänken fungerar inte</h2><p>Länken kan vara ogiltig eller ha gått ut. Begär ett nytt återställningsmejl och försök igen.</p><button type="button" class="primary" data-recovery-restart>Begär nytt återställningsmejl</button><p class="status" data-gate-status></p></div>`}
+  function recoveryHint(){const u=location.href;return /(?:[?#&])type=recovery(?:[&#]|$)/.test(u)}
+  function hideGate(){setGateOpen(false)}
+  async function requestPasswordReset(email){const {error}=await client.auth.resetPasswordForEmail(email,{redirectTo:'https://app.malix.se/'});if(error)throw error;setStatus('Om adressen kan användas för återställning har ett mejl skickats. Kontrollera din inkorg och skräppost.')}
+  async function finishPasswordRecovery(password){if(authBusy||syncing||logoutInProgress)return;const before=assertAccount();authBusy=true;authInterrupted=false;try{const {data,error}=await client.auth.updateUser({password});if(error)throw error;if(data.user?.id!==before)throw new Error(ownershipMessage);assertAccount(before);recoveryMode=false;await finishAuthentication(data.user)}catch(error){blockAuthentication(error)}finally{authBusy=false;if(pendingLocal&&user&&!explicitlyLoggedOut())schedulePush()}}
   function accountPanel(){let p=document.querySelector('#malixCloudPanel');const host=document.querySelector('#settingsCloudHost')||document.querySelector('#settingsHub');if(p){if(host&&!host.contains(p))host.appendChild(p);return p}p=document.createElement('section');p.id='malixCloudPanel';p.className='panel calm';p.style.margin='16px 0';host?.appendChild(p);return p}
   function renderAccount(){const p=accountPanel();if(!p)return;if(!configured()){p.innerHTML='<details><summary><strong>☁️ Konto & synkning</strong></summary><p class="note">Synkning förberedd.</p></details>';return}if(!user||explicitlyLoggedOut()){p.innerHTML='<details><summary><strong>☁️ Konto & synkning · Utloggad</strong></summary><p>Logga in för att se dina uppgifter.</p></details>';return}const storedBackup=recoveryBackup(),backup=storedBackup&&storedBackup.userId===user.id?storedBackup:null,recovery=legacyRecoveryState&&legacyRecoveryState.userId===user.id?'<div data-legacy-recovery style="margin:14px 0;padding:14px;border:1px solid currentColor;border-radius:12px"><h3>Synkningen är pausad</h3><p>Vi kan inte säkert avgöra vilken version som ska användas eftersom den äldre gemensamma synkversionen saknas.</p><p>Välj hur du vill fortsätta:</p><div class="chips"><button type="button" class="secondary" data-recovery-local>Behåll den här enheten</button><button type="button" class="secondary" data-recovery-remote>Behåll molnet</button><button type="button" class="secondary" data-recovery-not-now>Inte nu</button></div></div>':'';p.innerHTML=`<details open><summary><strong>☁️ Konto & synkning · <span data-cloud-summary-status>${conflictStatus?'Pausad':'Synkad'}</span></strong></summary><div style="margin-top:14px"><p>Inloggad som <strong>${esc(user.email||'')}</strong>.</p>${recovery}<div class="chips"><button type="button" class="secondary" data-cloud-pull>Hämta från molnet</button><button type="button" class="secondary" data-cloud-push>Spara till molnet</button><button type="button" class="secondary" data-cloud-logout>Logga ut</button></div><details style="margin-top:14px"><summary>Hantera mina uppgifter</summary><p class="note">Du kan radera dina synkade appuppgifter. Det raderar appens data i molnet och på den här enheten, men inte själva inloggningskontot.</p><button type="button" class="secondary" data-cloud-delete>Radera mina synkade uppgifter</button>${backup?'<p><button type="button" class="secondary" data-recovery-export>Ladda ner senaste recovery-säkerhetskopian</button></p>':''}</details><p class="status" data-cloud-status></p></div></details>`}
-  function wire(){document.addEventListener('click',async e=>{try{if(e.target.closest('[data-recovery-export]')){downloadRecoveryBackup();return}if(e.target.closest('[data-recovery-not-now]')){setStatus('Inga uppgifter ändrades. Synkningen är fortsatt pausad.');return}if(e.target.closest('[data-recovery-local]')){if(!legacyRecoveryState)return;const ok=window.confirm('Du har valt att behålla uppgifterna på den här enheten.\n\nMolnversionen kommer att ersättas.\n\nEn säkerhetskopia av båda versionerna sparas först.\n\nVill du fortsätta?');if(ok)await runLegacyRecovery('local');return}if(e.target.closest('[data-recovery-remote]')){if(!legacyRecoveryState)return;const ok=window.confirm('Du har valt att behålla uppgifterna i molnet.\n\nUppgifterna på den här enheten kommer att ersättas.\n\nEn säkerhetskopia av båda versionerna sparas först.\n\nVill du fortsätta?');if(ok)await runLegacyRecovery('remote');return}if(e.target.closest('[data-gate-forgot]')){showForgotPassword();return}if(e.target.closest('[data-reset-back]')){showGate();return}if(e.target.closest('[data-recovery-restart]')){recoveryMode=false;showForgotPassword();return}if(e.target.closest('[data-reset-send]')){const email=gate().querySelector('[data-reset-email]')?.value.trim();if(!email){setStatus('Fyll i din e-postadress.');return}setStatus('Skickar…');await requestPasswordReset(email);return}if(e.target.closest('[data-recovery-save]')){const g=gate(),password=g.querySelector('[data-recovery-password]')?.value||'',again=g.querySelector('[data-recovery-password-again]')?.value||'';if(password.length<8){setStatus('Lösenordet måste innehålla minst 8 tecken.');return}if(password!==again){setStatus('Lösenorden stämmer inte överens.');return}setStatus('Sparar…');await finishPasswordRecovery(password);return}if(e.target.closest('[data-gate-signin],[data-gate-signup]')){const g=gate(),email=g.querySelector('[data-gate-email]')?.value.trim(),password=g.querySelector('[data-gate-password]')?.value||'';if(!email||password.length<8){setStatus('Fyll i e-post och minst 8 tecken i lösenordet.');return}if(e.target.closest('[data-gate-signin]'))await signIn(email,password);else await signUp(email,password);return}if(e.target.closest('[data-cloud-pull]')){setStatus('Hämtar…');const result=await pull(true);if(result==='remote')setStatus('Molndata hämtad.');else if(result==='merged')setStatus('Ändringar från båda enheterna har förenats och synkats.');else if(result==='same')setStatus('Dina uppgifter är redan synkade.');else if(result==='local')setStatus('Ingen molndata att hämta.');else if(result==='local-changed')setStatus('Hämtningen avbröts eftersom uppgifterna ändrades. Försök igen.');else if(result==='busy')setStatus('En synkning pågår redan. Försök igen om en stund.');return}if(e.target.closest('[data-cloud-push]')){setStatus('Sparar…');const result=await push();if(result==='pulled')setStatus('Molndata hämtad. Inget behövde sparas.');else if(result==='merged')setStatus('Ändringar från båda enheterna har förenats och synkats.');else if(result==='none')setStatus('Dina uppgifter är redan synkade.');else if(result==='local-changed')setStatus('Uppgifterna ändrades under synkningen. En ny synkning väntar.');else if(result===undefined)setStatus('Kunde inte spara till molnet just nu. Försök igen om en stund.');return}if(e.target.closest('[data-cloud-delete]')){await deleteSyncedData();return}if(e.target.closest('[data-cloud-logout]')){await signOut();return}}catch(err){console.error(err);setStatus(err?.message||'Något gick fel. Inga uppgifter har raderats.')}});const os=Storage.prototype.setItem,or=Storage.prototype.removeItem;Storage.prototype.setItem=function(k,v){const r=os.call(this,k,v);if(this===localStorage&&isAppKey(k)&&!applying)queuePush();return r};Storage.prototype.removeItem=function(k){const r=or.call(this,k);if(this===localStorage&&isAppKey(k)&&!applying)queuePush();return r};window.addEventListener('focus',()=>{if(user&&!explicitlyLoggedOut()){pull().catch(console.error);scheduleEntitlementCheck()}});document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&user&&!explicitlyLoggedOut()){pull().catch(console.error);scheduleEntitlementCheck()}})}
-  async function init(){wire();renderAccount();if(!configured())return;client=window.supabase.createClient(CONFIG.url,CONFIG.anonKey,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});const hintedRecovery=recoveryHint();client.auth.onAuthStateChange((ev,session)=>{if(ev==='PASSWORD_RECOVERY'){recoveryMode=true;setExplicitLogout(false);setCurrentUser(session?.user||null);if(user)showRecoveryPassword();else showRecoveryError();return}if(recoveryMode){setCurrentUser(session?.user||user);if(user)showRecoveryPassword();return}if(explicitlyLoggedOut()){setCurrentUser(null);renderAccount();showGate();return}const next=session?.user||null;if(!next){setCurrentUser(null);clearAppData();renderAccount();showGate()}else{setCurrentUser(next);hideGate();renderAccount()}});if(explicitlyLoggedOut()&&!hintedRecovery){try{await client.auth.signOut({scope:'local'})}catch{}setCurrentUser(null);setAuthReady();clearAppData();renderAccount();showGate();return}const {data}=await client.auth.getSession();setCurrentUser(data.session?.user||null);setAuthReady();if(hintedRecovery){if(user){recoveryMode=true;setExplicitLogout(false);showRecoveryPassword()}else showRecoveryError();return}if(!user){clearAppData();renderAccount();showGate()}else{hideGate();renderAccount();try{await firstSync()}catch(e){console.error(e);setStatus('Kunde inte läsa molndata just nu.')}}}
+  function wire(){document.addEventListener('click',async e=>{try{if(e.target.closest('[data-recovery-export]')){downloadRecoveryBackup();return}if(e.target.closest('[data-recovery-not-now]')){setStatus('Inga uppgifter ändrades. Synkningen är fortsatt pausad.');return}if(e.target.closest('[data-recovery-local]')){if(!legacyRecoveryState)return;const ok=window.confirm('Du har valt att behålla uppgifterna på den här enheten.\n\nMolnversionen kommer att ersättas.\n\nEn säkerhetskopia av båda versionerna sparas först.\n\nVill du fortsätta?');if(ok)await runLegacyRecovery('local');return}if(e.target.closest('[data-recovery-remote]')){if(!legacyRecoveryState)return;const ok=window.confirm('Du har valt att behålla uppgifterna i molnet.\n\nUppgifterna på den här enheten kommer att ersättas.\n\nEn säkerhetskopia av båda versionerna sparas först.\n\nVill du fortsätta?');if(ok)await runLegacyRecovery('remote');return}if(e.target.closest('[data-gate-forgot]')){showForgotPassword();return}if(e.target.closest('[data-reset-back]')){showGate();return}if(e.target.closest('[data-recovery-restart]')){recoveryMode=false;showForgotPassword();return}if(e.target.closest('[data-reset-send]')){const email=gate().querySelector('[data-reset-email]')?.value.trim();if(!email){setStatus('Fyll i din e-postadress.');return}setStatus('Skickar…');await requestPasswordReset(email);return}if(e.target.closest('[data-recovery-save]')){const g=gate(),password=g.querySelector('[data-recovery-password]')?.value||'',again=g.querySelector('[data-recovery-password-again]')?.value||'';if(password.length<8){setStatus('Lösenordet måste innehålla minst 8 tecken.');return}if(password!==again){setStatus('Lösenorden stämmer inte överens.');return}setStatus('Sparar…');await finishPasswordRecovery(password);return}if(e.target.closest('[data-gate-signin],[data-gate-signup]')){const g=gate(),email=g.querySelector('[data-gate-email]')?.value.trim(),password=g.querySelector('[data-gate-password]')?.value||'';if(!email||password.length<8){setStatus('Fyll i e-post och minst 8 tecken i lösenordet.');return}if(e.target.closest('[data-gate-signin]'))await signIn(email,password);else await signUp(email,password);return}if(e.target.closest('[data-cloud-pull]')){setStatus('Hämtar…');const result=await pull(true);if(result==='remote')setStatus('Molndata hämtad.');else if(result==='merged')setStatus('Ändringar från båda enheterna har förenats och synkats.');else if(result==='same')setStatus('Dina uppgifter är redan synkade.');else if(result==='local')setStatus('Ingen molndata att hämta.');else if(result==='local-changed')setStatus('Hämtningen avbröts eftersom uppgifterna ändrades. Försök igen.');else if(result==='busy')setStatus('En synkning pågår redan. Försök igen om en stund.');return}if(e.target.closest('[data-cloud-push]')){setStatus('Sparar…');const result=await push();if(result==='pulled')setStatus('Molndata hämtad. Inget behövde sparas.');else if(result==='merged')setStatus('Ändringar från båda enheterna har förenats och synkats.');else if(result==='none')setStatus('Dina uppgifter är redan synkade.');else if(result==='local-changed')setStatus('Uppgifterna ändrades under synkningen. En ny synkning väntar.');else if(result===undefined)setStatus('Kunde inte spara till molnet just nu. Försök igen om en stund.');return}if(e.target.closest('[data-cloud-delete]')){await deleteSyncedData();return}if(e.target.closest('[data-cloud-logout]')){await signOut();return}}catch(err){console.error(err);setStatus(err?.message||'Något gick fel. Inga uppgifter har raderats.')}});const os=Storage.prototype.setItem,or=Storage.prototype.removeItem;Storage.prototype.setItem=function(k,v){const app=this===localStorage&&isAppKey(k)&&!applying;if(app)assertLocalMutation();const r=os.call(this,k,v);if(app)queuePush();return r};Storage.prototype.removeItem=function(k){const app=this===localStorage&&isAppKey(k)&&!applying;if(app)assertLocalMutation();const r=or.call(this,k);if(app)queuePush();return r};window.addEventListener('storage',e=>{if(e.key===OWNER||e.key===META||e.key===JOURNAL||e.key===null){if(user){try{assertAccount()}catch(error){if(!pauseForJournal())blockAuthentication(error)}}}if(user&&(e.key===null||isAppKey(e.key)))queuePush()});window.addEventListener('focus',()=>{if(user&&!explicitlyLoggedOut()){pull().catch(console.error);scheduleEntitlementCheck()}});document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&user&&!explicitlyLoggedOut()){pull().catch(console.error);scheduleEntitlementCheck()}})}
+  function handleAuthEvent(ev,session){
+    const next=session?.user||null;
+    if(ev==='PASSWORD_RECOVERY')authRecoverySeen=true;
+    if(logoutInProgress){if(next&&next.id!==user?.id||!next&&!logoutAuthStarted){authInterrupted=true;blockAuthentication(new Error(ownershipMessage))}return}
+    if(authBusy){if(user&&next?.id!==user.id){authInterrupted=true;setCurrentUser(null);showGate()}return}
+    if(ev==='PASSWORD_RECOVERY'){
+      try{authInterrupted=false;activateAccount(next);recoveryMode=true;setExplicitLogout(false);showRecoveryPassword()}catch(error){blockAuthentication(error)}
+      return;
+    }
+    if(!next){setCurrentUser(null);renderAccount();showGate();return}
+    if(user?.id===next.id){try{assertAccount(next.id);setCurrentUser(next);if(recoveryMode)showRecoveryPassword()}catch(error){blockAuthentication(error)}return}
+    // Vid sessionsbyte i annan flik: dölj data och kräv ny verifierad inloggning.
+    setCurrentUser(null);renderAccount();showGate();
+    setStatus('Logga in igen för att läsa uppgifterna säkert.');
+  }
+  async function init(){
+    wire();renderAccount();if(!configured())return;
+    showGate();authBusy=true;authInterrupted=false;
+    try{
+      client=window.supabase.createClient(CONFIG.url,CONFIG.anonKey,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
+      const hintedRecovery=recoveryHint();client.auth.onAuthStateChange(handleAuthEvent);
+      if(explicitlyLoggedOut()&&!hintedRecovery){try{await client.auth.signOut({scope:'local'})}catch{}setCurrentUser(null);setAuthReady();renderAccount();showGate();return}
+      const {data,error}=await client.auth.getSession();if(error)throw error;
+      setAuthReady();const next=data?.session?.user||null;
+      if(hintedRecovery||authRecoverySeen){if(next){activateAccount(next);recoveryMode=true;setExplicitLogout(false);showRecoveryPassword()}else showRecoveryError();return}
+      if(!next){setCurrentUser(null);renderAccount();showGate();return}
+      await finishAuthentication(next);
+    }catch(error){console.error(error);blockAuthentication(error)}
+    finally{authBusy=false;if(pendingLocal&&user&&!explicitlyLoggedOut())schedulePush()}
+  }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
 })();
