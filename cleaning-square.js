@@ -128,7 +128,55 @@
   root.querySelectorAll('[data-daily-clean-delete]').forEach(btn=>btn.onclick=guard(root,()=>{const s=state(),id=btn.dataset.dailyCleanDelete;if(!(s.dailyTasks[key]||[]).some(x=>String(x.id)===id))throw new Error(staleText);s.dailyTasks[key]=s.dailyTasks[key].filter(x=>String(x.id)!==id);delete s.done[key]?.[dailyTaskId(id)];save(s);renderTodayView()},key));
  }
 
- function renderTodayView(){const root=document.querySelector('#cleaningToday');if(!root)return;const {s,now,key,room,data}=todayInfo(),r=s.reflections[key]||{};if(room==='Vila / valfritt'){root.innerHTML=`<button class="back" data-clean-back>← Mitt hem</button><h2>🧹 Dagens städning</h2><section class="panel calm"><p class="eyebrow">${weekdayName(now.getDay())}</p><h3>🌿 Vila eller välj själv</h3><p>Idag finns inget bestämt rum. Du kan vila eller lägga till något litet som behöver göras just idag.</p></section>${dailyTasksPanel(s,key)}${reflectionForm(r)}`;wireDailyTasks(root,key);wireReflection(root,key,renderTodayView);return}const tasks=allTasks(data);root.innerHTML=`<button class="back" data-clean-back>← Mitt hem</button><h2>🧹 Dagens städning</h2><p class="subtitle">Här ser du din egen lista och väljer själv hur mycket som är rimligt.</p><section class="panel"><p class="eyebrow">${weekdayName(now.getDay())}</p><h3>Idag: ${esc(room)}</h3>${tasks.length?`<div>${tasks.map(task=>`<label style="display:flex;gap:10px;align-items:flex-start;margin:10px 0"><input type="checkbox" data-clean-task="${encodeURIComponent(taskId(room,task))}" ${s.done[key][taskId(room,task)]?'checked':''}><span>${esc(task)}</span></label>`).join('')}</div>`:'<p class="note">Din lista är tom. Du kan lägga till uppgifter i Min hemstruktur.</p>'}</section>${dailyTasksPanel(s,key)}${reflectionForm(r)}`;root.querySelectorAll('[data-clean-task]').forEach(el=>el.onchange=guard(root,()=>{const info=todayInfo(),id=decodeURIComponent(el.dataset.cleanTask);if(info.key!==key||info.room!==room||!allTasks(info.data).some(t=>taskId(room,t)===id))throw new Error(staleText);const st=state();st.done[key]=st.done[key]||{};st.done[key][id]=el.checked;save(st)},key));wireDailyTasks(root,key);wireReflection(root,key,renderTodayView)}
+ // Rumsvalet gäller bara den öppna dagens vy, aldrig den sparade städveckan.
+ let chosenTodayRoom=null;
+ function todayRoomInfo(){
+  const info=todayInfo(),plannedRoom=info.room;
+  if(chosenTodayRoom&&(chosenTodayRoom.key!==info.key||!own(info.s.rooms,chosenTodayRoom.room)||(plannedRoom!=='Vila / valfritt'&&chosenTodayRoom.room===plannedRoom)))chosenTodayRoom=null;
+  const room=chosenTodayRoom?chosenTodayRoom.room:plannedRoom;
+  return {...info,plannedRoom,room,data:info.s.rooms[room]||{tasks:[],priority:[]},isRest:!chosenTodayRoom&&plannedRoom==='Vila / valfritt'};
+ }
+ function renderTodayRoomPanel(root,info){
+  const panel=root.querySelector('#cleaningRoomPanel');if(!panel)return;
+  const {s,now,key,room,plannedRoom,data,isRest}=info;
+  const plannedLabel=plannedRoom==='Vila / valfritt'?'Vila / valfritt':plannedRoom;
+  const rooms=Object.keys(s.rooms).filter(name=>name!==plannedRoom||plannedRoom==='Vila / valfritt');
+  const currentValue=chosenTodayRoom?'room:'+encodeURIComponent(chosenTodayRoom.room):'planned';
+  panel.className=isRest?'panel calm':'panel';
+  const tasks=allTasks(data);
+  panel.innerHTML=`<p class="eyebrow">${weekdayName(now.getDay())}</p><p class="note">Dagens plan: ${esc(plannedLabel)}</p><label for="cleaningRoomChoice"><strong>Välj rum</strong><select id="cleaningRoomChoice" style="width:100%;min-height:48px;font-size:1rem"><option value="planned" ${currentValue==='planned'?'selected':''}>Dagens plan – ${esc(plannedLabel)}</option>${rooms.map(name=>{const value='room:'+encodeURIComponent(name);return `<option value="${esc(value)}" ${value===currentValue?'selected':''}>${esc(name)}</option>`}).join('')}</select></label>${chosenTodayRoom?'<button type="button" class="secondary" data-clean-planned-room style="min-height:44px;width:100%;margin:8px 0">Tillbaka till dagens plan</button>':''}${isRest?'<h3>🌿 Vila eller välj själv</h3><p>Idag finns inget bestämt rum. Du kan vila, välja ett rum eller lägga till något litet som behöver göras just idag.</p>':`<h3>${chosenTodayRoom?'Valt rum:':'Idag:'} ${esc(room)}</h3>${tasks.length?`<div>${tasks.map(task=>`<label style="display:flex;gap:10px;align-items:flex-start;margin:10px 0"><input type="checkbox" data-clean-task="${encodeURIComponent(taskId(room,task))}" ${s.done[key][taskId(room,task)]?'checked':''}><span>${esc(task)}</span></label>`).join('')}</div>`:'<p class="note">Din lista är tom. Du kan lägga till uppgifter i Min hemstruktur.</p>'}`}`;
+  const select=panel.querySelector('#cleaningRoomChoice');
+  const choose=guard(root,value=>{
+   const latest=todayRoomInfo();
+   if(latest.key!==key)throw new Error(staleText);
+   if(value==='planned')chosenTodayRoom=null;
+   else{
+    if(!value.startsWith('room:'))throw new Error(staleText);
+    const name=decodeURIComponent(value.slice(5));
+    if(!own(latest.s.rooms,name))throw new Error(staleText);
+    chosenTodayRoom={key,room:name};
+   }
+   renderTodayRoomPanel(root,todayRoomInfo());
+   panel.querySelector('#cleaningRoomChoice')?.focus();
+  },key);
+  if(select)select.onchange=()=>{if(panel.contains(select))choose(select.value)};
+  const back=panel.querySelector('[data-clean-planned-room]');
+  if(back)back.onclick=()=>{if(panel.contains(back))choose('planned')};
+  panel.querySelectorAll('[data-clean-task]').forEach(el=>{
+   const toggle=guard(root,()=>{
+    const latest=todayRoomInfo(),id=decodeURIComponent(el.dataset.cleanTask);
+    if(latest.key!==key||latest.room!==room||latest.isRest||!allTasks(latest.data).some(t=>taskId(room,t)===id))throw new Error(staleText);
+    const st=state();st.done[key]=st.done[key]||{};st.done[key][id]=el.checked;save(st);
+   },key);
+   el.onchange=()=>{if(panel.contains(el))toggle()};
+  });
+ }
+ function renderTodayView(){
+  const root=document.querySelector('#cleaningToday');if(!root)return;
+  const info=todayRoomInfo(),{s,key}=info,r=s.reflections[key]||{};
+  root.innerHTML=`<button class="back" data-clean-back>← Mitt hem</button><h2>🧹 Dagens städning</h2><p class="subtitle">Här ser du din egen lista och väljer själv hur mycket som är rimligt.</p><section id="cleaningRoomPanel" class="panel"></section>${dailyTasksPanel(s,key)}${reflectionForm(r)}`;
+  renderTodayRoomPanel(root,info);wireDailyTasks(root,key);wireReflection(root,key,renderTodayView);
+ }
 
  function nextUndone(room,data,s,key){const tasks=allTasks(data),priority=(data.priority||[]).filter(t=>tasks.some(x=>norm(x)===norm(t))),rest=tasks.filter(t=>!priority.some(p=>norm(p)===norm(t)));return [...priority,...rest].filter(t=>!s.done[key][taskId(room,t)])}
  let supportRoom=null;
@@ -203,6 +251,6 @@
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')refreshActive()});
   setInterval(refreshActive,30000);
  }
- window.malixOpenCleaning=id=>{if(!viewIds.includes(id))return;viewIds.forEach(ensureView);if(id==='cleaningStep')supportRoom=null;refresh(document.querySelector('#'+id));show(id)};
+ window.malixOpenCleaning=id=>{if(!viewIds.includes(id))return;viewIds.forEach(ensureView);if(id==='cleaningStep')supportRoom=null;if(id==='cleaningToday')chosenTodayRoom=null;refresh(document.querySelector('#'+id));show(id)};
  build();wire();
 })();
