@@ -10,7 +10,7 @@
     info.innerHTML=`
       <h3>Arbetsmaterial – Städa i fyrkanter</h3>
       <p>Vill du arbeta med metoden på papper finns arbetsmaterialet med 23 arbetsblad.</p>
-      <a class="secondary" href="${WORKBOOK_URL}" target="_blank" rel="noopener noreferrer">Se arbetsmaterialet</a>`;
+      <a class="secondary" href="${WORKBOOK_URL}" target="_blank" rel="noopener noreferrer">Köp arbetsmaterialet – 79 kr</a>`;
     host.appendChild(info);
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',run,{once:true});else run();
