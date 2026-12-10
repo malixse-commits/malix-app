@@ -107,6 +107,40 @@
  const allTasks=data=>uniqueTasks(data?.tasks||[...(data?.standard||[]),...(data?.custom||[])]);
  const taskId=(room,task)=>`${room}::${task}`;
  const dailyTaskId=id=>`Dagens egna::${id}`;
+ // Kalenderdatum, inte antal timmar: fungerar även vid sommartidsbyte.
+ function calendarDayNumber(key){
+  if(typeof key!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(key))return null;
+  const ms=Date.parse(key+'T00:00:00Z');
+  return Number.isFinite(ms)&&new Date(ms).toISOString().slice(0,10)===key?ms/86400000:null;
+ }
+ // Läs hela done. Endast exakt uppgiftsnyckel och true räknas; fritext och framtida/felaktiga datum ignoreras.
+ function lastDoneDates(done,keys,today){
+  const wanted=new Set(keys),latest=new Map(),end=calendarDayNumber(today);
+  if(end===null)return latest;
+  for(const [date,entries] of Object.entries(done||{})){
+   const day=calendarDayNumber(date);
+   if(day===null||day>end)continue;
+   for(const id of wanted)if(own(entries,id)&&entries[id]===true&&(!latest.has(id)||date>latest.get(id)))latest.set(id,date);
+  }
+  return latest;
+ }
+ function lastDoneText(date,today){
+  const from=calendarDayNumber(date),to=calendarDayNumber(today);
+  if(from===null||to===null||from>to)return 'Inget tidigare datum registrerat.';
+  const days=to-from;
+  if(days===0)return 'Senast registrerat: idag.';
+  if(days===1)return 'Senast registrerat: igår.';
+  if(days<=30)return `Senast registrerat: för ${days} dagar sedan.`;
+  const format=new Intl.DateTimeFormat('sv-SE',{day:'numeric',month:'long',...(date.slice(0,4)!==today.slice(0,4)?{year:'numeric'}:{}),timeZone:'UTC'});
+  return 'Senast registrerat: '+format.format(new Date(from*86400000))+'.';
+ }
+ function lastDoneHtml(date,today){
+  return `<small data-clean-last aria-live="polite" style="display:block;font-size:0.875rem;line-height:1.4;color:inherit;opacity:0.85">${esc(lastDoneText(date,today))}</small>`;
+ }
+ function updateLastDone(control,date,today){
+  const text=control.closest('label')?.querySelector('[data-clean-last]');
+  if(text)text.textContent=lastDoneText(date,today);
+ }
  function show(id){document.querySelectorAll('main > .view').forEach(v=>v.classList.remove('active-view'));document.querySelector('#'+id)?.classList.add('active-view');window.scrollTo({top:0,behavior:'smooth'})}
  function ensureView(id){let s=document.querySelector('#'+id);if(!s){s=document.createElement('section');s.id=id;s.className='view';document.querySelector('main')?.appendChild(s)}return s}
  function roomKeyFor(s,room){if(s.rooms[room])return room;if(/dusch|tvätt|torkrum/i.test(String(room||''))){const match=Object.keys(s.rooms).find(name=>/dusch|tvätt|torkrum/i.test(name));if(match)return match}return room}
@@ -119,12 +153,12 @@
   form.onsubmit=e=>{e.preventDefault();submit()};
  }
 
- function dailyTasksPanel(s,key){const items=s.dailyTasks[key]||[];return `<section class="panel calm" style="margin-top:16px"><h3>➕ Lägg till något för idag</h3><p class="note">En engångsuppgift som bara gäller idag. Den ändrar inte din vanliga städlista.</p><div style="display:flex;gap:8px;flex-wrap:wrap"><input id="todayCleaningTask" style="flex:1;min-width:180px" placeholder="t.ex. vattna blommor"><button type="button" class="secondary" id="addTodayCleaningTask">Lägg till</button></div><p id="todayCleaningStatus" class="status"></p>${items.length?`<div style="margin-top:12px">${items.map(item=>`<article class="recipe-card" style="display:flex;gap:10px;align-items:center;justify-content:space-between"><label style="display:flex;gap:10px;align-items:center;flex:1"><input type="checkbox" data-daily-clean-check="${esc(item.id)}" ${s.done[key][dailyTaskId(item.id)]?'checked':''}><span>${esc(item.text)}</span></label><button type="button" class="secondary" data-daily-clean-delete="${esc(item.id)}">Ta bort</button></article>`).join('')}</div>`:''}</section>`}
+ function dailyTasksPanel(s,key){const items=s.dailyTasks[key]||[];return `<section class="panel calm" style="margin-top:16px"><h3>➕ Lägg till något för idag</h3><p class="note">En engångsuppgift som bara gäller idag. Den ändrar inte din vanliga städlista.</p><div style="display:flex;gap:8px;flex-wrap:wrap"><input id="todayCleaningTask" style="flex:1;min-width:180px" placeholder="t.ex. vattna blommor"><button type="button" class="secondary" id="addTodayCleaningTask">Lägg till</button></div><p id="todayCleaningStatus" class="status"></p>${items.length?`<div style="margin-top:12px">${items.map(item=>`<article class="recipe-card" style="display:flex;gap:10px;align-items:center;justify-content:space-between"><label style="display:flex;gap:10px;align-items:center;flex:1"><input type="checkbox" data-daily-clean-check="${esc(item.id)}" ${s.done[key][dailyTaskId(item.id)]?'checked':''}><span><span>${esc(item.text)}</span>${lastDoneHtml(s.done[key][dailyTaskId(item.id)]===true?key:null,key)}</span></label><button type="button" class="secondary" data-daily-clean-delete="${esc(item.id)}">Ta bort</button></article>`).join('')}</div>`:''}</section>`}
  function wireDailyTasks(root,key){
   const input=root.querySelector('#todayCleaningTask'),add=root.querySelector('#addTodayCleaningTask');
   const doAdd=guard(root,()=>{const text=input?.value.trim();if(!text){const status=root.querySelector('#todayCleaningStatus');if(status)status.textContent='Skriv en uppgift först.';return}const s=state();s.dailyTasks[key]=s.dailyTasks[key]||[];if(s.dailyTasks[key].some(x=>norm(x.text)===norm(text))){const status=root.querySelector('#todayCleaningStatus');if(status)status.textContent='Den uppgiften finns redan idag.';return}s.dailyTasks[key].push({id:'daily-'+Date.now()+'-'+Math.random().toString(36).slice(2,7),text});save(s);renderTodayView()},key);
   if(add)add.onclick=doAdd;if(input)input.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();doAdd()}};
-  root.querySelectorAll('[data-daily-clean-check]').forEach(box=>box.onchange=guard(root,()=>{const s=state(),id=box.dataset.dailyCleanCheck;if(!(s.dailyTasks[key]||[]).some(x=>String(x.id)===id))throw new Error(staleText);s.done[key]=s.done[key]||{};s.done[key][dailyTaskId(id)]=box.checked;save(s)},key));
+  root.querySelectorAll('[data-daily-clean-check]').forEach(box=>box.onchange=guard(root,()=>{const s=state(),id=box.dataset.dailyCleanCheck;if(!(s.dailyTasks[key]||[]).some(x=>String(x.id)===id))throw new Error(staleText);s.done[key]=s.done[key]||{};s.done[key][dailyTaskId(id)]=box.checked;save(s);updateLastDone(box,s.done[key][dailyTaskId(id)]===true?key:null,key)},key));
   root.querySelectorAll('[data-daily-clean-delete]').forEach(btn=>btn.onclick=guard(root,()=>{const s=state(),id=btn.dataset.dailyCleanDelete;if(!(s.dailyTasks[key]||[]).some(x=>String(x.id)===id))throw new Error(staleText);s.dailyTasks[key]=s.dailyTasks[key].filter(x=>String(x.id)!==id);delete s.done[key]?.[dailyTaskId(id)];save(s);renderTodayView()},key));
  }
 
@@ -144,7 +178,8 @@
   const currentValue=chosenTodayRoom?'room:'+encodeURIComponent(chosenTodayRoom.room):'planned';
   panel.className=isRest?'panel calm':'panel';
   const tasks=allTasks(data);
-  panel.innerHTML=`<p class="eyebrow">${weekdayName(now.getDay())}</p><p class="note">Dagens plan: ${esc(plannedLabel)}</p><label for="cleaningRoomChoice"><strong>Välj rum</strong><select id="cleaningRoomChoice" style="width:100%;min-height:48px;font-size:1rem"><option value="planned" ${currentValue==='planned'?'selected':''}>Dagens plan – ${esc(plannedLabel)}</option>${rooms.map(name=>{const value='room:'+encodeURIComponent(name);return `<option value="${esc(value)}" ${value===currentValue?'selected':''}>${esc(name)}</option>`}).join('')}</select></label>${chosenTodayRoom?'<button type="button" class="secondary" data-clean-planned-room style="min-height:44px;width:100%;margin:8px 0">Tillbaka till dagens plan</button>':''}${isRest?'<h3>🌿 Vila eller välj själv</h3><p>Idag finns inget bestämt rum. Du kan vila, välja ett rum eller lägga till något litet som behöver göras just idag.</p>':`<h3>${chosenTodayRoom?'Valt rum:':'Idag:'} ${esc(room)}</h3>${tasks.length?`<div>${tasks.map(task=>`<label style="display:flex;gap:10px;align-items:flex-start;margin:10px 0"><input type="checkbox" data-clean-task="${encodeURIComponent(taskId(room,task))}" ${s.done[key][taskId(room,task)]?'checked':''}><span>${esc(task)}</span></label>`).join('')}</div>`:'<p class="note">Din lista är tom. Du kan lägga till uppgifter i Min hemstruktur.</p>'}`}`;
+  const latestDates=lastDoneDates(s.done,tasks.map(task=>taskId(room,task)),key);
+  panel.innerHTML=`<p class="eyebrow">${weekdayName(now.getDay())}</p><p class="note">Dagens plan: ${esc(plannedLabel)}</p><label for="cleaningRoomChoice"><strong>Välj rum</strong><select id="cleaningRoomChoice" style="width:100%;min-height:48px;font-size:1rem"><option value="planned" ${currentValue==='planned'?'selected':''}>Dagens plan – ${esc(plannedLabel)}</option>${rooms.map(name=>{const value='room:'+encodeURIComponent(name);return `<option value="${esc(value)}" ${value===currentValue?'selected':''}>${esc(name)}</option>`}).join('')}</select></label>${chosenTodayRoom?'<button type="button" class="secondary" data-clean-planned-room style="min-height:44px;width:100%;margin:8px 0">Tillbaka till dagens plan</button>':''}${isRest?'<h3>🌿 Vila eller välj själv</h3><p>Idag finns inget bestämt rum. Du kan vila, välja ett rum eller lägga till något litet som behöver göras just idag.</p>':`<h3>${chosenTodayRoom?'Valt rum:':'Idag:'} ${esc(room)}</h3>${tasks.length?`<div>${tasks.map(task=>`<label style="display:flex;gap:10px;align-items:flex-start;margin:10px 0"><input type="checkbox" data-clean-task="${encodeURIComponent(taskId(room,task))}" ${s.done[key][taskId(room,task)]?'checked':''}><span><span>${esc(task)}</span>${lastDoneHtml(latestDates.get(taskId(room,task)),key)}</span></label>`).join('')}</div>`:'<p class="note">Din lista är tom. Du kan lägga till uppgifter i Min hemstruktur.</p>'}`}`;
   const select=panel.querySelector('#cleaningRoomChoice');
   const choose=guard(root,value=>{
    const latest=todayRoomInfo();
@@ -166,7 +201,7 @@
    const toggle=guard(root,()=>{
     const latest=todayRoomInfo(),id=decodeURIComponent(el.dataset.cleanTask);
     if(latest.key!==key||latest.room!==room||latest.isRest||!allTasks(latest.data).some(t=>taskId(room,t)===id))throw new Error(staleText);
-    const st=state();st.done[key]=st.done[key]||{};st.done[key][id]=el.checked;save(st);
+    const st=state();st.done[key]=st.done[key]||{};st.done[key][id]=el.checked;save(st);updateLastDone(el,lastDoneDates(st.done,[id],key).get(id),key);
    },key);
    el.onchange=()=>{if(panel.contains(el))toggle()};
   });
