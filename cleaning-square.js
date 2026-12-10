@@ -18,9 +18,33 @@
  const errorText='Städuppgifterna kunde inte läsas eller sparas. Kontrollera dina sparade uppgifter. Oläsbara uppgifter skrivs inte över.';
  const staleText='Städvyn har ändrats. Välj uppgiften igen i den uppdaterade vyn.';
  const invalid=()=>{throw new Error(errorText)};
+ // Valfria metadata; befintliga uppgifter behåller sina gamla historiknycklar.
+ const intervalChoices=[['','Inget bestämt intervall'],['daily','Varje dag'],['three-days','Var tredje dag'],['weekly','Varje vecka'],['fortnightly','Varannan vecka'],['monthly','Varje månad'],['quarterly','Var tredje månad'],['custom','Eget intervall i antal dagar'],['as-needed','Vid behov']];
+ const maxIntervalDays=3650;
+ const validDays=n=>Number.isSafeInteger(n)&&n>=1&&n<=maxIntervalDays;
+ const validInterval=v=>obj(v)&&intervalChoices.some(([kind])=>kind&&kind===v.kind)&&(v.kind==='custom'?validDays(v.days):!own(v,'days'));
+ const pairKey=(room,task)=>JSON.stringify([room,task]);
+ function validPairKey(key){
+  try{const p=JSON.parse(key);return Array.isArray(p)&&p.length===2&&p.every(v=>typeof v==='string'&&v.length>0)&&JSON.stringify(p)===key}catch{return false}
+ }
+ const aliasPattern=/^malix-task@[a-z0-9-]+$/;
+ function describeCompletion(s,id){
+  const alias=own(s.taskAliases||{},id)?s.taskAliases[id]:null;
+  return aliasPattern.test(id)&&obj(alias)&&typeof alias.room==='string'&&typeof alias.task==='string'?{room:alias.room,task:alias.task}:null;
+ }
+ function validateTaskSettings(s){
+  for(const [id,a] of Object.entries(s.taskAliases||{}))if(!aliasPattern.test(id)||!obj(a)||typeof a.room!=='string'||!a.room||typeof a.task!=='string'||!a.task)invalid();
+  for(const [key,m] of Object.entries(s.taskSettings||{})){
+   if(!validPairKey(key)||!obj(m)||(own(m,'interval')&&!validInterval(m.interval)))invalid();
+   if(own(m,'completionId')){
+    const a=describeCompletion(s,m.completionId);
+    if(typeof m.completionId!=='string'||!a||pairKey(a.room,a.task)!==key)invalid();
+   }
+  }
+ }
  const validate=s=>{
   if(!obj(s))invalid();
-  for(const k of ['rooms','schedule','done','dailyTasks','reflections','activityLog'])if(own(s,k)&&!obj(s[k]))invalid();
+  for(const k of ['rooms','schedule','done','dailyTasks','reflections','activityLog','taskSettings','taskAliases'])if(own(s,k)&&!obj(s[k]))invalid();
   for(const room of Object.values(s.rooms||{})){
    if(!obj(room))invalid();
    for(const k of ['tasks','standard','custom','priority'])if(own(room,k)&&(!Array.isArray(room[k])||room[k].some(t=>typeof t!=='string')))invalid();
@@ -33,6 +57,7 @@
   }
   for(const reflection of Object.values(s.reflections||{}))if(!obj(reflection))invalid();
   for(const list of Object.values(s.activityLog||{}))if(!Array.isArray(list)||list.some(v=>!obj(v)))invalid();
+  validateTaskSettings(s);
   return s;
  };
  const versions=new WeakMap();
@@ -70,7 +95,7 @@
    document.dispatchEvent(new CustomEvent('malix-cleaning-changed'));
   }
  }
- window.malixCleaningData=Object.freeze({read:load,save,raw});
+ window.malixCleaningData=Object.freeze({read:load,save,raw,describeCompletion});
  const esc=v=>String(v||'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
  const norm=v=>String(v||'').trim().toLocaleLowerCase('sv-SE').replace(/\s+/g,' ');
  const uniqueTasks=a=>{const seen=new Set();return (a||[]).map(x=>String(x||'').trim()).filter(x=>x&&!seen.has(norm(x))&&seen.add(norm(x)))};
@@ -105,7 +130,31 @@
   return s;
  }
  const allTasks=data=>uniqueTasks(data?.tasks||[...(data?.standard||[]),...(data?.custom||[])]);
- const taskId=(room,task)=>`${room}::${task}`;
+ const taskMeta=(s,room,task)=>s.taskSettings?.[pairKey(room,task)]||{};
+ const taskId=(s,room,task)=>taskMeta(s,room,task).completionId||`${room}::${task}`;
+ function setTaskInterval(s,room,task,interval){
+  if(!own(s.rooms||{},room)||!allTasks(s.rooms[room]).includes(task))throw new Error(staleText);
+  if(interval!==null&&!validInterval(interval))invalid();
+  const key=pairKey(room,task),next={...taskMeta(s,room,task)};
+  if(interval===null)delete next.interval;else next.interval=interval;
+  if(Object.keys(next).length){s.taskSettings=s.taskSettings||{};s.taskSettings[key]=next}
+  else if(s.taskSettings)delete s.taskSettings[key];
+ }
+ function forgetTaskSettings(s,room,task){
+  if(!s.taskSettings)return;
+  if(task!==undefined){delete s.taskSettings[pairKey(room,task)];return}
+  for(const key of Object.keys(s.taskSettings))if(JSON.parse(key)[0]===room)delete s.taskSettings[key];
+ }
+ // Nya uppgifter får en ny identitet även om namnet återanvänds samma dag.
+ // Historikens gamla nycklar och namn behålls; alias sparas även efter borttagning.
+ function assignNewTask(s,room,task){
+  s.taskAliases=s.taskAliases||{};s.taskSettings=s.taskSettings||{};
+  const seed=typeof window.crypto?.randomUUID==='function'?window.crypto.randomUUID():Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
+  let id='malix-task@'+seed.toLowerCase(),suffix=0;
+  while(own(s.taskAliases,id)||Object.values(s.done||{}).some(d=>own(d,id)))id='malix-task@'+seed.toLowerCase()+'-'+(++suffix);
+  s.taskAliases[id]={room,task};
+  s.taskSettings[pairKey(room,task)]={completionId:id};
+ }
  const dailyTaskId=id=>`Dagens egna::${id}`;
  // Kalenderdatum, inte antal timmar: fungerar även vid sommartidsbyte.
  function calendarDayNumber(key){
@@ -178,8 +227,8 @@
   const currentValue=chosenTodayRoom?'room:'+encodeURIComponent(chosenTodayRoom.room):'planned';
   panel.className=isRest?'panel calm':'panel';
   const tasks=allTasks(data);
-  const latestDates=lastDoneDates(s.done,tasks.map(task=>taskId(room,task)),key);
-  panel.innerHTML=`<p class="eyebrow">${weekdayName(now.getDay())}</p><p class="note">Dagens plan: ${esc(plannedLabel)}</p><label for="cleaningRoomChoice"><strong>Välj rum</strong><select id="cleaningRoomChoice" style="width:100%;min-height:48px;font-size:1rem"><option value="planned" ${currentValue==='planned'?'selected':''}>Dagens plan – ${esc(plannedLabel)}</option>${rooms.map(name=>{const value='room:'+encodeURIComponent(name);return `<option value="${esc(value)}" ${value===currentValue?'selected':''}>${esc(name)}</option>`}).join('')}</select></label>${chosenTodayRoom?'<button type="button" class="secondary" data-clean-planned-room style="min-height:44px;width:100%;margin:8px 0">Tillbaka till dagens plan</button>':''}${isRest?'<h3>🌿 Vila eller välj själv</h3><p>Idag finns inget bestämt rum. Du kan vila, välja ett rum eller lägga till något litet som behöver göras just idag.</p>':`<h3>${chosenTodayRoom?'Valt rum:':'Idag:'} ${esc(room)}</h3>${tasks.length?`<div>${tasks.map(task=>`<label style="display:flex;gap:10px;align-items:flex-start;margin:10px 0"><input type="checkbox" data-clean-task="${encodeURIComponent(taskId(room,task))}" ${s.done[key][taskId(room,task)]?'checked':''}><span><span>${esc(task)}</span>${lastDoneHtml(latestDates.get(taskId(room,task)),key)}</span></label>`).join('')}</div>`:'<p class="note">Din lista är tom. Du kan lägga till uppgifter i Min hemstruktur.</p>'}`}`;
+  const latestDates=lastDoneDates(s.done,tasks.map(task=>taskId(s,room,task)),key);
+  panel.innerHTML=`<p class="eyebrow">${weekdayName(now.getDay())}</p><p class="note">Dagens plan: ${esc(plannedLabel)}</p><label for="cleaningRoomChoice"><strong>Välj rum</strong><select id="cleaningRoomChoice" style="width:100%;min-height:48px;font-size:1rem"><option value="planned" ${currentValue==='planned'?'selected':''}>Dagens plan – ${esc(plannedLabel)}</option>${rooms.map(name=>{const value='room:'+encodeURIComponent(name);return `<option value="${esc(value)}" ${value===currentValue?'selected':''}>${esc(name)}</option>`}).join('')}</select></label>${chosenTodayRoom?'<button type="button" class="secondary" data-clean-planned-room style="min-height:44px;width:100%;margin:8px 0">Tillbaka till dagens plan</button>':''}${isRest?'<h3>🌿 Vila eller välj själv</h3><p>Idag finns inget bestämt rum. Du kan vila, välja ett rum eller lägga till något litet som behöver göras just idag.</p>':`<h3>${chosenTodayRoom?'Valt rum:':'Idag:'} ${esc(room)}</h3>${tasks.length?`<div>${tasks.map(task=>`<label style="display:flex;gap:10px;align-items:flex-start;margin:10px 0"><input type="checkbox" data-clean-task="${encodeURIComponent(taskId(s,room,task))}" ${s.done[key][taskId(s,room,task)]?'checked':''}><span><span>${esc(task)}</span>${lastDoneHtml(latestDates.get(taskId(s,room,task)),key)}</span></label>`).join('')}</div>`:'<p class="note">Din lista är tom. Du kan lägga till uppgifter i Min hemstruktur.</p>'}`}`;
   const select=panel.querySelector('#cleaningRoomChoice');
   const choose=guard(root,value=>{
    const latest=todayRoomInfo();
@@ -200,7 +249,7 @@
   panel.querySelectorAll('[data-clean-task]').forEach(el=>{
    const toggle=guard(root,()=>{
     const latest=todayRoomInfo(),id=decodeURIComponent(el.dataset.cleanTask);
-    if(latest.key!==key||latest.room!==room||latest.isRest||!allTasks(latest.data).some(t=>taskId(room,t)===id))throw new Error(staleText);
+    if(latest.key!==key||latest.room!==room||latest.isRest||!allTasks(latest.data).some(t=>taskId(latest.s,room,t)===id))throw new Error(staleText);
     const st=state();st.done[key]=st.done[key]||{};st.done[key][id]=el.checked;save(st);updateLastDone(el,lastDoneDates(st.done,[id],key).get(id),key);
    },key);
    el.onchange=()=>{if(panel.contains(el))toggle()};
@@ -213,24 +262,58 @@
   renderTodayRoomPanel(root,info);wireDailyTasks(root,key);wireReflection(root,key,renderTodayView);
  }
 
- function nextUndone(room,data,s,key){const tasks=allTasks(data),priority=(data.priority||[]).filter(t=>tasks.some(x=>norm(x)===norm(t))),rest=tasks.filter(t=>!priority.some(p=>norm(p)===norm(t)));return [...priority,...rest].filter(t=>!s.done[key][taskId(room,t)])}
+ function nextUndone(room,data,s,key){const tasks=allTasks(data),priority=(data.priority||[]).filter(t=>tasks.some(x=>norm(x)===norm(t))),rest=tasks.filter(t=>!priority.some(p=>norm(p)===norm(t)));return [...priority,...rest].filter(t=>!s.done[key][taskId(s,room,t)])}
  let supportRoom=null;
  function supportDefaultRoom(s){const planned=s.schedule[new Date().getDay()],room=roomKeyFor(s,planned);if(room&&room!=='Vila / valfritt'&&s.rooms[room])return room;return Object.keys(s.rooms)[0]||null}
  function renderSupportStart(){const root=document.querySelector('#cleaningStep');if(!root)return;const s=state(),rooms=Object.keys(s.rooms);root.innerHTML=`<button class="back" data-clean-back>← Mitt hem</button><h2>🌱 En sak i taget</h2><p class="subtitle">För dig som vill ha lite mer hjälp att komma igång. Du behöver bara se nästa möjliga steg.</p><section class="panel calm"><h3>Vad behöver mest hjälp hemma just nu?</h3><div class="choice-grid">${rooms.map(room=>`<button type="button" class="choice-card" data-support-room="${encodeURIComponent(room)}"><span>🧹</span><strong>${esc(room)}</strong><small>Ta en sak i taget här.</small></button>`).join('')}<button type="button" class="choice-card" data-support-any><span>🏠</span><strong>Det är rörigt överallt</strong><small>Hjälp mig välja en startpunkt.</small></button><button type="button" class="choice-card" data-support-unsure><span>🌿</span><strong>Jag vet inte</strong><small>Ge mig bara ett första litet steg.</small></button></div></section>`;root.querySelectorAll('[data-support-room]').forEach(b=>b.onclick=()=>{supportRoom=decodeURIComponent(b.dataset.supportRoom);renderStepView('',supportRoom)});root.querySelector('[data-support-any]')?.addEventListener('click',()=>{supportRoom=supportDefaultRoom(s);renderStepView('Vi börjar på ett ställe. Resten får vänta.',supportRoom)});root.querySelector('[data-support-unsure]')?.addEventListener('click',()=>{supportRoom=supportDefaultRoom(s);renderStepView('Du behöver inte veta. Jag visar bara en liten sak.',supportRoom)})}
- function renderStepView(message='',chosenRoom=supportRoom){const root=document.querySelector('#cleaningStep');if(!root)return;const {s,key}=todayInfo(),room=chosenRoom||supportDefaultRoom(s);if(!room||!s.rooms[room])return renderSupportStart();supportRoom=room;const data=s.rooms[room],r=s.reflections[key]||{},undone=nextUndone(room,data,s,key),tasks=allTasks(data),doneCount=tasks.length-undone.length,current=undone[0],priorityLeft=(data.priority||[]).filter(t=>!s.done[key][taskId(room,t)]).length;root.innerHTML=`<button class="back" data-clean-back>← Mitt hem</button><button type="button" class="secondary" data-support-change>Byt område</button><h2>🌱 En sak i taget</h2><p class="subtitle">Du behöver inte göra hela ${esc(room)}.</p>${message?`<p class="status">${esc(message)}</p>`:''}<section class="panel calm"><p class="eyebrow">${esc(room)} · ${doneCount} gjort</p>${current?`<h3>${priorityLeft>0?'En av dina viktigaste saker':'Nästa lilla sak'}</h3><p style="font-size:1.15rem"><strong>${esc(current)}</strong></p><p class="note">Gör bara den här. Resten behöver du inte hålla i huvudet.</p><div class="chips"><button type="button" class="primary" data-step-done="${encodeURIComponent(taskId(room,current))}">✓ Den är gjord</button><button type="button" class="secondary" data-step-stop>Det räcker för idag</button></div>`:`<h3>Det viktigaste för stunden är gjort.</h3><p>Det finns inget mer på din lista för ${esc(room)} just nu.</p>`}</section>${current?'':reflectionForm(r)}`;root.querySelector('[data-support-change]')?.addEventListener('click',()=>{supportRoom=null;renderSupportStart()});root.querySelector('[data-step-done]')?.addEventListener('click',guard(root,e=>{const st=state(),id=decodeURIComponent(e.currentTarget.dataset.stepDone);if(!st.rooms[room]||!allTasks(st.rooms[room]).some(t=>taskId(room,t)===id))throw new Error(staleText);st.done[key]=st.done[key]||{};st.done[key][id]=true;save(st);renderStepChoice(room)},key));root.querySelector('[data-step-stop]')?.addEventListener('click',()=>renderStepReflection('Du valde att stanna här. Det du gjort räcker för den här gången.',room));if(!current)wireReflection(root,key,()=>renderStepView('',room))}
- function renderStepChoice(room=supportRoom){const root=document.querySelector('#cleaningStep');if(!root)return;const {s,key}=todayInfo(),data=s.rooms[room],remaining=(data?.priority||[]).filter(t=>!s.done[key][taskId(room,t)]).length;root.innerHTML=`<button class="back" data-clean-back>← Mitt hem</button><h2>🌱 En sak i taget</h2><section class="panel calm"><h3>Hur är det nu?</h3><p>Du gjorde en sak. ${remaining===0?'Det du markerat som viktigast är nu gjort.':''}</p><div class="chips"><button type="button" class="primary" data-step-next>Jag kan ta nästa</button><button type="button" class="secondary" data-step-small>Kanske något litet</button><button type="button" class="secondary" data-step-stop>Det räcker för idag</button><button type="button" class="secondary" data-step-reflect>Jag vill reflektera först</button></div></section>`;root.querySelector('[data-step-next]').onclick=()=>renderStepView('Bara nästa sak.',room);root.querySelector('[data-step-small]').onclick=()=>renderStepView('Vi håller det litet. En sak räcker.',room);root.querySelector('[data-step-stop]').onclick=()=>renderStepReflection('Det du gjorde idag räcker för den här gången.',room);root.querySelector('[data-step-reflect]').onclick=()=>renderStepReflection('Lägg märke till hur det blev innan du väljer nästa steg.',room)}
+ function renderStepView(message='',chosenRoom=supportRoom){const root=document.querySelector('#cleaningStep');if(!root)return;const {s,key}=todayInfo(),room=chosenRoom||supportDefaultRoom(s);if(!room||!s.rooms[room])return renderSupportStart();supportRoom=room;const data=s.rooms[room],r=s.reflections[key]||{},undone=nextUndone(room,data,s,key),tasks=allTasks(data),doneCount=tasks.length-undone.length,current=undone[0],priorityLeft=(data.priority||[]).filter(t=>!s.done[key][taskId(s,room,t)]).length;root.innerHTML=`<button class="back" data-clean-back>← Mitt hem</button><button type="button" class="secondary" data-support-change>Byt område</button><h2>🌱 En sak i taget</h2><p class="subtitle">Du behöver inte göra hela ${esc(room)}.</p>${message?`<p class="status">${esc(message)}</p>`:''}<section class="panel calm"><p class="eyebrow">${esc(room)} · ${doneCount} gjort</p>${current?`<h3>${priorityLeft>0?'En av dina viktigaste saker':'Nästa lilla sak'}</h3><p style="font-size:1.15rem"><strong>${esc(current)}</strong></p><p class="note">Gör bara den här. Resten behöver du inte hålla i huvudet.</p><div class="chips"><button type="button" class="primary" data-step-done="${encodeURIComponent(taskId(s,room,current))}">✓ Den är gjord</button><button type="button" class="secondary" data-step-stop>Det räcker för idag</button></div>`:`<h3>Det viktigaste för stunden är gjort.</h3><p>Det finns inget mer på din lista för ${esc(room)} just nu.</p>`}</section>${current?'':reflectionForm(r)}`;root.querySelector('[data-support-change]')?.addEventListener('click',()=>{supportRoom=null;renderSupportStart()});root.querySelector('[data-step-done]')?.addEventListener('click',guard(root,e=>{const st=state(),id=decodeURIComponent(e.currentTarget.dataset.stepDone);if(!st.rooms[room]||!allTasks(st.rooms[room]).some(t=>taskId(st,room,t)===id))throw new Error(staleText);st.done[key]=st.done[key]||{};st.done[key][id]=true;save(st);renderStepChoice(room)},key));root.querySelector('[data-step-stop]')?.addEventListener('click',()=>renderStepReflection('Du valde att stanna här. Det du gjort räcker för den här gången.',room));if(!current)wireReflection(root,key,()=>renderStepView('',room))}
+ function renderStepChoice(room=supportRoom){const root=document.querySelector('#cleaningStep');if(!root)return;const {s,key}=todayInfo(),data=s.rooms[room],remaining=(data?.priority||[]).filter(t=>!s.done[key][taskId(s,room,t)]).length;root.innerHTML=`<button class="back" data-clean-back>← Mitt hem</button><h2>🌱 En sak i taget</h2><section class="panel calm"><h3>Hur är det nu?</h3><p>Du gjorde en sak. ${remaining===0?'Det du markerat som viktigast är nu gjort.':''}</p><div class="chips"><button type="button" class="primary" data-step-next>Jag kan ta nästa</button><button type="button" class="secondary" data-step-small>Kanske något litet</button><button type="button" class="secondary" data-step-stop>Det räcker för idag</button><button type="button" class="secondary" data-step-reflect>Jag vill reflektera först</button></div></section>`;root.querySelector('[data-step-next]').onclick=()=>renderStepView('Bara nästa sak.',room);root.querySelector('[data-step-small]').onclick=()=>renderStepView('Vi håller det litet. En sak räcker.',room);root.querySelector('[data-step-stop]').onclick=()=>renderStepReflection('Det du gjorde idag räcker för den här gången.',room);root.querySelector('[data-step-reflect]').onclick=()=>renderStepReflection('Lägg märke till hur det blev innan du väljer nästa steg.',room)}
  function renderStepReflection(message,room=supportRoom){const root=document.querySelector('#cleaningStep');if(!root)return;const {s,key}=todayInfo(),r=s.reflections[key]||{};root.innerHTML=`<button class="back" data-clean-back>← Mitt hem</button><h2>🌱 En sak i taget</h2><section class="panel calm"><h3>🌿 Stanna här en stund</h3><p>${esc(message)}</p>${room?`<p class="note">Du arbetade med: ${esc(room)}</p>`:''}</section>${reflectionForm(r)}`;wireReflection(root,key,()=>renderStepReflection('Reflektionen är sparad. Du kan lämna det här för idag.',room))}
 
- function roomEditor(s){return Object.entries(s.rooms).map(([name,data])=>{const tasks=allTasks(data),isCustom=!Object.prototype.hasOwnProperty.call(defaults,name);return `<details class="recipe-card"><summary><strong>${esc(name)}</strong></summary><p class="note">Listan började med några standardförslag. Nu är den din: ta bort sådant du inte behöver och lägg till det som hör hemma hos dig.</p><div>${tasks.length?tasks.map(task=>`<article style="display:flex;gap:8px;align-items:center;margin:8px 0"><label style="display:flex;gap:8px;align-items:center;flex:1;margin:0"><input type="checkbox" data-priority-room="${encodeURIComponent(name)}" data-priority-task="${encodeURIComponent(task)}" ${(data.priority||[]).some(p=>norm(p)===norm(task))?'checked':''}><span>${esc(task)}</span></label><button type="button" class="secondary" data-remove-room-task="${encodeURIComponent(name)}" data-remove-task="${encodeURIComponent(task)}">Ta bort</button></article>`).join(''):'<p class="note">Listan är tom.</p>'}</div><p class="note">⭐ Kryssa i de uppgifter du vill att En sak i taget ska visa först.</p><div style="display:flex;gap:8px;flex-wrap:wrap"><input data-new-room-task="${encodeURIComponent(name)}" style="flex:1;min-width:180px" placeholder="Ny uppgift"><button type="button" class="secondary" data-add-room-task="${encodeURIComponent(name)}">Lägg till</button></div><p class="status" data-room-status="${encodeURIComponent(name)}"></p>${isCustom?`<button type="button" class="secondary" data-remove-room="${encodeURIComponent(name)}">Ta bort rum</button>`:''}</details>`}).join('')}
+ function intervalEditor(s,room,task){
+  const interval=taskMeta(s,room,task).interval,kind=interval?.kind||'';
+  const custom=kind==='custom';
+  return `<div data-interval-editor style="margin:6px 0 12px"><label style="display:block"><small>Städintervall (frivilligt) – ${esc(task)}</small><select data-interval-choice data-interval-room="${encodeURIComponent(room)}" data-interval-task="${encodeURIComponent(task)}" style="width:100%;min-height:44px;font-size:1rem">${intervalChoices.map(([value,label])=>`<option value="${value}" ${value===kind?'selected':''}>${esc(label)}</option>`).join('')}</select></label><div data-interval-custom ${custom?'':'hidden'}><label>Antal dagar<input type="text" inputmode="numeric" pattern="[0-9]*" data-interval-days value="${custom?interval.days:''}" placeholder="1–${maxIntervalDays}" style="width:100%;min-height:44px"></label></div><p data-interval-status class="note" role="status" style="margin:4px 0"></p></div>`;
+ }
+ function wireIntervals(root){
+  root.querySelectorAll('[data-interval-choice]').forEach(select=>{
+   const editor=select.closest('[data-interval-editor]'),custom=editor?.querySelector('[data-interval-custom]'),input=editor?.querySelector('[data-interval-days]'),status=editor?.querySelector('[data-interval-status]');
+   if(!editor||!custom||!input||!status)return;
+   const room=decodeURIComponent(select.dataset.intervalRoom),task=decodeURIComponent(select.dataset.intervalTask);
+   const persist=guard(root,interval=>{
+    const st=state();setTaskInterval(st,room,task,interval);save(st);
+    status.textContent=interval===null?'Inget bestämt intervall.':'Intervallet är sparat.';
+   });
+   const commitCustom=()=>{
+    if(!root.contains(select)||select.value!=='custom')return;
+    const value=input.value.trim(),days=Number(value);
+    if(!/^\d+$/.test(value)||!validDays(days)){
+     status.textContent='Ange ett heltal mellan 1 och '+maxIntervalDays+' dagar. Tidigare inställning är kvar.';input.setAttribute('aria-invalid','true');return;
+    }
+    input.removeAttribute('aria-invalid');persist({kind:'custom',days});
+   };
+   select.onchange=()=>{
+    if(!root.contains(select))return;
+    custom.hidden=select.value!=='custom';input.removeAttribute('aria-invalid');
+    if(select.value==='custom'){status.textContent='Ange antal dagar. Ditt tidigare val gäller tills ett giltigt antal sparas.';input.focus();return}
+    if(!intervalChoices.some(([value])=>value===select.value))return;
+    persist(select.value?{kind:select.value}:null);
+   };
+   input.onchange=commitCustom;
+   input.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();commitCustom()}};
+  });
+ }
+ function roomEditor(s){return Object.entries(s.rooms).map(([name,data])=>{const tasks=allTasks(data),isCustom=!Object.prototype.hasOwnProperty.call(defaults,name);return `<details class="recipe-card"><summary><strong>${esc(name)}</strong></summary><p class="note">Listan började med några standardförslag. Nu är den din: ta bort sådant du inte behöver och lägg till det som hör hemma hos dig.</p><div>${tasks.length?tasks.map(task=>`<article style="display:flex;gap:8px;align-items:center;margin:8px 0"><label style="display:flex;gap:8px;align-items:center;flex:1;margin:0"><input type="checkbox" data-priority-room="${encodeURIComponent(name)}" data-priority-task="${encodeURIComponent(task)}" ${(data.priority||[]).some(p=>norm(p)===norm(task))?'checked':''}><span>${esc(task)}</span></label><button type="button" class="secondary" data-remove-room-task="${encodeURIComponent(name)}" data-remove-task="${encodeURIComponent(task)}">Ta bort</button></article>${intervalEditor(s,name,task)}`).join(''):'<p class="note">Listan är tom.</p>'}</div><p class="note">⭐ Kryssa i de uppgifter du vill att En sak i taget ska visa först.</p><div style="display:flex;gap:8px;flex-wrap:wrap"><input data-new-room-task="${encodeURIComponent(name)}" style="flex:1;min-width:180px" placeholder="Ny uppgift"><button type="button" class="secondary" data-add-room-task="${encodeURIComponent(name)}">Lägg till</button></div><p class="status" data-room-status="${encodeURIComponent(name)}"></p>${isCustom?`<button type="button" class="secondary" data-remove-room="${encodeURIComponent(name)}">Ta bort rum</button>`:''}</details>`}).join('')}
  function renderStructure(){const root=document.querySelector('#cleaningStructure');if(!root)return;const s=state();root.innerHTML=`<button class="back" data-clean-back>← Mitt hem</button><h2>⚙️ Min hemstruktur</h2><p class="subtitle">Standardlistorna är bara en början. Du kan göra varje rum så enkelt och personligt som du behöver.</p><details class="panel"><summary><strong>📅 Min städvecka →</strong></summary><div style="margin-top:12px">${[1,2,3,4,5,6,0].map(day=>`<label style="display:grid;grid-template-columns:minmax(90px,130px) 1fr;gap:10px;align-items:center;margin:10px 0"><strong>${weekdayName(day)}</strong><select data-schedule-day="${day}">${[...Object.keys(s.rooms),'Vila / valfritt'].map(r=>`<option ${r===(s.schedule[day]||'Vila / valfritt')?'selected':''}>${esc(r)}</option>`).join('')}</select></label>`).join('')}</div></details><details class="panel"><summary><strong>✏️ Mina rum och listor →</strong></summary><div style="margin-top:12px">${roomEditor(s)}<hr><label>Lägg till eget rum<input id="newRoomName" placeholder="t.ex. Tvättstuga"></label><button type="button" class="secondary" id="addRoom">Lägg till rum</button></div></details><details class="panel"><summary><strong>📖 Min städhistorik →</strong></summary><div style="margin-top:12px"><div id="cleanHistory"></div></div></details>`;
+  wireIntervals(root);
   root.querySelectorAll('[data-schedule-day]').forEach(sel=>sel.onchange=guard(root,()=>{const st=state();st.schedule[sel.dataset.scheduleDay]=sel.value;save(st)}));
   root.querySelectorAll('[data-priority-room]').forEach(box=>box.onchange=guard(root,()=>{const name=decodeURIComponent(box.dataset.priorityRoom),task=decodeURIComponent(box.dataset.priorityTask),st=state(),p=st.rooms[name].priority||[];st.rooms[name].priority=box.checked?uniqueTasks([...p,task]):p.filter(x=>norm(x)!==norm(task));save(st)}));
-  root.querySelectorAll('[data-remove-room-task]').forEach(btn=>btn.onclick=guard(root,()=>{const name=decodeURIComponent(btn.dataset.removeRoomTask),task=decodeURIComponent(btn.dataset.removeTask),st=state();st.rooms[name].tasks=allTasks(st.rooms[name]).filter(x=>norm(x)!==norm(task));st.rooms[name].priority=(st.rooms[name].priority||[]).filter(x=>norm(x)!==norm(task));save(st);renderStructure()}));
-  root.querySelectorAll('[data-remove-room]').forEach(btn=>btn.onclick=guard(root,()=>{const name=decodeURIComponent(btn.dataset.removeRoom);if(Object.prototype.hasOwnProperty.call(defaults,name))return;const st=state();if(!st.rooms[name])return;const ok=window.confirm(`Ta bort rummet "${name}"? Historik över sådant du redan gjort sparas.`);if(!ok)return;delete st.rooms[name];Object.keys(st.schedule||{}).forEach(day=>{if(st.schedule[day]===name)st.schedule[day]='Vila / valfritt'});save(st);renderStructure()}));
-  const addTask=guard(root,btn=>{const name=decodeURIComponent(btn.dataset.addRoomTask),input=root.querySelector(`[data-new-room-task="${encodeURIComponent(name)}"]`),text=input?.value.trim(),st=state();if(!text)return;const status=root.querySelector(`[data-room-status="${encodeURIComponent(name)}"]`);if(allTasks(st.rooms[name]).some(x=>norm(x)===norm(text))){if(status)status.textContent='Den uppgiften finns redan i listan.';return}st.rooms[name].tasks=uniqueTasks([...allTasks(st.rooms[name]),text]);save(st);renderStructure()});
+  root.querySelectorAll('[data-remove-room-task]').forEach(btn=>btn.onclick=guard(root,()=>{const name=decodeURIComponent(btn.dataset.removeRoomTask),task=decodeURIComponent(btn.dataset.removeTask),st=state();st.rooms[name].tasks=allTasks(st.rooms[name]).filter(x=>norm(x)!==norm(task));st.rooms[name].priority=(st.rooms[name].priority||[]).filter(x=>norm(x)!==norm(task));forgetTaskSettings(st,name,task);save(st);renderStructure()}));
+  root.querySelectorAll('[data-remove-room]').forEach(btn=>btn.onclick=guard(root,()=>{const name=decodeURIComponent(btn.dataset.removeRoom);if(Object.prototype.hasOwnProperty.call(defaults,name))return;const st=state();if(!st.rooms[name])return;const ok=window.confirm(`Ta bort rummet "${name}"? Historik över sådant du redan gjort sparas.`);if(!ok)return;forgetTaskSettings(st,name);delete st.rooms[name];Object.keys(st.schedule||{}).forEach(day=>{if(st.schedule[day]===name)st.schedule[day]='Vila / valfritt'});save(st);renderStructure()}));
+  const addTask=guard(root,btn=>{const name=decodeURIComponent(btn.dataset.addRoomTask),input=root.querySelector(`[data-new-room-task="${encodeURIComponent(name)}"]`),text=input?.value.trim(),st=state();if(!text)return;const status=root.querySelector(`[data-room-status="${encodeURIComponent(name)}"]`);if(allTasks(st.rooms[name]).some(x=>norm(x)===norm(text))){if(status)status.textContent='Den uppgiften finns redan i listan.';return}st.rooms[name].tasks=uniqueTasks([...allTasks(st.rooms[name]),text]);assignNewTask(st,name,text);save(st);renderStructure()});
   root.querySelectorAll('[data-add-room-task]').forEach(btn=>btn.onclick=()=>addTask(btn));
   root.querySelectorAll('[data-new-room-task]').forEach(input=>input.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();const btn=root.querySelector(`[data-add-room-task="${input.dataset.newRoomTask}"]`);if(btn)addTask(btn)}});
-  root.querySelector('#addRoom')?.addEventListener('click',guard(root,()=>{const name=root.querySelector('#newRoomName')?.value.trim();if(!name)return;const st=state();if(!st.rooms[name])st.rooms[name]={tasks:[],standard:[],custom:[],priority:[]};save(st);renderStructure()}));
+  root.querySelector('#addRoom')?.addEventListener('click',guard(root,()=>{const name=root.querySelector('#newRoomName')?.value.trim();if(!name)return;const st=state();if(!own(st.rooms,name)){forgetTaskSettings(st,name);Object.defineProperty(st.rooms,name,{value:{tasks:[],standard:[],custom:[],priority:[]},enumerable:true,writable:true,configurable:true})}save(st);renderStructure()}));
  }
  const viewVersions=new WeakMap();
  const viewIds=['cleaningToday','cleaningStep','cleaningStructure'];

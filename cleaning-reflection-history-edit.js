@@ -11,6 +11,8 @@
       .filter(([, value]) => !!value)
       .map(([id]) => {
         const raw = String(id);
+        const alias = window.malixCleaningData?.describeCompletion?.(state, raw);
+        if (alias) return {type:'task', room:alias.room, task:alias.task};
         if (raw.startsWith('Dagens egna::')) {
           const dailyId = raw.slice('Dagens egna::'.length);
           const item = (state.dailyTasks?.[key] || []).find(x => String(x.id) === dailyId);
