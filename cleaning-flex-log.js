@@ -1,7 +1,7 @@
 (() => {
  const KEY='malix-cleaning-square-v2';
- const load=()=>{try{return JSON.parse(localStorage.getItem(KEY)||'{}')}catch{return {}}};
- const save=s=>localStorage.setItem(KEY,JSON.stringify(s));
+ const load=()=>window.malixCleaningData.read();
+ const save=s=>window.malixCleaningData.save(s);
  const dateKey=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
  const esc=s=>String(s||'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
  function weekDates(){const now=new Date(),day=now.getDay()||7,monday=new Date(now);monday.setHours(0,0,0,0);monday.setDate(now.getDate()-day+1);return Array.from({length:7},(_,i)=>{const d=new Date(monday);d.setDate(monday.getDate()+i);return d})}
@@ -13,7 +13,7 @@
      const section=document.createElement('section');section.id='freeCleaningLog';section.className='panel';section.style.marginTop='18px';
      section.innerHTML=`<h3>✏️ Jag gjorde något annat idag</h3><p class="note">All städning behöver inte följa planen. Skriv det du faktiskt gjorde så kommer det med i veckans summering och historik.</p><label>Vilket rum?<select id="freeCleanRoom"></select></label><label>Vad gjorde du?<textarea id="freeCleanText" rows="2" placeholder="t.ex. städade och möblerade om, tvättade fönster, rensade en låda"></textarea></label><button type="button" class="secondary" id="saveFreeClean">Spara det jag gjorde</button><p id="freeCleanSaved" class="status"></p>`;
      (schedule||clean.querySelector('#cleanToday'))?.insertAdjacentElement('afterend',section);
-     fillRooms();section.querySelector('#saveFreeClean').onclick=saveEntry;
+     fillRooms();section.querySelector('#saveFreeClean').onclick=()=>{try{saveEntry()}catch{const msg=document.querySelector('#freeCleanSaved');if(msg)msg.textContent='Städregistreringen kunde inte sparas. Inga uppgifter skrevs över.'}};
    }
    if(!clean.querySelector('#cleanWeekSummary')){
      const history=clean.querySelector('#cleanReflectionHistory')?.closest('section.panel');
@@ -34,7 +34,8 @@
    wireDeleteButtons(root);
  }
  function renderAlreadyDone(){const today=document.querySelector('#cleanToday');if(!today)return;today.querySelector('[data-already-week]')?.remove();const heading=[...today.querySelectorAll('h3')].find(h=>h.textContent.startsWith('Idag:'));if(!heading)return;const room=heading.textContent.replace('Idag:','').trim(),s=ensureState(),dates=weekDates(),todayKey=dateKey(new Date()),items=[];dates.forEach(d=>{const key=dateKey(d);if(key===todayKey)return;(s.activityLog?.[key]||[]).filter(x=>x.room===room).forEach(x=>items.push(x.text));checkedForDate(s,key).filter(x=>x.room===room).forEach(x=>items.push(x.task))});if(!items.length)return;const box=document.createElement('section');box.dataset.alreadyWeek='1';box.className='panel calm';box.style.marginTop='14px';box.innerHTML=`<h3>✓ Redan gjort i ${esc(room)} den här veckan</h3><p class="note">Det här kan hjälpa dig att se vad du kanske inte behöver göra igen idag.</p><ul>${[...new Set(items)].map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`;today.querySelector('section.panel')?.insertAdjacentElement('afterend',box)}
- function wireDeleteButtons(root){root?.querySelectorAll('[data-free-clean-delete]').forEach(b=>b.onclick=()=>removeFreeEntry(b.dataset.freeCleanDate,b.dataset.freeCleanDelete))}
+ function wireDeleteButtons(root){root?.querySelectorAll('[data-free-clean-delete]').forEach(b=>b.onclick=()=>{try{removeFreeEntry(b.dataset.freeCleanDate,b.dataset.freeCleanDelete)}catch{const msg=document.querySelector('#freeCleanSaved');if(msg)msg.textContent='Städregistreringen kunde inte ändras. Inga uppgifter skrevs över.'}})}
  function renderCombinedHistory(){const root=document.querySelector('#cleanReflectionHistory');if(!root)return;const s=ensureState();const dates=[...new Set([...Object.keys(s.done||{}),...Object.keys(s.activityLog||{}),...Object.keys(s.reflections||{})])].sort((a,b)=>b.localeCompare(a)).slice(0,31);if(!dates.length){root.innerHTML='<p class="note">Ingen städhistorik ännu.</p>';return}root.innerHTML=dates.map(key=>{const checked=checkedForDate(s,key),free=s.activityLog?.[key]||[],r=s.reflections?.[key]||{};const rooms=[...new Set([...checked.map(x=>x.room),...free.map(x=>x.room)])];const checkedHtml=checked.map(x=>`<li>${esc(x.room)}: ${esc(x.task)}</li>`).join('');const freeHtml=free.map(x=>`<li>${esc(x.room)}: ${esc(x.text)} <button type="button" class="secondary" data-free-clean-delete="${x.createdAt}" data-free-clean-date="${key}">Ta bort</button></li>`).join('');const date=new Date(`${key}T12:00:00`),label=isNaN(date)?key:date.toLocaleDateString('sv-SE',{weekday:'long',day:'numeric',month:'long',year:'numeric'});return `<article class="recipe-card"><strong>${esc(label.charAt(0).toUpperCase()+label.slice(1))}</strong>${rooms.length?`<p class="note">${rooms.map(esc).join(' · ')}</p>`:''}${checked.length||free.length?`<h4>Det här gjorde jag</h4><ul>${checkedHtml}${freeHtml}</ul>`:'<p class="note">Ingen städning registrerad.</p>'}${r.feeling||r.energy||r.extra||r.note?`<div class="panel calm" style="margin-top:10px"><strong>Reflektion</strong>${r.feeling?`<p>Hur det kändes: ${esc(r.feeling)}</p>`:''}${r.energy?`<p>Ork: ${esc(r.energy)}</p>`:''}${r.extra?`<p>Extra: ${esc(r.extra)}</p>`:''}${r.note?`<p>Till nästa gång: ${esc(r.note)}</p>`:''}</div>`:''}</article>`}).join('');wireDeleteButtons(root)}
- const obs=new MutationObserver(()=>{clearTimeout(window.__malixCleanFlexTimer);window.__malixCleanFlexTimer=setTimeout(inject,0)});obs.observe(document.body,{childList:true,subtree:true});inject();
+ const safeInject=()=>{try{inject()}catch{ /* Skydda originaldata; den aktiva städvyn visar läsfelet. */ }};
+ const obs=new MutationObserver(()=>{clearTimeout(window.__malixCleanFlexTimer);window.__malixCleanFlexTimer=setTimeout(safeInject,0)});obs.observe(document.body,{childList:true,subtree:true});safeInject();
 })();

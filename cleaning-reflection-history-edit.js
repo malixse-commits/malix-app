@@ -2,11 +2,8 @@
   const KEY = 'malix-cleaning-square-v2';
   const DAY_ORDER = [1,2,3,4,5,6,0];
   const esc = value => String(value ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
-  const load = () => { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { return {}; } };
-  const save = state => {
-    localStorage.setItem(KEY, JSON.stringify(state));
-    document.dispatchEvent(new CustomEvent('malix-cleaning-changed'));
-  };
+  const load = () => window.malixCleaningData.read();
+  const save = state => window.malixCleaningData.save(state);
   const weekdayName = day => ['Söndag','Måndag','Tisdag','Onsdag','Torsdag','Fredag','Lördag'][Number(day)] || '';
 
   function completionEntriesForDay(state, key) {
@@ -149,7 +146,7 @@
 
   function renderHistoryMvp(force = false) {
     const history = document.querySelector('#cleanHistory');
-    if (!history || (!force && history.dataset.cleanHistoryMvp === '1')) return;
+    if (!history || (!force && ['1','error'].includes(history.dataset.cleanHistoryMvp))) return;
     const state = load();
     const model = buildHistoryModel(state);
     const todayRoom = todayRoomName(state);
@@ -223,20 +220,27 @@
       button.textContent = '✏️ Redigera reflektionen';
       card.appendChild(button);
       button.addEventListener('click', () => {
+        let original;
+        try { original = load(); } catch { return; }
+        if (!original.reflections?.[key]?.date) return;
         button.hidden = true;
         const holder = document.createElement('div');
         holder.dataset.cleanHistoryEditor = key;
-        holder.innerHTML = editForm(key, load().reflections?.[key] || {});
+        holder.innerHTML = editForm(key, original.reflections?.[key] || {});
         card.appendChild(holder);
         const form = holder.querySelector('form');
         form.addEventListener('submit', event => {
           event.preventDefault();
-          const next = load();
-          const values = Object.fromEntries(new FormData(form).entries());
-          next.reflections = next.reflections || {};
-          next.reflections[key] = {...next.reflections[key], ...values, date:key};
-          save(next);
           const status = form.querySelector('[data-clean-history-status]');
+          try {
+            const values = Object.fromEntries(new FormData(form).entries());
+            original.reflections = original.reflections || {};
+            original.reflections[key] = {...original.reflections[key], ...values, date:key};
+            save(original);
+          } catch {
+            if (status) status.textContent = 'Reflektionen kunde inte sparas. Inga uppgifter skrevs över. Öppna den igen för att läsa aktuell version.';
+            return;
+          }
           if (status) status.textContent = 'Ändringarna är sparade ✓';
           setTimeout(() => window.malixOpenCleaning?.('cleaningStructure'), 250);
         });
@@ -254,7 +258,13 @@
     scheduled = true;
     setTimeout(() => {
       scheduled = false;
-      enhanceHistory();
+      try { enhanceHistory(); } catch {
+        const history = document.querySelector('#cleanHistory');
+        if (history && history.dataset.cleanHistoryMvp !== 'error') {
+          history.dataset.cleanHistoryMvp = 'error';
+          history.textContent = 'Städhistoriken kunde inte läsas. Inga uppgifter har ändrats.';
+        }
+      }
     }, 0);
   }
 
