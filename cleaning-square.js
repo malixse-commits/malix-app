@@ -130,7 +130,9 @@
    document.dispatchEvent(new CustomEvent('malix-cleaning-changed'));
   }
  }
- window.malixCleaningData=Object.freeze({read:load,save,raw,describeCompletion,takeawayLines,hasLegacyReflection,hasReflectionContent,takeawayFields,bindTakeaways,plannedToday});
+ // The exact source captured by read(), never a second storage read.
+ const sourceOf=s=>{const v=versions.get(s);if(!v)throw new Error(staleText);return v.source};
+ window.malixCleaningData=Object.freeze({read:load,sourceOf,save,raw,describeCompletion,takeawayLines,hasLegacyReflection,hasReflectionContent,takeawayFields,bindTakeaways,plannedToday});
  const esc=v=>String(v||'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
  const norm=v=>String(v||'').trim().toLocaleLowerCase('sv-SE').replace(/\s+/g,' ');
  const uniqueTasks=a=>{const seen=new Set();return (a||[]).map(x=>String(x||'').trim()).filter(x=>x&&!seen.has(norm(x))&&seen.add(norm(x)))};
