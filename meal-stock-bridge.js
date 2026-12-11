@@ -268,7 +268,7 @@
       recipeStatus(mealType,result);window.renderMeals?.();window.malixRenderSmartKitchen?.();
       document.dispatchEvent(new CustomEvent('malix-meals-updated'));document.dispatchEvent(new CustomEvent('malix-day-changed'));
       document.dispatchEvent(new CustomEvent('malix-recipe-cooked',{detail:{recipe,mealType,kitchenResult:result}}));
-      setTimeout(openFoodToday,50);
+      openFoodToday();
     }catch(e){store.report(e,'#recipeCookStatus')}finally{cooking=false}
   };
 })();
