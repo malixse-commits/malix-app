@@ -40,3 +40,7 @@ Minsta antal interaktioner enligt kod, exklusive navigation: inventering: öppna
 ## 3A.1 – Baseline and corrective changes
 
 Reviewer verified run 48838963200 job 150173341713: compatible stock addition and PLUS purchase worked; unknown root fields lost; free list did not replenish; selected leftover stayed at two portions; 521 expected meals became 500 (21 older rows lost); timeout on exhaustion. Remaining baseline cases unverified. Local DB stopped. Rest consumption and coordinated stock writes remain separate work. Removed identified destructive meal/cooked-history caps in app.js, diary.js and meal-stock-bridge.js. Escaped identified stored text surfaces in app.js, diary.js and smart-kitchen.js; preserve kitchen root fields. Diary edit/delete checks account and raw snapshot. This does not yet resolve every stale-control or multi-key transaction risk, corrupt kitchen storage, or all possible text sinks. Targeted integration test food-safety-3a1.cjs created; results must be verified before approval. Remaining lifecycle cases should run independently rather than rely on successful rest exhaustion. No publication.
+
+## 3A.1 – Slutgodkänt
+
+Reviewer approval received for f00fa9af70b8beec87cd709328152086e49d0eff, run 48840813401 job 150179949130: all six groups passed, including full preservation of 520 meals and 120 cooked records. Remaining stale controls, invalid storage and day locks assigned to 3A.2; coordinated meal/stock transactions and leftovers assigned to 3A.3. No publication. No prior tests rerun without specific reason.
