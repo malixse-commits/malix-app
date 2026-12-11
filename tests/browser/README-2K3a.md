@@ -50,3 +50,9 @@ Avbryt vid första fel; kör inte restore-kommandon. Kontrollera att alla tre fi
 - Eventuella avvikelser i restore-metoden måste utredas och testas separat.
 - Godkänd incidentplan och granskarens uttryckliga tillstånd före sammanföring till main.
 - Ingen ändring av produktionsdatabasen, betalmodell, appfunktioner eller godkänd säkerhetskod.
+
+## Verifierad delrapport 2026-12-11
+
+Appägaren återgav texten från produktionsprojektets Database Backups-sida: Free Plan does not include project backups. Automatiska kopior ingår alltså inte. Ingen tidigare manuell kopia har verifierats. Ingen uppgradering tillåts. Aviserat underhåll 15 december 15:15–16:15 enligt sidans visning; tidszon ej verifierad.
+
+Actions 48754637855 avslutades med failure. Job 149878845380: installation, verklig uppgradering på samma origin med osynkade lokala och nyare molnregistreringar, två syntetiska konton, syntetisk PLUS-behörighet, logisk dump och SHA-256-kontroller passerade enligt logg. Återställning i separat lokal stack misslyckades: FAIL local logical restore. Detaljerad SQL-feltext sparades endast temporärt och rensades; exakt orsak är därför inte verifierad. Cleanup passerade. Strukturjämförelse, återställd Auth och RLS är ännu inte verifierade. Nästa steg: avgränsad syntetisk restore-diagnostik med säkert filtrerade felkategorier, utan att upprepa de tidigare 113 kontrollerna. Ingen produktionsbackup, merge eller publicering godkänd.
