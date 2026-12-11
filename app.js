@@ -6,11 +6,11 @@ window.malixFoodStorage=(()=>{
  const message='Sparade matuppgifter kunde inte läsas säkert. Inga uppgifter har ändrats.';
  const stale='Uppgifterna har ändrats eller kontot är inte redo. Öppna vyn igen.';
  const capture=k=>({key:k,raw:localStorage.getItem(k),owner:localStorage.getItem('malixLocalOwnerV1')});
- const current=t=>!!t?.owner&&window.malixAccountDataReady?.()===true&&t.owner===localStorage.getItem('malixLocalOwnerV1')&&t.raw===localStorage.getItem(t.key);
+ const current=t=>!!t?.owner&&window.malixAccountDataReady?.(true)===true&&t.owner===localStorage.getItem('malixLocalOwnerV1')&&t.raw===localStorage.getItem(t.key);
  function read(k){const t=capture(k),shape=shapes[k];let v;try{v=t.raw===null?(k==='malix-smart-kitchen-v1'?{stock:[],shopping:[]}:k==='malix-food-day-locks-v1'?{}:[]):JSON.parse(t.raw);if(!shape||!shape(v))throw Error();}catch{throw Error(message)}
  if(k==='malix-smart-kitchen-v1'){if(!Object.hasOwn(v,'stock'))v.stock=[];if(!Object.hasOwn(v,'shopping'))v.shopping=[]}
  versions.set(v,t);return v}
- function write(k,v,t=versions.get(v)){if(t?.key!==k||!current(t))throw Error(stale);if(!shapes[k]?.(v))throw Error(message);const encoded=JSON.stringify(v);if(!current(t))throw Error(stale);localStorage.setItem(k,encoded);return true}
+ function write(k,v,t=versions.get(v)){if(t?.key!==k||!current(t))throw Error(stale);if(!shapes[k]?.(v))throw Error(message);const encoded=JSON.stringify(v);if(!current(t))throw Error(stale);try{localStorage.setItem(k,encoded)}catch{throw Error('Uppgifterna kunde inte sparas. Försök igen.')}return true}
  const token=v=>versions.get(v);
  const requireCurrent=t=>{if(!current(t))throw Error(stale)};
  const report=(e,target)=>{const el=typeof target==='string'?document.querySelector(target):target;if(el)el.textContent=e?.message||'Uppgifterna kunde inte sparas.';else window.alert(e?.message||'Uppgifterna kunde inte sparas.')};
