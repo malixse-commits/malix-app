@@ -1,0 +1,115 @@
+name: Isolated backup and upgrade 2K.3a
+on:
+  push:
+    branches: [test-2k3a-restore]
+    paths:
+      - '.github/workflows/isolated-restore-2k3a.yml'
+      - 'tests/browser/*2k3a*'
+permissions:
+  contents: read
+jobs:
+  restore:
+    if: github.repository == 'malixse-commits/malix-app' && github.event.repository.private == false && github.ref == 'refs/heads/test-2k3a-restore'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install isolated tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          npm install --prefix "$RUNNER_TEMP/malix-tools" --no-audit --no-fund --save-exact supabase@2.122.0 @playwright/test@1.56.1
+          echo "$RUNNER_TEMP/malix-tools/node_modules/.bin" >> "$GITHUB_PATH"
+          echo "MALIX_TEST_TOOLS=$RUNNER_TEMP/malix-tools" >> "$GITHUB_ENV"
+          git worktree add --detach "$RUNNER_TEMP/malix-old" 19563d93342568dfcf04093ce1053705cac4df32
+          echo "MALIX_OLD_ROOT=$RUNNER_TEMP/malix-old" >> "$GITHUB_ENV"
+          echo "MALIX_TEST_SDK=$RUNNER_TEMP/malix-sdk.js" >> "$GITHUB_ENV"
+          echo "MALIX_FIXTURE=$RUNNER_TEMP/malix-fixture.json" >> "$GITHUB_ENV"
+          curl --fail --silent --show-error --location --max-time 60 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2' -o "$RUNNER_TEMP/malix-sdk.js"
+      - name: Start source local stack and test actual upgrade
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          playwright install --with-deps chromium
+          mkdir -p "$RUNNER_TEMP/malix-2k3a-source" "$RUNNER_TEMP/malix-2k3a-backup"
+          cd "$RUNNER_TEMP/malix-2k3a-source"
+          supabase init >/dev/null 2>&1
+          supabase migration new baseline >/dev/null 2>&1
+          cp "$GITHUB_WORKSPACE/supabase-schema.sql" supabase/migrations/*_baseline.sql
+          supabase start >/dev/null 2>&1 || { echo "FAIL source local stack startup"; exit 1; }
+          supabase status -o env > "$RUNNER_TEMP/malix-local.env" 2>/dev/null
+          set -a
+          source "$RUNNER_TEMP/malix-local.env"
+          set +a
+          test "$API_URL" = "http://127.0.0.1:54321"
+          cd "$GITHUB_WORKSPACE"
+          node tests/browser/upgrade-2k3a.cjs
+          node tests/browser/restore-2k3a.cjs seed
+      - name: Backup source and fingerprint schema
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP/malix-2k3a-source"
+          backup="$RUNNER_TEMP/malix-2k3a-backup"
+          db=supabase_db_malix-2k3a-source
+          docker inspect "$db" >/dev/null
+          docker exec -i "$db" psql -U postgres -d postgres -XAt -v ON_ERROR_STOP=1 < "$GITHUB_WORKSPACE/tests/browser/schema-check-2k3a.sql" > "$backup/source-schema.json"
+          supabase db dump --local --role-only -f "$backup/roles.sql" >/dev/null 2>&1 || { echo "FAIL local roles dump"; exit 1; }
+          supabase db dump --local -f "$backup/schema.sql" >/dev/null 2>&1 || { echo "FAIL local schema dump"; exit 1; }
+          supabase db dump --local --data-only --use-copy -x storage.buckets_vectors -x storage.vector_indexes -f "$backup/data.sql" >/dev/null 2>&1 || { echo "FAIL local data dump"; exit 1; }
+          test -f "$backup/roles.sql"
+          test -s "$backup/schema.sql"
+          test -s "$backup/data.sql"
+          grep -q 'COPY auth.users' "$backup/data.sql" || grep -q 'COPY "auth"."users"' "$backup/data.sql"
+          grep -q 'user_app_state' "$backup/data.sql"
+          (cd "$backup" && sha256sum roles.sql schema.sql data.sql > SHA256SUMS && sha256sum --check SHA256SUMS)
+          echo "PASS local logical backup: roles, schema, data and hashes"
+          supabase stop --no-backup >/dev/null 2>&1
+      - name: Restore into independent fresh local stack
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          backup="$RUNNER_TEMP/malix-2k3a-backup"
+          mkdir -p "$RUNNER_TEMP/malix-2k3a-target"
+          cd "$RUNNER_TEMP/malix-2k3a-target"
+          supabase init >/dev/null 2>&1
+          supabase start >/dev/null 2>&1 || { echo "FAIL target local stack startup"; exit 1; }
+          db=supabase_db_malix-2k3a-target
+          docker inspect "$db" >/dev/null
+          (cd "$backup" && sha256sum --check SHA256SUMS)
+          # New local stack has its own managed schemas; restore only the logical dump.
+          {
+            printf '%s\n' 'ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated;' 'ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM anon, authenticated;' 'ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon, authenticated;'
+            cat "$backup/roles.sql" "$backup/schema.sql"
+            printf '\n%s\n' 'SET session_replication_role = replica;'
+            cat "$backup/data.sql"
+            printf '\n%s\n' 'SET session_replication_role = origin;'
+          } | docker exec -i "$db" psql -U postgres -d postgres -X --single-transaction --set=ON_ERROR_STOP=1 --file=- >/dev/null 2>"$backup/restore-error.log" || { echo "FAIL local logical restore (details kept local and not logged)"; exit 1; }
+          docker exec -i "$db" psql -U postgres -d postgres -XAt -v ON_ERROR_STOP=1 < "$GITHUB_WORKSPACE/tests/browser/schema-check-2k3a.sql" > "$backup/target-schema.json"
+          cmp -s "$backup/source-schema.json" "$backup/target-schema.json" || { echo "FAIL structure or access rules differ"; exit 1; }
+          echo "PASS app table structure, constraints, triggers, RLS policies and effective grants match"
+          supabase status -o env > "$RUNNER_TEMP/malix-local.env" 2>/dev/null
+          set -a
+          source "$RUNNER_TEMP/malix-local.env"
+          set +a
+          test "$API_URL" = "http://127.0.0.1:54321"
+          cd "$GITHUB_WORKSPACE"
+          node tests/browser/restore-2k3a.cjs verify
+      - name: Remove isolated stacks and temporary files
+        if: always()
+        shell: bash
+        run: |
+          for name in source target; do
+            d="$RUNNER_TEMP/malix-2k3a-$name"
+            if [ -f "$d/supabase/config.toml" ] && command -v supabase >/dev/null; then
+              (cd "$d" && supabase stop --no-backup >/dev/null 2>&1) || true
+            fi
+          done
+          rm -rf "$RUNNER_TEMP/malix-2k3a-backup" "$RUNNER_TEMP/malix-fixture.json" "$RUNNER_TEMP/malix-local.env" "$RUNNER_TEMP/malix-sdk.js"
