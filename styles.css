@@ -4,3 +4,43 @@
 @media(pointer:coarse){button,.choice-card,.meal-status,.calendar-day{touch-action:manipulation;-webkit-tap-highlight-color:rgba(69,98,79,.15)}button:focus-visible,.choice-card:focus-visible{outline:3px solid rgba(69,98,79,.25);outline-offset:2px}}
 .compass-entry summary .compass-entry-preview{display:block;width:100%;margin-top:8px;white-space:normal;overflow-wrap:anywhere;line-height:1.5}
 .compass-entry[open] summary .compass-entry-preview{display:none}
+
+/* 2L.4 – Mitt hem only. Native controls remain keyboard and screen-reader operable. */
+:is(#cleaningToday,#cleaningStep,#cleaningStructure,#cleaningFinish,#homeHub) {
+  overflow-wrap:anywhere; color:#28332d; scroll-margin-top:5rem;
+}
+:is(#cleaningToday,#cleaningStep,#cleaningStructure,#cleaningFinish,#homeHub) :is(.panel,.recipe-card,.recipe-grid,article,label,details,section,div,span) {min-width:0;}
+:is(#cleaningToday,#cleaningStep,#cleaningStructure,#cleaningFinish) input[type="checkbox"] {
+  appearance:auto; inline-size:1.75rem; block-size:1.75rem; min-width:1.75rem; min-height:1.75rem;
+  padding:0; margin:.2rem 0; flex:0 0 1.75rem; accent-color:#345440; cursor:pointer;
+}
+:is(#cleaningToday,#cleaningStep,#cleaningStructure,#cleaningFinish) label:has(> input[type="checkbox"]) {
+  min-height:44px; padding:.4rem .25rem; cursor:pointer; border-radius:8px;
+}
+:is(#cleaningToday,#cleaningStep,#cleaningStructure,#cleaningFinish) label:has(> input[type="checkbox"]:checked) {background:#e5eee5;}
+:is(#cleaningToday,#cleaningStep,#cleaningStructure,#cleaningFinish,#homeHub) :is(button,summary) {
+  min-height:44px; max-width:100%; white-space:normal; overflow-wrap:anywhere;
+}
+:is(#cleaningToday,#cleaningStep,#cleaningStructure,#cleaningFinish,#homeHub) summary {cursor:pointer;padding:.5rem .15rem;}
+:is(#cleaningToday,#cleaningStep,#cleaningStructure,#cleaningFinish,#homeHub) :is(button,input,textarea,select,summary,[tabindex]):focus {
+  outline:3px solid #244e38; outline-offset:3px; scroll-margin-block:6rem 1rem;
+}
+:is(#cleaningToday,#cleaningStep,#cleaningStructure,#cleaningFinish,#homeHub) :is(.note,.subtitle,.eyebrow,.status,.recipe-card p) {color:#46564b;}
+:is(#cleaningToday,#cleaningStep,#cleaningStructure,#cleaningFinish) :is(input:not([type="checkbox"]),select,textarea) {max-width:100%;min-width:0;font-size:1rem;}
+#cleanHistory .recipe-grid {grid-template-columns:minmax(0,1fr);}
+#cleanHistory [data-history-date] {padding-block:.5rem;}
+#cleanHistory ul {padding-inline-start:1.15rem;}
+#cleanHistory li {margin-block:.65rem;}
+#cleanHistory li .note {display:block;padding:.3rem .5rem;margin:.25rem 0;}
+#cleanHistory button {margin:.3rem 0;min-height:44px;}
+#cleanHistory [role="status"]:empty {display:none;}
+#cleanHistory [data-history-status] {font-size:.875rem;}
+#cleanHistory [data-legacy-confirmation] {margin:.6rem 0;padding:.6rem;border:1px solid #84968a;border-radius:8px;}
+@media(max-width:480px){
+  :is(#cleaningToday,#cleaningStep,#cleaningStructure,#cleaningFinish,#homeHub) :is(.panel,.recipe-card){padding:12px;}
+  #cleaningStructure label:has(> [data-schedule-day]){grid-template-columns:minmax(0,1fr)!important;}
+  :is(#cleaningToday,#cleaningStructure) article:has(> label > input[type="checkbox"]){flex-wrap:wrap;}
+  :is(#cleaningToday,#cleaningStructure) article:has(> label > input[type="checkbox"]) > label {flex:1 1 100%!important;}
+  :is(#cleaningToday,#cleaningStructure) input[style*="min-width"]{min-width:0!important;}
+  #cleanHistory button {width:100%;}
+}
