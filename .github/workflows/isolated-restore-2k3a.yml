@@ -103,7 +103,24 @@ jobs:
           codes=re.findall(r'(?:ERROR|FATAL|PANIC):\s+([0-9A-Z]{5}):',err)
           code=codes[-1] if codes else 'UNKNOWN'
           categories={'23505':'duplicate-key','23503':'foreign-key','42710':'duplicate-object','42P07':'duplicate-table','42501':'permission','42P01':'missing-table','42703':'missing-column','42601':'syntax','0A000':'unsupported','22000':'data-exception'}
-          print('FAIL restore stage='+ (stages[-1] if stages else 'initialization')+' SQLSTATE='+code+' category='+categories.get(code,'other'))
+          stage=stages[-1] if stages else 'initialization'
+          print('FAIL restore stage='+stage+' SQLSTATE='+code+' category='+categories.get(code,'other'))
+          if stage=='roles':
+              # psql reports the input line number. Only disclose operation and known system role,
+              # never the raw statement or error (ALTER ROLE may contain a password).
+              loc=re.findall(r'psql:<stdin>:(\d+):',err)
+              lines=open(sys.argv[1].replace('restore-out.log','restore.sql')).read().splitlines()
+              if loc and 1<=int(loc[-1])<=len(lines):
+                  n=int(loc[-1])
+                  stmt=' '.join(lines[max(0,n-3):n])
+                  m=re.search(r'\b(CREATE|ALTER|DROP|GRANT|REVOKE|COMMENT ON)\s+(?:ROLE\s+)?(?:"([a-zA-Z0-9_]+)"|([a-zA-Z0-9_]+))',lines[n-1],re.I)
+                  if not m: m=re.search(r'\b(CREATE|ALTER|DROP)\s+ROLE\s+(?:"([a-zA-Z0-9_]+)"|([a-zA-Z0-9_]+))',stmt,re.I)
+                  known={'postgres','supabase_admin','supabase_auth_admin','supabase_storage_admin','supabase_replication_admin','supabase_read_only_user','authenticator','anon','authenticated','service_role','dashboard_user','pgbouncer','supabase_functions_admin','supabase_realtime_admin','supabase_etl_admin'}
+                  if m:
+                      role=m.group(2) or m.group(3)
+                      print('ROLE diagnostic line='+str(n)+' operation='+m.group(1).upper()+' role='+(role if role in known else 'other-role'))
+                  else: print('ROLE diagnostic line='+str(n)+' operation=unclassified')
+              else: print('ROLE diagnostic line=unavailable')
           PY
             exit 1
           fi
