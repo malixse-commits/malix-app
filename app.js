@@ -14,7 +14,12 @@ window.malixFoodStorage=(()=>{
  const token=v=>versions.get(v);
  const requireCurrent=t=>{if(!current(t))throw Error(stale)};
  const report=(e,target)=>{const el=typeof target==='string'?document.querySelector(target):target;if(el)el.textContent=e?.message||'Uppgifterna kunde inte sparas.';else window.alert(e?.message||'Uppgifterna kunde inte sparas.')};
- return Object.freeze({read,write,capture,current,token,requireCurrent,report});
+ function commit(values){
+   const changes=values.map(([k,v])=>{const t=versions.get(v);if(t?.key!==k||!current(t)||!shapes[k]?.(v))throw Error(stale);return {...t,encoded:JSON.stringify(v)}});
+   if(typeof window.malixCommitFoodChanges!=='function')throw Error('Säker sparning är inte tillgänglig.');
+   return window.malixCommitFoodChanges(changes);
+ }
+ return Object.freeze({read,write,commit,capture,current,token,requireCurrent,report});
 })();
 const foodEscape=s=>String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 const state={time:null,budget:'any',tag:null}; const $=s=>document.querySelector(s); const $$=s=>[...document.querySelectorAll(s)];
