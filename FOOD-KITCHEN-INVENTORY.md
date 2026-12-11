@@ -48,3 +48,7 @@ Reviewer approval received for f00fa9af70b8beec87cd709328152086e49d0eff, run 488
 ## Gemensam målbild – 3A–3I
 
 Se [FOOD-KITCHEN-DESIGN.md](FOOD-KITCHEN-DESIGN.md), appägarens och granskarens designkrav 2026-12-11. Säkerhetsarbete 3A.2 och 3A.3 fortsätter enligt plan. Ingen omfattande gränssnittsändring före separat designgranskning. Målbilden ersätter inte tidigare godkännanden, testkrav eller publiceringsspärr.
+
+## 3A.2 – Slutgodkänt
+
+Reviewer approval received for 2f243958c8596a5d02788378f30a311d34de9d2b, run 48850866367 job 150215599212, eight PASS groups. Earlier 3A.2 run 48847505172 passed 31 checks; 3A.2a run 48848774673 passed free list, PLUS purchase/addition and quota UI before recipe visibility failure; 3A.2b run 48850109999 passed individual stock metadata and visible/stale recipe editor before wrong lock view timeout. 3A.2c passed remaining shared lock, actual reflection save, time lock, quota, stale controls, strict-ready cleanup, real account switch and controlled owner transition. Local databases stopped. No publication; independent production backup remains required. 3A.3 authorized for coordinated meal/cooked/stock persistence and leftovers.
