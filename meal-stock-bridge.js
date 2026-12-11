@@ -146,17 +146,17 @@
     }
   }
 
-  function storedMeals(){try{const parsed=JSON.parse(localStorage.getItem(MEALS_KEY)||'[]');return Array.isArray(parsed)?parsed:[]}catch{return []}}
+  function storedMeals(){return window.malixFoodStorage.read(MEALS_KEY)}
   function isImmediateDuplicate(id,mealType,now=new Date()){
     return storedMeals().some(m=>String(m.recipeId||'')===String(id)&&String(m.meal||'')===String(mealType)&&m.date&&Math.abs(now.getTime()-new Date(m.date).getTime())<2000);
   }
 
   function registerCookedRecipe(recipe){
     if(!recipe)return false;
-    const cooked=JSON.parse(localStorage.getItem(COOKED_KEY)||'[]');
+    const cooked=window.malixFoodStorage.read(COOKED_KEY);
     if(!Array.isArray(cooked))throw Error('Historiken kan inte läsas säkert.');
     cooked.unshift({recipeId:recipe.id,name:recipe.name,date:new Date().toISOString()});
-    localStorage.setItem(COOKED_KEY,JSON.stringify(cooked));
+    window.malixFoodStorage.write(COOKED_KEY,cooked);
     const status=document.querySelector('#recipeCookStatus');
     if(status)status.textContent='Lagat ✓ Receptet registrerades.';
     return true;
@@ -164,12 +164,12 @@
 
   function saveCookedRecipeToMeals(recipe,mealType){
     if(!recipe)return false;
-    const meals=JSON.parse(localStorage.getItem(MEALS_KEY)||'[]');
+    const meals=window.malixFoodStorage.read(MEALS_KEY);
     if(!Array.isArray(meals))throw Error('Måltidshistoriken kan inte läsas säkert.');
     const now=new Date(),immediateDuplicate=meals.some(m=>String(m.recipeId||'')===String(recipe.id)&&String(m.meal||'')===String(mealType)&&m.date&&Math.abs(now.getTime()-new Date(m.date).getTime())<2000);
     if(immediateDuplicate)return false;
     meals.unshift({meal:mealType,food:recipe.name,portion:'1 portion',taste:'',satiety:'',recipeId:recipe.id,source:'receptbank',date:now.toISOString()});
-    localStorage.setItem(MEALS_KEY,JSON.stringify(meals));
+    window.malixFoodStorage.write(MEALS_KEY,meals);
     document.dispatchEvent(new CustomEvent('malix-meals-updated'));document.dispatchEvent(new CustomEvent('malix-day-changed'));window.renderMeals?.();return true;
   }
 
@@ -235,6 +235,8 @@
   window.markRecipeCooked=id=>{
     const mealType=chooseMealType();if(!mealType)return;
     const recipe=resolveRecipe(id);if(!recipe)return;
+    if(window.malixFoodDayLocked?.(window.malixLocalDateKey?.(new Date()))){window.alert('Dagen är låst.');return}
+    try{window.malixFoodStorage.read(MEALS_KEY);window.malixFoodStorage.read(COOKED_KEY)}catch(e){window.malixFoodStorage.report(e,'#recipeCookStatus');return}
     if(isImmediateDuplicate(id,mealType)){
       sessionStorage.removeItem('malix-selected-meal-type');
       const status=document.querySelector('#recipeCookStatus');
