@@ -25,6 +25,10 @@ Detta gäller bland annat:
 - **Min inre kompass:** färgerna är information, inte värderingar. Målet är att märka, undersöka, förstå mer och välja ett vänligt och hjälpsamt nästa steg.
 - **Historik och statistik:** hjälpa användaren upptäcka möjliga mönster utan att bedöma dagen eller veckan. Hellre **"Det här verkar återkomma. Känner du igen det?"** än ett betyg eller en slutsats om vad användaren borde göra.
 
+### Mat & mitt kök – gemensam målbild 3A–3I
+
+Appägarens och granskarens [designkrav för matområdet](FOOD-KITCHEN-DESIGN.md) gäller hela arbetsordningen. Matglädje, inspiration, frivillig kunskap och självmedkänsla; inga kalorimål, matpoäng, näringsbetyg eller registreringstvång. Den föreslagna matmenyn har fyra ingångar: Jag har ätit, Inspirera mig, Mitt kök och Jag ska handla. Säkerhetsarbetet fortsätter först; gränssnittsdesignen granskas före ombyggnad. Appens fyra huvudfyrkanter, sparade uppgifter och fungerande teknik bevaras.
+
 ### Skydd mot prestationskrav
 
 Appen riktar sig bland annat till människor som kan ha erfarenhet av att göra för mycket, ställa höga krav på sig själva eller bli överbelastade. Därför får En sak i taget inte själv bli ännu ett prestationsprojekt.
