@@ -153,10 +153,10 @@
 
   function registerCookedRecipe(recipe){
     if(!recipe)return false;
-    let cooked=[];
-    try{const parsed=JSON.parse(localStorage.getItem(COOKED_KEY)||'[]');cooked=Array.isArray(parsed)?parsed:[]}catch{}
+    const cooked=JSON.parse(localStorage.getItem(COOKED_KEY)||'[]');
+    if(!Array.isArray(cooked))throw Error('Historiken kan inte läsas säkert.');
     cooked.unshift({recipeId:recipe.id,name:recipe.name,date:new Date().toISOString()});
-    localStorage.setItem(COOKED_KEY,JSON.stringify(cooked.slice(0,100)));
+    localStorage.setItem(COOKED_KEY,JSON.stringify(cooked));
     const status=document.querySelector('#recipeCookStatus');
     if(status)status.textContent='Lagat ✓ Receptet registrerades.';
     return true;
@@ -164,11 +164,12 @@
 
   function saveCookedRecipeToMeals(recipe,mealType){
     if(!recipe)return false;
-    let meals=[];try{const parsed=JSON.parse(localStorage.getItem(MEALS_KEY)||'[]');meals=Array.isArray(parsed)?parsed:[]}catch{}
+    const meals=JSON.parse(localStorage.getItem(MEALS_KEY)||'[]');
+    if(!Array.isArray(meals))throw Error('Måltidshistoriken kan inte läsas säkert.');
     const now=new Date(),immediateDuplicate=meals.some(m=>String(m.recipeId||'')===String(recipe.id)&&String(m.meal||'')===String(mealType)&&m.date&&Math.abs(now.getTime()-new Date(m.date).getTime())<2000);
     if(immediateDuplicate)return false;
     meals.unshift({meal:mealType,food:recipe.name,portion:'1 portion',taste:'',satiety:'',recipeId:recipe.id,source:'receptbank',date:now.toISOString()});
-    localStorage.setItem(MEALS_KEY,JSON.stringify(meals.slice(0,500)));
+    localStorage.setItem(MEALS_KEY,JSON.stringify(meals));
     document.dispatchEvent(new CustomEvent('malix-meals-updated'));document.dispatchEvent(new CustomEvent('malix-day-changed'));window.renderMeals?.();return true;
   }
 
