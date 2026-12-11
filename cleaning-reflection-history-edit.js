@@ -144,9 +144,10 @@
     const context=[date,entry.room||'Dagens egna',label].join(' · ');
     return `<li><span>${esc(label)}</span> <span class="note">${entry.marked?'Markerad som genomförd':'Inte markerad som genomförd'}</span>${validHistoryDate(date)?` <button type="button" class="secondary" data-history-correct="${esc(entry.id)}" data-history-expected="${entry.marked}" aria-label="${esc(action+' – '+context)}">${action}</button><span class="status" role="status" data-correction-status></span>`:''}</li>`;
   }
-  function bindCorrections(history,source) {
+  function bindCorrections(history,snapshot) {
+    const {source,owner}=snapshot;
     for(const button of history.querySelectorAll('[data-history-correct]')) {
-      if(!correctionTokens.has(button)) correctionTokens.set(button,{source,owner:verifiedOwner()});
+      if(!correctionTokens.has(button)) correctionTokens.set(button,{source,owner});
     }
   }
   function roomHistoryHtml(item, weekdays = [], view) {
@@ -199,16 +200,23 @@
     return Object.prototype.hasOwnProperty.call(state.rooms || {}, room) ? room : null;
   }
 
+  function readSnapshot(){
+    const owner=verifiedOwner(), api=window.malixCleaningData;
+    if(!owner)throw Error('Kontot är inte verifierat.');
+    const state=api.read(),source=api.sourceOf(state);
+    if(owner!==verifiedOwner()||source!==api.raw())throw Error('Historiken har ändrats. Öppna den igen.');
+    return {state,source,owner};
+  }
   function renderHistoryMvp(force = false) {
     const history = document.querySelector('#cleanHistory');
     if (!history || (!force && ['1','error'].includes(history.dataset.cleanHistoryMvp) && viewState(history).owner===verifiedOwner())) return;
-    const state = load();
-    const model = buildHistoryModel(state);
     const view = viewState(history);
     const owner=verifiedOwner();
     const sameOwner=view.owner===owner;
     if(!sameOwner){view.limits.clear();view.otherOpen=false;view.owner=owner;}
     if(!owner){if(history.childNodes.length)history.replaceChildren();delete history.dataset.cleanHistoryMvp;return;}
+    const snapshot=readSnapshot(),state=snapshot.state;
+    const model=buildHistoryModel(state);
     const todayRoom = todayRoomName(state);
     const todayItem = todayRoom
       ? model.currentSchedule.find(item => item.room === todayRoom) || null
@@ -236,8 +244,8 @@
 
     history.innerHTML = `${primary}${other}`;
     history.dataset.cleanHistoryMvp = '1';
-    bindCorrections(history,window.malixCleaningData.raw?.());
-    bindLegacy(history,window.malixCleaningData.raw?.());
+    bindCorrections(history,snapshot);
+    bindLegacy(history,snapshot);
   }
 
   function legacyOptions(options,value){
@@ -356,7 +364,9 @@
     const view = viewState(history), key = page.dataset.historyPage;
     if(!view.owner||view.owner!==verifiedOwner())return;
     const previous = limitFor(view,key);
-    const model = buildHistoryModel(load());
+    let snapshot;
+    try{snapshot=readSnapshot()}catch{page.querySelector('[data-history-status]').textContent='Historiken har ändrats. Öppna den igen.';return;}
+    const model = buildHistoryModel(snapshot.state);
     let items, render;
     if (key.startsWith('room:')) {
       const room = [...model.currentSchedule,...model.outsideSchedule,...model.historicalRooms].find(x=>roomKey(x.room)===key);
@@ -384,8 +394,8 @@
     if (!added.length) return;
     const firstIndex=host.children.length;
     host.insertAdjacentHTML('beforeend',added.map(render).join(''));
-    bindCorrections(history,window.malixCleaningData.raw?.());
-    bindLegacy(history,window.malixCleaningData.raw?.());
+    bindCorrections(history,snapshot);
+    bindLegacy(history,snapshot);
     view.limits.set(key,previous+PAGE_SIZE);
     page.querySelector('[data-history-status]').textContent=`${host.children.length} av ${items.length} datum visas.`;
     if (host.children.length>=items.length) { button.disabled=true; button.textContent='All sparad historik visas'; }
@@ -405,10 +415,13 @@
       const api=window.malixCleaningData;
       const token=correctionTokens.get(button);
       if(!token?.owner||token.owner!==verifiedOwner()||api.raw()!==token.source)throw Error('Historiken har ändrats. Öppna den igen innan du ändrar.');
-      const state=load(), entries=state.done?.[date];
+      const snapshot=readSnapshot();
+      if(snapshot.source!==token.source||snapshot.owner!==token.owner)throw Error('Historiken har ändrats. Öppna den igen innan du ändrar.');
+      const state=snapshot.state, entries=state.done?.[date];
       const entry=completionEntriesForDay(state,date).find(x=>x.type!=='ambiguous'&&x.id===id);
       if(!validHistoryDate(date)||!own(entries,id)||entries[id]!==expected||!entry)throw Error('Registreringen kan inte identifieras säkert.');
       entries[id]=!expected;
+      if(api.raw()!==token.source||verifiedOwner()!==token.owner||window.malixAccountDataReady?.(true)!==true)throw Error('Historiken har ändrats. Öppna den igen.');
       save(state);
       renderHistoryMvp(true); enhanceHistory();
       const next=[...history.querySelectorAll('[data-history-correct]')].find(b=>b.dataset.historyCorrect===id&&b.closest('[data-history-date]')?.dataset.historyDate===date);
@@ -417,10 +430,9 @@
       if(status)status.textContent=error?.message||'Markeringen kunde inte sparas.';
     }
   });
-  function bindLegacy(history,source){
-    const owner=verifiedOwner();
+  function bindLegacy(history,snapshot){
+    const {owner,source,state}=snapshot;
     if(!owner||typeof source!=='string')return;
-    const state=JSON.parse(source);
     for(const button of history.querySelectorAll('[data-legacy-remove]')){
       if(legacyTokens.has(button))continue;
       const date=button.closest('[data-history-date]')?.dataset.historyDate;
@@ -434,7 +446,9 @@
     const token=legacyTokens.get(button),api=window.malixCleaningData;
     if(window.malixAccountDataReady?.(true)!==true||!token?.owner||token.owner!==verifiedOwner()||api.raw()!==token.source)
       throw Error('Historiken eller kontot har ändrats. Öppna historiken igen.');
-    const state=load(),entries=state.activityLog?.[token.date],entry=entries?.[token.index];
+    const snapshot=readSnapshot();
+    if(snapshot.source!==token.source||snapshot.owner!==token.owner)throw Error('Historiken har ändrats. Öppna den igen.');
+    const state=snapshot.state,entries=state.activityLog?.[token.date],entry=entries?.[token.index];
     if(!validHistoryDate(token.date)||!Array.isArray(entries)||!own(entries,token.index)||JSON.stringify(entry)!==token.entry||typeof entry?.text!=='string'||!entry.text.trim()||(entry.room!=null&&typeof entry.room!=='string'))
       throw Error('Registreringen kan inte identifieras säkert.');
     return {state,entries,token};
@@ -460,6 +474,7 @@
       }
       if(!confirmation||!confirmation.contains(button))return;
       entries.splice(token.index,1);
+      if(window.malixCleaningData.raw()!==token.source||verifiedOwner()!==token.owner||window.malixAccountDataReady?.(true)!==true)throw Error('Historiken har ändrats. Öppna den igen.');
       save(state);
       renderHistoryMvp(true);enhanceHistory();
       const target=history.querySelector('[data-clean-legacy-history] h3')||history.querySelector('[data-clean-other-history] summary');
