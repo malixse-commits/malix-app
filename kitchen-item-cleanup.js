@@ -15,17 +15,15 @@
 
   function cleanState(){
     if(busy||window.malixAccountDataReady?.(true)!==true)return;
-    const raw=localStorage.getItem(KEY);
-    let state;try{state=JSON.parse(raw||'{}')}catch{return}
-    if(!state||typeof state!=='object')return;
-    const stock=Array.isArray(state.stock)?state.stock:[];
-    const shopping=Array.isArray(state.shopping)?state.shopping:[];
+    const store=window.malixFoodStorage;
+    let state;try{state=store.read(KEY)}catch{return}
+    const {stock,shopping}=state;
     let changed=false;
     stock.forEach(x=>{const clean=cleanName(x.item);if(clean&&clean!==x.item){x.item=clean;changed=true}});
     shopping.forEach(x=>{const clean=cleanName(x.item);if(clean&&clean!==x.item){x.item=clean;changed=true}});
-    if(!changed||window.malixAccountDataReady?.(true)!==true||localStorage.getItem(KEY)!==raw)return;
+    if(!changed||!store.current(store.token(state)))return;
     busy=true;
-    try{localStorage.setItem(KEY,JSON.stringify({...state,stock,shopping}));window.malixRenderSmartKitchen?.()}catch(error){console.warn('Automatisk köksrensning kunde inte sparas.',error)}finally{busy=false}
+    try{store.write(KEY,state);window.malixRenderSmartKitchen?.()}catch(error){console.warn('Automatisk köksrensning kunde inte sparas.',error)}finally{busy=false}
   }
 
   document.addEventListener('malix-smart-kitchen-updated',()=>setTimeout(cleanState,0));
