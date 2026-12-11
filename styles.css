@@ -47,3 +47,13 @@
 
 /* Preserve text scaling and live-region exposure without empty status panels. */
 :is(#cleaningToday,#cleaningStep,#cleaningStructure,#cleaningFinish) [role="status"]:empty {min-height:0;padding:0;border:0;}
+
+/* 2L.4a: preserve live regions in the accessibility tree and strengthen control boundaries. */
+:is(#cleaningToday,#cleaningStep,#cleaningStructure,#cleaningFinish,#homeHub) [role="status"]:empty {
+  display:block; visibility:visible; min-height:0; margin:0; padding:0; border:0;
+}
+:is(#cleaningToday,#cleaningStep,#cleaningStructure,#cleaningFinish,#homeHub) :is(.secondary,.back,.chips button,.stack-buttons button,input:not([type="checkbox"]),select,textarea) {
+  border-color:#75867a;
+}
+:is(#cleaningToday,#cleaningStep,#cleaningStructure,#cleaningFinish,#homeHub) :is(input,textarea)::placeholder {color:#57665b;opacity:1;}
+:is(#cleaningToday,#cleaningStep,#cleaningStructure,#cleaningFinish,#homeHub) :is(.choice-card small,.recipe-card small,.meta,.empty) {color:#46564b;}
