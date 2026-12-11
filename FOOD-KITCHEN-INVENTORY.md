@@ -44,3 +44,7 @@ Reviewer verified run 48838963200 job 150173341713: compatible stock addition an
 ## 3A.1 – Slutgodkänt
 
 Reviewer approval received for f00fa9af70b8beec87cd709328152086e49d0eff, run 48840813401 job 150179949130: all six groups passed, including full preservation of 520 meals and 120 cooked records. Remaining stale controls, invalid storage and day locks assigned to 3A.2; coordinated meal/stock transactions and leftovers assigned to 3A.3. No publication. No prior tests rerun without specific reason.
+
+## Gemensam målbild – 3A–3I
+
+Se [FOOD-KITCHEN-DESIGN.md](FOOD-KITCHEN-DESIGN.md), appägarens och granskarens designkrav 2026-12-11. Säkerhetsarbete 3A.2 och 3A.3 fortsätter enligt plan. Ingen omfattande gränssnittsändring före separat designgranskning. Målbilden ersätter inte tidigare godkännanden, testkrav eller publiceringsspärr.
