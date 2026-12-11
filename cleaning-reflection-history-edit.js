@@ -242,7 +242,7 @@
     view.otherOpen = wasOpen;
     const other = `<details data-clean-other-history style="margin-top:18px" ${wasOpen?'open':''}><summary><strong>Visa övrig historik</strong></summary><div style="margin-top:12px">${otherParts.length ? otherParts.join('') : '<p class="note">Ingen övrig städhistorik ännu.</p>'}</div></details>`;
 
-    history.innerHTML = `${primary}${other}`;
+    history.innerHTML = `<p data-history-feedback role="status" aria-live="polite"></p>${primary}${other}`;
     history.dataset.cleanHistoryMvp = '1';
     bindCorrections(history,snapshot);
     bindLegacy(history,snapshot);
@@ -425,6 +425,7 @@
       save(state);
       renderHistoryMvp(true); enhanceHistory();
       const next=[...history.querySelectorAll('[data-history-correct]')].find(b=>b.dataset.historyCorrect===id&&b.closest('[data-history-date]')?.dataset.historyDate===date);
+      history.querySelector('[data-history-feedback]').textContent='Markeringen är sparad.';
       if(next&&!expected){next.closest('[data-clean-other-history]')?.setAttribute('open','');next.focus();next.parentElement.querySelector('[data-correction-status]').textContent='Markeringen är sparad.';}else if(next){const details=next.closest('[data-clean-unmarked-history]');details?.closest('[data-clean-other-history]')?.setAttribute('open','');details?.querySelector('summary')?.focus();}else{const summary=history.querySelector('[data-clean-unmarked-history] summary');if(summary){summary.closest('[data-clean-other-history]')?.setAttribute('open','');summary.focus();}}
     } catch(error) {
       if(status)status.textContent=error?.message||'Markeringen kunde inte sparas.';
@@ -470,7 +471,7 @@
         const holder=document.createElement('div');
         holder.dataset.legacyConfirmation='';
         holder.innerHTML='<p>Vill du ta bort just den här registreringen? Övrig historik behålls.</p><button type="button" class="secondary" data-legacy-cancel>Avbryt</button> <button type="button" class="secondary" data-legacy-confirm>Ta bort denna registrering</button>';
-        row.appendChild(holder);initial.hidden=true;holder.querySelector('[data-legacy-cancel]').focus();return;
+        row.appendChild(holder);initial.hidden=true;holder.querySelector('[data-legacy-confirm]').setAttribute('aria-label',initial.getAttribute('aria-label'));holder.querySelector('[data-legacy-cancel]').focus();return;
       }
       if(!confirmation||!confirmation.contains(button))return;
       entries.splice(token.index,1);
@@ -479,7 +480,7 @@
       renderHistoryMvp(true);enhanceHistory();
       const target=history.querySelector('[data-clean-legacy-history] h3')||history.querySelector('[data-clean-other-history] summary');
       if(target){target.setAttribute('tabindex','-1');target.focus();}
-      const note=document.createElement('p');note.setAttribute('role','status');note.textContent='Registreringen har tagits bort.';target?.after(note);
+      history.querySelector('[data-history-feedback]').textContent='Registreringen har tagits bort.';
     }catch(error){if(status)status.textContent=error?.message||'Registreringen kunde inte tas bort.';}
   });
   let scheduled = false;
