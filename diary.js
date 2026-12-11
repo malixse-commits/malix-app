@@ -101,105 +101,43 @@
     target.results.push({item:String(item||''),status,...extra});
     return target;
   }
-  function currentKitchenStock(){
-    return typeof window.malixGetKitchenStock==='function'?window.malixGetKitchenStock():[];
-  }
-  function exactKitchenMatches(name){
-    const wanted=kitchenNorm(name);if(!wanted)return[];
-    return currentKitchenStock().filter(item=>kitchenNorm(item?.item)===wanted);
-  }
-  function resolveMealInsufficient(row,stockItem,result){
-    if(!row?.stockId||!stockItem){pushKitchenResult(result,row?.item||'','insufficient_stock',row||{});return}
-    const useZero=window.confirm(`Lagret visar ${row.currentAmount||stockItem.amount||'okänd mängd'} ${stockItem.item}, men måltiden använder ${row.requestedAmount||'mer'}.\n\nOK: Sätt lagret till 0 och lägg varan på PLUS-listan.\nAvbryt: Lämna lagret oförändrat.`);
-    if(useZero&&typeof window.malixEmptyKitchenStockById==='function'){
-      mergeKitchenResult(result,window.malixEmptyKitchenStockById(row.stockId,'Tog slut efter måltid'));
-    }else{
-      pushKitchenResult(result,stockItem.item,'user_left_unchanged',{stockId:row.stockId,requestedAmount:row.requestedAmount,currentAmount:row.currentAmount,reason:'insufficient_stock'});
-    }
-  }
-  function offerNoMatchShopping(itemName,row,result,askedNoMatch){
-    const clean=String(itemName||'').trim(),key=kitchenNorm(clean);
-    if(!clean||!key||askedNoMatch.has(key))return;
-    askedNoMatch.add(key);
-    const add=window.confirm(`${clean} finns inte registrerad i Kyl, frys & skafferi.\n\nVill du lägga ${clean} på PLUS-listan?\n\nOK: Lägg på PLUS-listan.\nAvbryt: Gör inget.`);
-    if(!add){
-      pushKitchenResult(result,clean,'no_match',{requestedAmount:row?.requestedAmount,shoppingAction:'declined'});
-      return;
-    }
-    if(typeof window.malixAddPlusShoppingItem!=='function'){
-      result.unavailable=true;
-      pushKitchenResult(result,clean,'no_match',{requestedAmount:row?.requestedAmount,shoppingAction:'unavailable'});
-      return;
-    }
-    const shopping=window.malixAddPlusShoppingItem(clean,{source:'Tillagd efter måltid'});
-    pushKitchenResult(result,clean,'no_match',{requestedAmount:row?.requestedAmount,shoppingAction:shopping?.added?'added':shopping?.duplicate?'duplicate':'not_added'});
-  }
-  function deductStructuredMealItems(items,result,askedNoMatch){
-    if(typeof window.malixDeductStructuredMealItems!=='function'){result.unavailable=true;return}
-    for(const entry of items.filter(item=>item?.kind==='structured'&&item?.source==='food-bank')){
-      const part=window.malixDeductStructuredMealItems([entry]);
-      const row=part?.results?.[0];
-      if(row?.status==='insufficient_stock'){
-        const stockItem=currentKitchenStock().find(item=>String(item.id)===String(row.stockId));
-        resolveMealInsufficient(row,stockItem,result);
-      }else if(row?.status==='no_match'){
-        offerNoMatchShopping(entry.originalFood,row,result,askedNoMatch);
-      }else mergeKitchenResult(result,part);
-    }
-  }
-  function deductSemiStructuredMealItems(items,result,askedNoMatch){
-    for(const entry of items.filter(item=>item?.kind==='semi-structured')){
-      const name=String(entry?.originalFood||'').trim(),rawQuantity=String(entry?.rawQuantity||'').trim();
-      if(!name){pushKitchenResult(result,entry?.displayFood||'','skipped_unstructured');continue}
-      if(typeof window.malixParseStrictKitchenAmount!=='function'||!window.malixParseStrictKitchenAmount(rawQuantity)){
-        pushKitchenResult(result,name,'invalid_amount',{requestedAmount:rawQuantity});
-        continue;
+  // All meal-related changes are staged on the exact read kitchen object.
+  function processNewMealKitchen(items,stock){
+    const result=window.malixStageMealStock(stock,items),asked=new Set();
+    const stage=(item,quantity)=>{
+      const parsed=window.malixParseStrictKitchenAmount(quantity),available=window.malixParseStrictKitchenAmount(item.amount);
+      if(!parsed||!available||parsed.group!==available.group){pushKitchenResult(result,item.item,'invalid_amount');return}
+      if(parsed.base>available.base){
+        if(confirm('Lagret visar '+item.amount+' '+item.item+'. Vill du markera just den lagerposten som förbrukad?'))mergeKitchenResult(result,window.malixStageMealEmpty(stock,item.id));
+        else pushKitchenResult(result,item.item,'user_left_unchanged');
+        return;
       }
-      const candidates=exactKitchenMatches(name);
-      if(!candidates.length){offerNoMatchShopping(name,{requestedAmount:rawQuantity},result,askedNoMatch);continue}
-      if(candidates.length!==1){pushKitchenResult(result,name,'multiple_matches',{requestedAmount:rawQuantity});continue}
-      if(typeof window.malixDeductKitchenStockById!=='function'){result.unavailable=true;continue}
-      const stockItem=candidates[0],part=window.malixDeductKitchenStockById(stockItem.id,rawQuantity,null,{source:'Tog slut efter måltid'}),row=part?.results?.[0];
-      if(row?.status==='insufficient_stock')resolveMealInsufficient(row,stockItem,result);
-      else mergeKitchenResult(result,part);
+      mergeKitchenResult(result,window.malixStageKitchenDeduction(stock,item.id,quantity,item.amount));
+    };
+    const variants={musli:['glutenfri müsli'],havregryn:['glutenfria havregryn'],filmjolk:['laktosfri filmjölk'],yoghurt:['laktosfri yoghurt'],kvarg:['laktosfri kvarg'],gradfil:['laktosfri gräddfil'],gradde:['laktosfri grädde'],mjolk:['laktosfri mjölk'],farskost:['laktosfri färskost'],'riven ost':['laktosfri riven ost']};
+    for(const entry of items){
+      if(entry?.source==='smart-kitchen-stock'||entry?.kind==='manual')continue;
+      if(!(entry?.kind==='structured'&&entry.source==='food-bank')&&entry?.kind!=='semi-structured')continue;
+      const name=String(entry.originalFood||'').trim(),quantity=entry.kind==='structured'?entry.amount+' '+entry.unit:entry.rawQuantity;
+      if(!name||!window.malixParseStrictKitchenAmount(quantity)){pushKitchenResult(result,name,'invalid_amount');continue}
+      const names=new Set([name,entry.displayFood,...(entry.kind==='structured'?(variants[kitchenNorm(name)]||[]):[])].filter(Boolean).map(kitchenNorm));
+      const candidates=stock.stock.filter(x=>x.kind!=='leftover'&&names.has(kitchenNorm(x.item)));
+      if(candidates.length===1){stage(candidates[0],quantity);continue}
+      if(candidates.length>1){pushKitchenResult(result,name,'multiple_matches');continue}
+      const key=kitchenNorm(name);
+      // A cooked dish or a previously consumed linked row must not become an automatic shopping entry.
+      if(items.some(x=>x.source==='smart-kitchen-stock'&&kitchenNorm(x.originalFood)===key)){pushKitchenResult(result,name,'user_left_unchanged');continue}
+      if(!asked.has(key)&&confirm(name+' finns inte registrerad hemma. Vill du lägga den på PLUS-listan?')){
+        asked.add(key);pushKitchenResult(result,name,'no_match',{shoppingAction:window.malixStageMealShopping(stock,name)?'added':'duplicate'});
+      }else{asked.add(key);pushKitchenResult(result,name,'no_match',{shoppingAction:'declined'})}
     }
-  }
-  function manualStockAdjustment(items,result){
-    const manualItems=items.filter(item=>item?.kind==='manual'&&item?.source==='manual');
-    if(!manualItems.length)return;
-    if(!window.confirm('Måltiden är sparad. Vill du också uppdatera något i Kyl, frys & skafferi?')){
-      pushKitchenResult(result,manualItems.map(x=>x.text).filter(Boolean).join(', '),'user_left_unchanged',{reason:'manual_declined'});
-      return;
-    }
-    const stock=currentKitchenStock();
-    if(!stock.length){pushKitchenResult(result,'','no_match',{reason:'no_stock_available'});return}
-    const list=stock.map((item,index)=>`${index+1}. ${item.item} · ${item.place||''} · ${item.amount||''}`).join('\n');
-    const answer=window.prompt(`Vilken lagerpost vill du justera?\nSkriv numret.\n\n${list}`,'');
-    if(answer===null||!String(answer).trim()){pushKitchenResult(result,'','user_left_unchanged',{reason:'manual_cancelled'});return}
-    const choice=Number(String(answer).trim())-1,stockItem=Number.isInteger(choice)?stock[choice]:null;
-    if(!stockItem){pushKitchenResult(result,'','no_match',{reason:'invalid_stock_selection'});return}
-    const amount=window.prompt(`Hur mycket använde du av ${stockItem.item}?\nSkriv mängd och enhet, till exempel 2 dl eller 200 g.`,'');
-    if(amount===null||!String(amount).trim()){pushKitchenResult(result,stockItem.item,'user_left_unchanged',{stockId:stockItem.id,reason:'manual_amount_cancelled'});return}
-    const amountText=String(amount).trim();
-    if(typeof window.malixParseStrictKitchenAmount!=='function'||!window.malixParseStrictKitchenAmount(amountText)){
-      pushKitchenResult(result,stockItem.item,'invalid_amount',{stockId:stockItem.id,requestedAmount:amountText,currentAmount:stockItem.amount});
-      return;
-    }
-    if(typeof window.malixDeductKitchenStockById!=='function'){result.unavailable=true;return}
-    const part=window.malixDeductKitchenStockById(stockItem.id,amountText,null,{source:'Tog slut efter måltid'}),row=part?.results?.[0];
-    if(row?.status==='insufficient_stock')resolveMealInsufficient(row,stockItem,result);
-    else mergeKitchenResult(result,part);
-  }
-  function processNewMealKitchen(items){
-    const result=kitchenResult(),rows=Array.isArray(items)?items:[],askedNoMatch=new Set();
-    deductStructuredMealItems(rows,result,askedNoMatch);
-    deductSemiStructuredMealItems(rows,result,askedNoMatch);
-    manualStockAdjustment(rows,result);
-    for(const entry of rows){
-      if(entry?.kind==='structured'&&entry?.source==='food-bank')continue;
-      if(entry?.kind==='semi-structured')continue;
-      if(entry?.kind==='manual'&&entry?.source==='manual')continue;
-      pushKitchenResult(result,entry?.originalFood||entry?.displayFood||entry?.text||'','skipped_unstructured');
+    if(items.some(x=>x?.kind==='manual'&&x.source==='manual')&&stock.stock.length&&confirm('Vill du också justera en lagerpost för det du skrev?')){
+      const list=stock.stock.map((x,i)=>(i+1)+'. '+x.item+' · '+x.place+' · '+x.amount).join('\n');
+      const answer=prompt('Välj lagerpostens nummer.\n\n'+list,'');
+      if(answer!==null&&/^\d+$/.test(answer.trim())){
+        const item=stock.stock[Number(answer)-1];
+        if(item){const quantity=prompt('Hur mycket använde du av '+item.item+'? Ange mängd och enhet.','');if(quantity!==null)stage(item,quantity)}
+      }
     }
     return result;
   }
@@ -291,10 +229,10 @@
       try{
         const changes=[['malix-meals',meals]],linked=items.filter(x=>x?.source==='smart-kitchen-stock');
         let kitchenResult={updated:0,emptied:0,results:[]};
-        if(linked.length){const stock=store.read('malix-smart-kitchen-v1');kitchenResult=window.malixStageMealStock(stock,linked);changes.push(['malix-smart-kitchen-v1',stock])}
+        if(items.length){const stock=store.read('malix-smart-kitchen-v1'),before=JSON.stringify(stock);kitchenResult=processNewMealKitchen(items,stock);if(JSON.stringify(stock)!==before)changes.push(['malix-smart-kitchen-v1',stock]);else store.requireCurrent(store.token(stock))}
         meals.unshift({...values,items,date:date.toISOString(),stockEffects:kitchenResult.results});
-        store.commit(changes);
-        if(linked.length){window.malixRenderSmartKitchen?.();document.dispatchEvent(new CustomEvent('malix-smart-kitchen-updated'))}
+        if(isLocked(key))throw Error('Dagen är låst.');store.commit(changes);
+        if(changes.length>1){window.malixRenderSmartKitchen?.();document.dispatchEvent(new CustomEvent('malix-smart-kitchen-updated'))}
         showNewMealSavedStatus(kitchenResult);
       }catch(e){store.report(e,'#mealSaved');return}
     }
