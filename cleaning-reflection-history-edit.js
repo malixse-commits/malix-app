@@ -173,7 +173,7 @@
     const identifiable=typeof entry?.text==='string' && entry.text.trim()!=='' &&
       (entry.room==null||typeof entry.room==='string') && validHistoryDate(date);
     const description=[date,'Registrering '+(index+1)+' av '+total,entry?.room,entry?.text].filter(Boolean).join(' · ');
-    const controls=identifiable?`<p class="note">Registrering ${index+1} av ${total}</p><button type="button" class="secondary" data-legacy-remove="${index}" aria-label="${esc('Ta bort – '+description)}">Ta bort registrering</button><span data-legacy-status role="status"></span>`:'';
+    const controls=identifiable?`<p class="note">Registrering ${index+1} av ${total}</p><button type="button" class="secondary" data-legacy-remove="${index}" aria-label="${esc('Ta bort registrering – '+description)}">Ta bort registrering</button><span data-legacy-status role="status"></span>`:'';
     return `<li data-legacy-entry>${legacyEntryContent(entry)}${controls}</li>`;
   }
   function legacyEntryContent(entry) {
@@ -471,7 +471,7 @@
         const holder=document.createElement('div');
         holder.dataset.legacyConfirmation='';
         holder.innerHTML='<p>Vill du ta bort just den här registreringen? Övrig historik behålls.</p><button type="button" class="secondary" data-legacy-cancel>Avbryt</button> <button type="button" class="secondary" data-legacy-confirm>Ta bort denna registrering</button>';
-        row.appendChild(holder);initial.hidden=true;holder.querySelector('[data-legacy-confirm]').setAttribute('aria-label',initial.getAttribute('aria-label'));holder.querySelector('[data-legacy-cancel]').focus();return;
+        row.appendChild(holder);initial.hidden=true;holder.querySelector('[data-legacy-confirm]').setAttribute('aria-label',initial.getAttribute('aria-label').replace(/^Ta bort registrering/,'Ta bort denna registrering'));holder.querySelector('[data-legacy-cancel]').focus();return;
       }
       if(!confirmation||!confirmation.contains(button))return;
       entries.splice(token.index,1);
