@@ -54,6 +54,24 @@ const path=require('node:path');
   await p.evaluate(()=>window.malixOpenCleaning('cleaningStep'));
   await p.locator('#cleaningStep details').evaluateAll(ds=>ds.forEach(d=>d.open=true));
   await measure('#cleaningStep');
+  const choices=p.locator('#cleaningStep button.choice-card');
+  assert.equal(await choices.count(),9);
+  // Start at the back button and reach choices through actual Tab navigation.
+  await p.locator('#cleaningStep [data-clean-back]').focus();
+  let seen=new Set();
+  for(let i=0;i<30&&seen.size<9;i++){
+   await p.keyboard.press('Tab');
+   const focused=await p.evaluate(()=>{
+    const e=document.activeElement;
+    if(!e.matches('#cleaningStep button.choice-card'))return null;
+    const s=getComputedStyle(e);
+    return {index:[...document.querySelectorAll('#cleaningStep button.choice-card')].indexOf(e),style:s.outlineStyle,width:parseFloat(s.outlineWidth),color:s.outlineColor,keyboard:e.matches(':focus-visible')};
+   });
+   if(focused){assert.equal(focused.keyboard,true);assert.equal(focused.style,'solid');assert.ok(focused.width>=3);assert.equal(focused.color,'rgb(36, 78, 56)');seen.add(focused.index);}
+  }
+  assert.equal(seen.size,9,'all nine choice cards reachable by Tab');
+  console.log('PASS all nine cleaningStep choice cards reachable by Tab with visible focus outline');
+
   await p.evaluate(()=>window.malixOpenCleaning('cleaningStructure'));
   await p.locator('#cleaningStructure [data-history-correct]').first().waitFor({state:'attached'});
   await p.locator('#cleaningStructure details').evaluateAll(ds=>ds.forEach(d=>d.open=true));
