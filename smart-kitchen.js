@@ -105,6 +105,8 @@
     if(!['updated','emptied'].includes(result.results[0]?.status))throw Error('Mängden kan inte dras av säkert. Kontrollera lagret.');
     return result;
   };
+  window.malixStageMealShopping=(st,item)=>addEmptyShopping(st,item,'Tillagd efter måltid');
+  window.malixStageMealEmpty=(st,id)=>{const rows=st.stock.filter(x=>String(x.id)===String(id));if(rows.length!==1)throw Error('Lagerposten har ändrats.');const result=resultEnvelope();finalizeEmptyStock(st,rows[0],'Tog slut efter måltid');pushResult(result,rows[0].item,'emptied',{stockId:id});return result};
   window.malixStageMealStock=(st,items)=>{
     const groups=new Map(),unit={weight:'g',volume:'ml',count:'st',slice:'skiva',piece:'bit',portion:'portion'};
     for(const row of items||[]){
