@@ -11,3 +11,11 @@ Reviewer approved runs 48804047131 and 48812430769 (job 150079722229). Actual in
 ## 2L.3 – Slutgodkänt
 
 Reviewer approved runs 48814219234 (job 150085435686) and 48814994403 (job 150088183827). Real app/local DB: cancel, single duplicate deletion, preservation, sync, quota, stale confirmation and account switch passed. Controlled browser fixture: initial render, pagination, confirmation and correction race tests all retained changed storage byte-for-byte, zero save calls. Latest snapshot API integration remains for 2L.5. No publication; backup exception does not extend to 2L.
+
+## 2L.4 / 2L.4a – Slutgodkända
+
+Reviewer approved 48816191729 (320/390 px, 100/200% root text size, keyboard and focus) and 48823016749 job 150116689652: 231 text measurements minimum 7.11, 9 placeholders minimum 5.96, 112 control boundaries minimum 3.53; nine support choices Tab reachable with visible focus, live region and names passed. Controlled browser fixtures, not physical mobile or real screen reader; not WCAG certification. 2L.5 authorized for development branch only.
+
+## 2L.5 – Samlad verifiering
+
+Program files changed relative to approved main: cleaning-square.js (sourceOf snapshot API), cleaning-reflection-history-edit.js (pagination, correction, deletion, ownership and snapshot guard, focus/status), styles.css (scoped home controls/layout/contrast), index.html (cache versions 20261211-2l5 for three assets). No new storage keys/schema or sync changes. Test files and workflows are separate. Frozen saved week snapshots are not live views and are not rewritten. Release blocked: no independently verified production backup; previous one-time exception does not apply. Mixed cached assets and local/cloud writes during upgrade remain release risks; exact release verification and owner/reviewer approval required. No publication.
