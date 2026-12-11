@@ -129,7 +129,7 @@ async function run(){
   if(!await details.evaluate(e=>e.open))await details.locator('summary').first().click();
   await p.locator('#cleanHistory [data-history-correct]').first().waitFor({state:'visible'});
  }
- const btn=p=>p.locator('[data-history-date="'+d+'"] [data-history-correct="'+task+'"]');
+ const btn=p=>p.locator('#cleanHistory [data-history-date="'+d+'"] [data-history-correct="'+task+'"]');
  await login(p,emails[0]);
  assert.deepEqual(await p.evaluate(()=>[...document.querySelectorAll('script[src],link[rel=stylesheet]')].map(e=>e.getAttribute('src')||e.getAttribute('href')).filter(s=>/^(styles.css|cleaning-square.js|cleaning-reflection-history-edit.js)/.test(s))),['styles.css?v=20261211-2l5','cleaning-square.js?v=20261211-2l5','cleaning-reflection-history-edit.js?v=20261211-2l5']);
  assert.equal(await p.evaluate(()=>typeof window.malixCleaningData.sourceOf),'function');
@@ -137,8 +137,11 @@ async function run(){
  await p.locator('#cleaningStructure > details').first().evaluate(e=>e.open=true);
  await expect(p.locator('[data-schedule-day="1"]')).toHaveValue('Kök');
  await p.locator('#cleaningStructure > details').nth(1).evaluate(e=>e.open=true);
- await p.locator('#cleaningStructure > details').nth(1).locator('details.recipe-card').first().evaluate(e=>e.open=true);
- await expect(p.locator('[data-interval-choice][data-interval-task="Plocka%20undan"]')).toHaveValue('weekly');
+ const kitchenInterval=p.locator('#cleaningStructure [data-interval-choice][data-interval-room="K%C3%B6k"][data-interval-task="Plocka%20undan"]');
+ await expect(kitchenInterval).toHaveCount(1);
+ await kitchenInterval.locator('xpath=ancestor::details[contains(@class,"recipe-card")][1]').evaluate(e=>e.open=true);
+ await expect(kitchenInterval).toBeVisible();
+ await expect(kitchenInterval).toHaveValue('weekly');
  passed('actual full app startup, versioned assets, room structure and weekly schedule');
  const more=p.locator('[data-history-page="room:Kök"] [data-history-more]');
  await more.focus();await p.keyboard.press('Enter');
@@ -151,11 +154,13 @@ async function run(){
  assert.equal((await read(p)).done[d][task],true);
  passed('full history pagination and keyboard focus, correction and restoration with exact snapshot API');
  if(!await outer.evaluate(e=>e.open))await outer.locator('summary').first().click();
- await p.locator('[data-legacy-remove]').first().click();await p.locator('[data-legacy-confirm]').click();await ready(p);
+ const legacyEntry=p.locator('#cleanHistory [data-clean-legacy-history] [data-history-date="'+d+'"] [data-legacy-entry]').filter({hasText:'Ta bort denna testpost'});
+ await expect(legacyEntry).toHaveCount(1);
+ await legacyEntry.locator('[data-legacy-remove]').click();await legacyEntry.locator('[data-legacy-confirm]').click();await ready(p);
  assert.deepEqual((await read(p)).activityLog[d],[fixture.activityLog[d][1]]);
  if(!await outer.evaluate(e=>e.open))await outer.locator('summary').first().click();
- await p.locator('[data-clean-history-edit="'+d+'"][data-clean-history-kind="legacy"]').click();
- const form=p.locator('[data-clean-history-edit-form="'+d+'"]');
+ await p.locator('#cleanHistory [data-clean-history-edit="'+d+'"][data-clean-history-kind="legacy"]').click();
+ const form=p.locator('#cleanHistory [data-clean-history-edit-form="'+d+'"]');
  await form.locator('[name=note]').fill('Ändrad syntetisk reflektion');
  await form.locator('button[type=submit]').click();await ready(p);
  const expected=structuredClone(fixture);expected.activityLog[d].splice(0,1);expected.reflections[d].note='Ändrad syntetisk reflektion';
@@ -165,7 +170,7 @@ async function run(){
  await login(q,emails[0]);assert.deepEqual(await read(q),expected);
  await q.evaluate(date=>{const el=document.querySelector('#reflectionPickDay');el.value=date;el.dispatchEvent(new Event('change',{bubbles:true}))},d);
  assert.match(await q.locator('#reflectionDay').textContent(),/1 saker markerade som gjorda/);
- assert.match(await q.locator('[data-week-day="'+d+'"]').locator('..').textContent(),/🧹 1 ·/);
+ assert.match(await q.locator('#weekSummaryBody [data-week-day="'+d+'"]').locator('..').textContent(),/🧹 1 ·/);
  await openCleaning(q);
  const check=checked(q,encodeURIComponent(task));
  assert.equal(await check.evaluate(e=>e.closest('[data-clean-group]').dataset.cleanGroup),'wait');
