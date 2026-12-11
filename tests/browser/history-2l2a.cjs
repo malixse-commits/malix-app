@@ -141,13 +141,38 @@ async function run(){
   assert.equal(await control.evaluate(e=>e.closest('[data-clean-group]').dataset.cleanGroup),group);
   assert.match(await control.locator('..').locator('[data-clean-last]').textContent(),last);
  }
+ // Separate controlled DOM fixture: actual history module, synthetic verified-owner provider.
+ const isolated=await browser.newContext();
+ const f=await isolated.newPage();
+ await f.route('**/*',route=>route.abort());
+ await f.route('https://fixture.invalid/',route=>route.fulfill({contentType:'text/html',body:'<main><div id="cleanHistory"></div></main>'}));
+ await f.goto('https://fixture.invalid/');
+ await f.evaluate(({fixture,key})=>{
+   localStorage.setItem(key,JSON.stringify(fixture));localStorage.setItem('malixLocalOwnerV1','synthetic-A');
+   window.malixAccountDataReady=()=>true;
+   window.testWrites=0;
+   window.malixCleaningData={raw:()=>localStorage.getItem(key),read:()=>JSON.parse(localStorage.getItem(key)),save:state=>{window.testWrites++;localStorage.setItem(key,JSON.stringify(state))},describeCompletion:()=>null,takeawayLines:()=>[],hasReflectionContent:()=>false,hasLegacyReflection:()=>false};
+ },{fixture,key:cleaning});
+ await f.addScriptTag({path:path.join(root,'cleaning-reflection-history-edit.js')});
+ await btn(f,task).waitFor({state:'visible'});
+ const guard=await f.evaluate(({date,task,key})=>{
+   const button=[...document.querySelectorAll('[data-history-correct]')].find(b=>b.dataset.historyCorrect===task&&b.closest('[data-history-date]').dataset.historyDate===date);
+   const before=localStorage.getItem(key);
+   localStorage.setItem('malixLocalOwnerV1','synthetic-B');
+   button.click(); // same synchronous task: old DOM and identical raw bytes, no rerender
+   return {unchanged:localStorage.getItem(key)===before,writes:window.testWrites,message:button.parentElement.querySelector('[data-correction-status]').textContent};
+ },{date:d2,task,key:cleaning});
+ assert.equal(guard.unchanged,true);assert.equal(guard.writes,0);assert.match(guard.message,/ändrats/);
+ await isolated.close();
+ passed('retained old control rejected by real history module with identical bytes and changed synthetic owner (controlled fixture)');
  await login(p,emails[0]);await open(p);
- await p.evaluate(()=>{window.oldHistoryButton=document.querySelector('[data-history-correct="Kök::Plocka undan"]'); window.oldHistoryRow=window.oldHistoryButton.closest('[data-history-date]');window.oldHistoryRow.remove()});
+ await p.evaluate(()=>{window.oldHistoryMarker=true});
  await logout(p);await login(p,emails[1]);await open(p);
+ assert.equal(await p.evaluate(()=>window.oldHistoryMarker),undefined,'normal logout/login reload removes old document');
+ assert.equal(await p.evaluate(()=>localStorage.getItem('malixLocalOwnerV1')),ids[1]);
  assert.deepEqual(await read(p),fixture);
- await p.evaluate(()=>{document.querySelector('#cleanHistory').append(window.oldHistoryRow);window.oldHistoryButton.click();window.oldHistoryRow.remove()});
- assert.deepEqual(await read(p),fixture);assert.deepEqual(await remote(1),fixture);
- passed('old control from account A rejected on B with identical raw cleaning state');
+ assert.deepEqual(await remote(0),fixture);assert.deepEqual(await remote(1),fixture);
+ passed('normal account switch with reload and identical cleaning data, verified owner B and both accounts unchanged');
  await logout(p);await login(p,emails[0]);await login(q,emails[0]);
  await overview(p,2);await interval(p,'wait',/igår/);await open(p);
  await btn(p,task).click();await waitRemote(task,false);await ready(p);
