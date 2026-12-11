@@ -65,7 +65,7 @@
   function finalizeEmptyStock(st,stockItem,source){
     if(!stockItem)return false;
     st.stock=st.stock.filter(x=>String(x.id)!==String(stockItem.id));
-    addEmptyShopping(st,stockItem.item,source);
+    if(stockItem.kind!=='leftover')addEmptyShopping(st,stockItem.item,source);
     return true;
   }
   function analyzeDeduction(stockAmount,requestedText,{strictRequested=false,strictStock=false}={}){
@@ -97,6 +97,27 @@
   function renderSuggestions(st){const root=document.querySelector('#plusCookFromHome');if(!root)return;if(!st.stock.length){root.innerHTML='<p class="empty">Lägg in några saker i kyl, frys eller skafferi så visas recept som passar.</p>';return}const ranked=recipesList().map(r=>({r,...recipeScore(r,st.stock)})).filter(x=>x.found>0).sort((a,b)=>b.ratio-a.ratio||b.found-a.found).slice(0,8);root.innerHTML=ranked.length?ranked.map(x=>`<article class="recipe-card"><h3>${escFood(x.r.emoji||'🍲')} ${escFood(x.r.name)}</h3><p><strong>${x.found} av ${x.total}</strong> ingredienser matchar det du har hemma.</p><button type="button" class="primary" data-plus-open="${escFood(x.r.id)}">Öppna recept</button></article>`).join(''):'<p class="empty">Inget recept matchar ännu.</p>';root.querySelectorAll('[data-plus-open]').forEach(b=>b.onclick=()=>window.openRecipe?.(b.dataset.plusOpen))}
   function choosePlace(item){const guess=/mjölk|grädde|yoghurt|filmjölk|kvarg|ost|smör|kött|kyckling|fisk|korv|ägg|tofu|tomat|gurka|paprika|sallad|spenat/i.test(item)?'Kyl':'Skafferi';const answer=window.prompt(`Var vill du lägga ${item}?\nSkriv Kyl, Frys eller Skafferi.`,guess);if(answer===null)return null;const clean=String(answer).trim().toLowerCase();if(clean==='kyl')return'Kyl';if(clean==='frys')return'Frys';if(clean==='skafferi')return'Skafferi';window.alert('Skriv Kyl, Frys eller Skafferi.');return choosePlace(item)}
   function renderData(){let st;try{st=load()}catch(e){for(const id of ['#plusStockList','#plusShoppingList','#plusCookFromHome']){const el=document.querySelector(id);if(el)el.textContent=e.message}return}const viewToken=store.token(st),stock=document.querySelector('#plusStockList'),shop=document.querySelector('#plusShoppingList');renderSuggestions(st);if(stock){stock.innerHTML=st.stock.length?st.stock.map(x=>`<div class="history-meal"><strong>${escFood(x.item)}</strong><small>${escFood(x.place)} · ${escFood(x.amount)}</small><div class="chips"><button type="button" class="secondary" data-plus-stock-add="${escFood(x.id)}">+ Lägg till mer</button><button type="button" class="secondary" data-plus-stock-remove="${escFood(x.id)}">Ta bort</button></div></div>`).join(''):'<p class="empty">Inget inlagt hemma ännu.</p>';stock.querySelectorAll('[data-plus-stock-add]').forEach(b=>b.onclick=()=>{try{if(!store.current(viewToken)){store.report(Error('Lagret har ändrats. Öppna vyn igen.'),'#plusKitchenStatus');return}const s=load(),item=s.stock.find(x=>String(x.id)===String(b.dataset.plusStockAdd));if(!item)return;const extra=window.prompt(`Hur mycket vill du lägga till av ${item.item}?\nDu har nu: ${item.amount}`,'');if(extra===null||!String(extra).trim())return;item.amount=combineAmounts(item.amount,extra)||String(extra).trim();clearCoveredAutoShopping(s,item.item);save(s);renderData()}catch(e){store.report(e,'#plusKitchenStatus')}});stock.querySelectorAll('[data-plus-stock-remove]').forEach(b=>b.onclick=()=>{try{if(!store.current(viewToken)){store.report(Error('Lagret har ändrats. Öppna vyn igen.'),'#plusKitchenStatus');return}const s=load();s.stock=s.stock.filter(x=>String(x.id)!==String(b.dataset.plusStockRemove));save(s);renderData()}catch(e){store.report(e,'#plusKitchenStatus')}})}if(shop){const groups=Object.create(null);st.shopping.forEach(x=>(groups[x.category||categoryFor(x.item)]||(groups[x.category||categoryFor(x.item)]=[])).push(x));shop.innerHTML=st.shopping.length?Object.entries(groups).map(([cat,items])=>`<div class="shopping-group"><h4>${escFood(cat)}</h4>${items.map(x=>`<div class="history-meal"><strong>${escFood(x.item)}</strong>${x.source?`<small>${escFood(x.source)}</small>`:''}<div class="chips"><button type="button" class="primary" data-plus-shop-bought="${escFood(x.id)}">✓ Handlat – lägg hemma</button><button type="button" class="secondary" data-plus-shop-remove="${escFood(x.id)}">Ta bort från listan</button></div></div>`).join('')}</div>`).join(''):'<p class="empty">PLUS-listan är tom.</p>';shop.querySelectorAll('[data-plus-shop-bought]').forEach(b=>b.onclick=()=>{try{if(!store.current(viewToken)){store.report(Error('Lagret har ändrats. Öppna vyn igen.'),'#plusKitchenStatus');return}const s=load(),item=s.shopping.find(x=>String(x.id)===String(b.dataset.plusShopBought));if(!item)return;const amount=window.prompt(`Hur mycket ${item.item} har du handlat?`,'1 st');if(amount===null||!String(amount).trim())return;const place=choosePlace(item.item);if(!place)return;addStock(s,item.item,place,String(amount).trim());s.shopping=s.shopping.filter(x=>String(x.id)!==String(item.id));save(s);renderData()}catch(e){store.report(e,'#plusKitchenStatus')}});shop.querySelectorAll('[data-plus-shop-remove]').forEach(b=>b.onclick=()=>{try{if(!store.current(viewToken)){store.report(Error('Lagret har ändrats. Öppna vyn igen.'),'#plusKitchenStatus');return}const s=load();s.shopping=s.shopping.filter(x=>String(x.id)!==String(b.dataset.plusShopRemove));save(s);renderData()}catch(e){store.report(e,'#plusKitchenStatus')}})}}
+  // Stage confirmed deductions only; no storage or rendering until the journal commits.
+  window.malixStageKitchenDeduction=(st,id,quantity,expectedAmount=null)=>{
+    const matches=st.stock.filter(x=>String(x.id)===String(id));
+    if(matches.length!==1||expectedAmount!==null&&String(matches[0].amount)!==String(expectedAmount))throw Error('Lagerposten har ändrats. Välj den igen.');
+    const result=deductSelectedStock(st,matches[0],quantity,{source:'Tog slut efter måltid'});
+    if(!['updated','emptied'].includes(result.results[0]?.status))throw Error('Mängden kan inte dras av säkert. Kontrollera lagret.');
+    return result;
+  };
+  window.malixStageMealStock=(st,items)=>{
+    const groups=new Map(),unit={weight:'g',volume:'ml',count:'st',slice:'skiva',piece:'bit',portion:'portion'};
+    for(const row of items||[]){
+      if(row.source!=='smart-kitchen-stock')continue;
+      if(!row.stockId)throw Error('Välj en lagerpost igen.');
+      const p=parseStrictAmount(row.amount+' '+row.unit),id=String(row.stockId),old=groups.get(id);
+      if(!p||old&&(old.group!==p.group||old.expected!==row.stockAmountAtSelection))throw Error('Mängderna kan inte användas säkert.');
+      groups.set(id,{group:p.group,base:p.base+(old?.base||0),expected:row.stockAmountAtSelection});
+    }
+    const result=resultEnvelope();
+    for(const [id,g] of groups){const part=window.malixStageKitchenDeduction(st,id,g.base+' '+unit[g.group],g.expected??null);result.updated+=part.updated;result.emptied+=part.emptied;result.results.push(...part.results)}
+    return result;
+  };
   window.malixRenderSmartKitchen=()=>{if(!document.querySelector('main > #smartKitchen'))renderView();else renderData()};
   window.malixKitchenHasStock=food=>{try{return load().stock.some(x=>matches(x.item,food))}catch{return false}};
   window.malixGetKitchenStock=()=>{try{return load().stock.map(x=>({...x}))}catch{return []}};
