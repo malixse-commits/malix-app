@@ -198,7 +198,9 @@
     const model = buildHistoryModel(state);
     const view = viewState(history);
     const owner=verifiedOwner();
-    if(view.owner!==owner){view.limits.clear();view.otherOpen=false;view.owner=owner;}
+    const sameOwner=view.owner===owner;
+    if(!sameOwner){view.limits.clear();view.otherOpen=false;view.owner=owner;}
+    if(!owner){if(history.childNodes.length)history.replaceChildren();delete history.dataset.cleanHistoryMvp;return;}
     const todayRoom = todayRoomName(state);
     const todayItem = todayRoom
       ? model.currentSchedule.find(item => item.room === todayRoom) || null
@@ -216,11 +218,11 @@
       roomGroupHtml('Historiska rum', model.historicalRooms, false, view),
       datedListHtml('Dagens egna', model.daily, markHtml, 'data-clean-daily-history', view, 'daily'),
       datedListHtml('Osäkra äldre registreringar', model.ambiguous, raw => `<li><strong>Äldre registrering – kan inte delas upp säkert:</strong> ${esc(raw)}</li>`, 'data-clean-ambiguous-history', view, 'ambiguous'),
-      model.unmarked.length ? `<details data-clean-unmarked-history ${history.querySelector('[data-clean-unmarked-history]')?.open?'open':''}><summary>Visa avmarkerade uppgifter</summary><p class="note">Dessa räknas inte som genomförda.</p>${pageHtml(view,'unmarked',model.unmarked,item=>`<article class="recipe-card" data-history-date="${esc(item.date)}" tabindex="-1"><strong>${esc(item.date)}</strong><ul>${item.entries.map(entry=>markHtml({...entry,task:(entry.room||'Dagens egna')+' – '+(entry.task??entry.text)},item.date)).join('')}</ul></article>`)}</details>` : '',
+      model.unmarked.length ? `<details data-clean-unmarked-history ${sameOwner&&history.querySelector('[data-clean-unmarked-history]')?.open?'open':''}><summary>Visa avmarkerade uppgifter</summary><p class="note">Dessa räknas inte som genomförda.</p>${pageHtml(view,'unmarked',model.unmarked,item=>`<article class="recipe-card" data-history-date="${esc(item.date)}" tabindex="-1"><strong>${esc(item.date)}</strong><ul>${item.entries.map(entry=>markHtml({...entry,task:(entry.room||'Dagens egna')+' – '+(entry.task??entry.text)},item.date)).join('')}</ul></article>`)}</details>` : '',
       model.legacy.length ? `<section data-clean-legacy-history style="margin-top:18px"><h3>Äldre registreringar</h3><p class="note">Dessa visas separat och har inte slagits ihop med övrig historik.</p><div class="recipe-grid">${pageHtml(view,'legacy',model.legacy,item => `<article class="recipe-card" data-history-date="${esc(item.date)}" tabindex="-1"><strong>${esc(item.date)}</strong><ul>${item.entries.map(legacyEntryHtml).join('')}</ul></article>`)}</div></section>` : '',
       model.reflections.length ? `<section data-clean-reflection-history style="margin-top:18px"><h3>Städreflektioner</h3><div class="recipe-grid">${pageHtml(view,'reflections',model.reflections,item => `<article class="recipe-card" data-history-date="${esc(item.date)}" tabindex="-1" data-clean-reflection-date="${esc(item.date)}"><strong>${esc(item.date)}</strong><div data-clean-reflection-body>${reflectionHistoryHtml(item.reflection)}</div></article>`)}</div></section>` : ''
     ].filter(Boolean);
-    const wasOpen = history.querySelector('[data-clean-other-history]')?.open ?? view.otherOpen;
+    const wasOpen = sameOwner ? (history.querySelector('[data-clean-other-history]')?.open ?? view.otherOpen) : false;
     view.otherOpen = wasOpen;
     const other = `<details data-clean-other-history style="margin-top:18px" ${wasOpen?'open':''}><summary><strong>Visa övrig historik</strong></summary><div style="margin-top:12px">${otherParts.length ? otherParts.join('') : '<p class="note">Ingen övrig städhistorik ännu.</p>'}</div></details>`;
 
@@ -266,6 +268,7 @@
     renderHistoryMvp();
     const history = document.querySelector('#cleanHistory');
     if (!history) return;
+    if(!verifiedOwner())return;
     const state = load();
     const cards = Array.from(history.querySelectorAll('article.recipe-card[data-clean-reflection-date]'));
     cards.forEach(card => {
@@ -399,7 +402,7 @@
       save(state);
       renderHistoryMvp(true); enhanceHistory();
       const next=[...history.querySelectorAll('[data-history-correct]')].find(b=>b.dataset.historyCorrect===id&&b.closest('[data-history-date]')?.dataset.historyDate===date);
-      if(next){if(!expected){next.closest('[data-clean-other-history]')?.setAttribute('open','');}else{next.closest('[data-clean-other-history]')?.setAttribute('open','');next.closest('[data-clean-unmarked-history]')?.setAttribute('open','');}next.focus();next.parentElement.querySelector('[data-correction-status]').textContent='Markeringen är sparad.';}else{const summary=history.querySelector('[data-clean-unmarked-history] summary');if(summary){summary.closest('[data-clean-other-history]')?.setAttribute('open','');summary.focus();}}
+      if(next&&!expected){next.closest('[data-clean-other-history]')?.setAttribute('open','');next.focus();next.parentElement.querySelector('[data-correction-status]').textContent='Markeringen är sparad.';}else if(next){const details=next.closest('[data-clean-unmarked-history]');details?.closest('[data-clean-other-history]')?.setAttribute('open','');details?.querySelector('summary')?.focus();}else{const summary=history.querySelector('[data-clean-unmarked-history] summary');if(summary){summary.closest('[data-clean-other-history]')?.setAttribute('open','');summary.focus();}}
     } catch(error) {
       if(status)status.textContent=error?.message||'Markeringen kunde inte sparas.';
     }
@@ -431,6 +434,7 @@
   }
   document.addEventListener('malix-cleaning-changed', refreshHistoryAfterDataChange);
   document.addEventListener('malix-cloud-updated', refreshHistoryAfterDataChange);
+  document.addEventListener('malix-account-data-ready', refreshHistoryAfterDataChange);
   const observer = new MutationObserver(scheduleEnhance);
   observer.observe(document.body, {childList:true, subtree:true});
   scheduleEnhance();
