@@ -1,0 +1,49 @@
+name: Live release verification 2K3e
+on:
+  push:
+    branches: [test-2k3a-restore]
+    paths: ['.github/workflows/live-2k3e.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compare live HTTPS files against approved commit
+        run: python3 tests/browser/live-2k3e.py
+      - name: Install browser in ephemeral runner
+        run: |
+          npm install --prefix "$RUNNER_TEMP/live-tools" --no-audit --no-fund --save-exact @playwright/test@1.56.1
+          "$RUNNER_TEMP/live-tools/node_modules/.bin/playwright" install chromium
+      - name: Verify logged-out gate with no production API access
+        shell: bash
+        run: |
+          NODE_PATH="$RUNNER_TEMP/live-tools/node_modules" node <<'JS'
+          const {chromium}=require('@playwright/test');
+          const assert=require('node:assert/strict');
+          (async()=>{
+            const browser=await chromium.launch({headless:true});
+            try {
+              const ctx=await browser.newContext({serviceWorkers:'block'});
+              let blocked=0;
+              await ctx.route('**/*',route=>{
+                const q=route.request(),u=new URL(q.url());
+                if(q.method()==='GET' && u.protocol==='https:' && ['app.malix.se','cdn.jsdelivr.net'].includes(u.hostname)) return route.continue();
+                blocked++; return route.abort();
+              });
+              const p=await ctx.newPage();
+              const response=await p.goto('https://app.malix.se/index.html',{waitUntil:'domcontentloaded'});
+              assert.equal(response.status(),200);
+              await p.locator('#malixAuthGate [data-gate-signin]').waitFor({state:'visible',timeout:15000});
+              assert.equal(await p.locator('main').evaluate(el=>el.hidden && el.inert && el.getAttribute('aria-hidden')==='true'),true);
+              assert.equal(await p.locator('main').isVisible(),false);
+              console.log('PASS fresh logged-out browser: login gate visible; main hidden and inert; external API requests blocked:',blocked);
+            } finally {await browser.close()}
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          JS
