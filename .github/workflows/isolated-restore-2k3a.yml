@@ -4,7 +4,11 @@ on:
     branches: [test-2k3a-restore]
     paths:
       - '.github/workflows/isolated-restore-2k3a.yml'
-      - 'tests/browser/*2k3a*'
+      - 'tests/browser/restore-2k3a.cjs'
+      - 'tests/browser/schema-check-2k3a.sql'
+concurrency:
+  group: malix-isolated-restore
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -65,6 +69,7 @@ jobs:
           (cd "$backup" && sha256sum roles.sql schema.sql data.sql > SHA256SUMS && sha256sum --check SHA256SUMS)
           echo "PASS local logical backup: roles, schema, data and hashes"
           supabase stop --no-backup >/dev/null 2>&1
+          touch "$RUNNER_TEMP/malix-2k3a-source/stopped"
       - name: Restore into independent fresh local stack
         shell: bash
         run: |
@@ -80,14 +85,14 @@ jobs:
           (cd "$backup" && sha256sum --check SHA256SUMS)
           # Fixed labels only; never output raw SQL errors or data.
           {
-            printf '%s\n' '\\echo STAGE defaults' 'ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated;' 'ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM anon, authenticated;' 'ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon, authenticated;'
-            printf '%s\n' '\\echo STAGE roles'
+            printf '%s\n' '\echo STAGE defaults' 'ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated;' 'ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM anon, authenticated;' 'ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon, authenticated;'
+            printf '%s\n' '\echo STAGE roles'
             cat "$backup/roles.sql"
-            printf '\n%s\n' '\\echo STAGE schema'
+            printf '\n%s\n' '\echo STAGE schema'
             cat "$backup/schema.sql"
-            printf '\n%s\n' '\\echo STAGE data' 'SET session_replication_role = replica;'
+            printf '\n%s\n' '\echo STAGE data' 'SET session_replication_role = replica;'
             cat "$backup/data.sql"
-            printf '\n%s\n' '\\echo STAGE finish' 'SET session_replication_role = origin;'
+            printf '\n%s\n' '\echo STAGE finish' 'SET session_replication_role = origin;'
           } > "$backup/restore.sql"
           if ! docker exec -i "$db" psql -U postgres -d postgres -X --single-transaction --set=ON_ERROR_STOP=1 --set=VERBOSITY=verbose --file=- < "$backup/restore.sql" >"$backup/restore-out.log" 2>"$backup/restore-error.log"; then
             python3 - "$backup/restore-out.log" "$backup/restore-error.log" <<'PY'
@@ -119,7 +124,7 @@ jobs:
           failed=0
           for name in source target; do
             d="$RUNNER_TEMP/malix-2k3a-$name"
-            if [ -f "$d/supabase/config.toml" ] && command -v supabase >/dev/null; then
+            if [ -f "$d/supabase/config.toml" ] && [ ! -f "$d/stopped" ] && command -v supabase >/dev/null; then
               (cd "$d" && supabase stop --no-backup >/dev/null 2>&1) || failed=1
             fi
             if ! containers=$(docker ps -a --format '{{.Names}}'); then failed=1; else
