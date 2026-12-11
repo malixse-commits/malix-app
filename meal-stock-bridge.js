@@ -232,24 +232,43 @@
 
   function openFoodToday(){const trigger=document.querySelector('[data-calm-open="foodToday"]');if(trigger){trigger.click();return}const target=document.querySelector('#foodToday')||document.querySelector('#foodLog');if(!target)return;document.querySelectorAll('main > .view').forEach(v=>v.classList.remove('active-view'));target.classList.add('active-view');window.scrollTo({top:0,behavior:'smooth'})}
 
+  let cooking=false;
   window.markRecipeCooked=id=>{
-    const mealType=chooseMealType();if(!mealType)return;
-    const recipe=resolveRecipe(id);if(!recipe)return;
-    if(window.malixFoodDayLocked?.(window.malixLocalDateKey?.(new Date()))){window.alert('Dagen är låst.');return}
-    try{window.malixFoodStorage.read(MEALS_KEY);window.malixFoodStorage.read(COOKED_KEY)}catch(e){window.malixFoodStorage.report(e,'#recipeCookStatus');return}
-    if(isImmediateDuplicate(id,mealType)){
+    if(cooking)return;
+    cooking=true;
+    const store=window.malixFoodStorage;
+    try{
+      const recipe=resolveRecipe(id);if(!recipe)return;
+      const meals=store.read(MEALS_KEY),cooked=store.read(COOKED_KEY),stock=store.read('malix-smart-kitchen-v1');
+      const day=window.malixLocalDateKey?.(new Date());
+      if(window.malixFoodDayLocked?.(day))throw Error('Dagen är låst.');
+      const mealType=chooseMealType();if(!mealType)return;
+      if(isImmediateDuplicate(id,mealType))return;
+      const raw=window.prompt('Hur många portioner blev över? Skriv 0 om inga rester ska sparas.','0');
+      if(raw===null)return;
+      if(!/^\d+(?:[.,]\d+)?$/.test(raw.trim()))throw Error('Ange antal portioner som blev över.');
+      const portions=Number(raw.replace(',','.'));if(!Number.isFinite(portions)||portions<0)throw Error('Mängden kan inte användas säkert.');
+      let place='Kyl';
+      if(portions>0){const chosen=window.prompt('Var sparar du resterna? Kyl eller Frys.','Kyl');if(chosen===null)return;place=({kyl:'Kyl',frys:'Frys'})[norm(chosen)];if(!place)throw Error('Välj Kyl eller Frys.')}
+      const result=kitchenEnvelope(),now=new Date(),operationId=crypto.randomUUID();
+      for(const entry of recipeKitchenItems(recipe)){
+        const candidates=stock.stock.filter(x=>x.kind!=='leftover'&&norm(x.item)===norm(entry.food));
+        if(candidates.length!==1){pushKitchenResult(result,entry.food,candidates.length?'multiple_matches':'no_match');continue}
+        const item=candidates[0],current=window.malixParseStrictKitchenAmount(item.amount),needed=window.malixParseStrictKitchenAmount(entry.quantity);
+        if(!current||!needed||current.group!==needed.group||current.base<needed.base){pushKitchenResult(result,entry.food,'invalid_amount');continue}
+        if(!window.confirm('Dra av '+entry.quantity+' '+item.item+' från '+item.place+'?')){pushKitchenResult(result,entry.food,'user_left_unchanged');continue}
+        mergeKitchenResult(result,window.malixStageKitchenDeduction(stock,item.id,entry.quantity,item.amount));
+      }
+      if(portions>0)stock.stock.push({id:'leftover-'+operationId,item:recipe.name,place,amount:portions+' portion',kind:'leftover',recipeId:recipe.id,cookedOperationId:operationId});
+      cooked.unshift({recipeId:recipe.id,name:recipe.name,date:now.toISOString(),operationId,leftoverPortions:portions});
+      meals.unshift({meal:mealType,food:recipe.name,portion:'1 portion',taste:'',satiety:'',recipeId:recipe.id,source:'receptbank',date:now.toISOString(),operationId,stockEffects:result.results});
+      if(window.malixFoodDayLocked?.(day))throw Error('Dagen är låst.');
+      store.commit([[MEALS_KEY,meals],[COOKED_KEY,cooked],['malix-smart-kitchen-v1',stock]]);
       sessionStorage.removeItem('malix-selected-meal-type');
-      const status=document.querySelector('#recipeCookStatus');
-      if(status)status.textContent='Receptet är redan registrerat som lagat för den måltiden.';
-      return;
-    }
-    if(!registerCookedRecipe(recipe)){sessionStorage.removeItem('malix-selected-meal-type');return}
-    const saved=saveCookedRecipeToMeals(recipe,mealType);
-    sessionStorage.removeItem('malix-selected-meal-type');
-    if(!saved)return;
-    const result=deductRecipeFromPlus(recipe);
-    recipeStatus(mealType,result);
-    document.dispatchEvent(new CustomEvent('malix-recipe-cooked',{detail:{recipe,mealType,kitchenResult:result}}));
-    setTimeout(openFoodToday,50);
+      recipeStatus(mealType,result);window.renderMeals?.();window.malixRenderSmartKitchen?.();
+      document.dispatchEvent(new CustomEvent('malix-meals-updated'));document.dispatchEvent(new CustomEvent('malix-day-changed'));
+      document.dispatchEvent(new CustomEvent('malix-recipe-cooked',{detail:{recipe,mealType,kitchenResult:result}}));
+      setTimeout(openFoodToday,50);
+    }catch(e){store.report(e,'#recipeCookStatus')}finally{cooking=false}
   };
 })();
