@@ -67,15 +67,24 @@
     document.head.appendChild(batch);
   };
 
-  const existingPilot = document.querySelector('script[data-wikibooks-pilot]');
-  if (existingPilot) {
-    if (window.MalixImportedRecipeCatalog) loadWikibooksBatch2();
-    else existingPilot.addEventListener('load', loadWikibooksBatch2, { once: true });
+  // Starta den befintliga importkedjan först när alla statiska skript är klara.
+  // Då bygger pilot och batch 2 sin kombinerade katalog direkt, före nästa onload.
+  const loadWikibooksPilot = () => {
+    const existingPilot = document.querySelector('script[data-wikibooks-pilot]');
+    if (existingPilot) {
+      if (window.MalixImportedRecipeCatalog) loadWikibooksBatch2();
+      else existingPilot.addEventListener('load', loadWikibooksBatch2, { once: true });
+    } else {
+      const script = document.createElement('script');
+      script.src = 'recipe-wikibooks-pilot.js?v=20261006-1005';
+      script.dataset.wikibooksPilot = 'true';
+      script.addEventListener('load', loadWikibooksBatch2, { once: true });
+      document.head.appendChild(script);
+    }
+  };
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', loadWikibooksPilot, { once: true });
   } else {
-    const script = document.createElement('script');
-    script.src = 'recipe-wikibooks-pilot.js?v=20261006-1005';
-    script.dataset.wikibooksPilot = 'true';
-    script.addEventListener('load', loadWikibooksBatch2, { once: true });
-    document.head.appendChild(script);
+    loadWikibooksPilot();
   }
 })();

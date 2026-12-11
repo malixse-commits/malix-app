@@ -67,6 +67,14 @@ async function login(p,email){
  await expect(p.locator('main')).toBeVisible();
  await p.waitForFunction(()=>window.malixAccountDataReady?.(true)===true,{},{timeout:20000});
  assert.equal(await p.evaluate(()=>window.MALIX_CLOUD.url),api.origin);
+ // Check the actual dependency chain, not just absence of an exception.
+ await p.waitForFunction(()=>window.MalixCombinedCanonicalRecipeCatalog?.info?.breakfastExpansion>0,{},{timeout:20000});
+ const catalog=await p.evaluate(()=>{
+  const c=window.MalixCombinedCanonicalRecipeCatalog,p=window.MalixParallelCanonicalCatalog;
+  const ids=c.entries.map(e=>e.recipe.id);
+  return {unique:new Set(ids).size===ids.length,hasBreakfast:ids.includes('malix-kesobrod'),basePresent:p.entries.every(e=>ids.includes(e.recipe.id)),countMatches:c.info.total===ids.length};
+ });
+ assert.deepEqual(catalog,{unique:true,hasBreakfast:true,basePresent:true,countMatches:true},'existing recipe imports initialized in the correct order');
 }
 async function settings(p){
  if(await p.locator('#settingsHub').isVisible())return;
