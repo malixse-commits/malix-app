@@ -110,6 +110,21 @@
       throw new Error('Molndata kunde inte sparas fullständigt. Den tidigare lokala versionen är återställd.');
     }finally{applying=false}
   }
+  // Local food transaction uses the same durable journal and recovery path as snapshot replacement.
+  window.malixCommitFoodChanges=changes=>{
+    if(!accountReady(true))throw Error('Kontot är inte redo. Försök igen.');
+    const id=assertAccount(),before=strictSnapshot(snapshot()),after={...before};
+    const allowed=new Set(['malix-meals','malix-cooked-recipes','malix-smart-kitchen-v1','malix-inventory-v1']);
+    if(!Array.isArray(changes)||!changes.length||new Set(changes.map(c=>c.key)).size!==changes.length)throw Error('Matändringen kunde inte verifieras.');
+    for(const c of changes){
+      if(!allowed.has(c.key)||c.owner!==id||(before[c.key]??null)!==c.raw||typeof c.encoded!=='string')throw Error('Matuppgifterna har ändrats. Öppna vyn igen.');
+      after[c.key]=c.encoded;
+    }
+    try{replaceLocalSnapshot(after,before)}
+    catch(e){pauseForJournal();throw e}
+    queuePush();
+    return true;
+  };
   function pauseForJournal(){
     if(localStorage.getItem(JOURNAL)===null)return false;
     clearTimeout(syncTimer);pendingLocal=false;conflictStatus=true;showGate();setStatus(journalMessage);return true;
