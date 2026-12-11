@@ -1,5 +1,20 @@
 (() => {
   const KEY = 'malix-cleaning-square-v2';
+  const PAGE_SIZE = 14;
+  // View state only, never persisted. Scope to the current history element.
+  const viewStates = new WeakMap();
+  function viewState(history) {
+    if (!viewStates.has(history)) viewStates.set(history, {limits:new Map(), otherOpen:false});
+    return viewStates.get(history);
+  }
+  const roomKey = room => 'room:' + room;
+  const limitFor = (view,key) => view.limits.get(key) || PAGE_SIZE;
+  function pageHtml(view,key,items,render) {
+    const limit = limitFor(view,key);
+    const shown = items.slice(0,limit);
+    const label = items.length > limit ? 'Visa äldre historik' : 'All sparad historik visas';
+    return `<div data-history-page="${esc(key)}"><div data-history-items>${shown.map(render).join('')}</div><p class="note" role="status" data-history-status>${shown.length} av ${items.length} datum visas.</p>${items.length>PAGE_SIZE?`<button type="button" class="secondary" data-history-more ${items.length<=limit?'disabled':''}>${label}</button>`:''}</div>`;
+  }
   const DAY_ORDER = [1,2,3,4,5,6,0];
   const esc = value => String(value ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
   const load = () => window.malixCleaningData.read();
@@ -52,7 +67,7 @@
 
     const historyByRoom = new Map();
     roomDates.forEach((dates, room) => {
-      const recent = [...dates.keys()].sort().reverse().slice(0, 14);
+      const recent = [...dates.keys()].sort().reverse();
       historyByRoom.set(room, recent.map(date => ({date, tasks:[...dates.get(date)]})));
     });
 
@@ -82,13 +97,12 @@
       .sort((a,b) => a.localeCompare(b, 'sv-SE'))
       .map(room => ({room, history:historyByRoom.get(room) || []}));
 
-    const recentMap = map => [...map.keys()].sort().reverse().slice(0, 14)
+    const recentMap = map => [...map.keys()].sort().reverse()
       .map(date => ({date, entries:[...(map.get(date) || [])]}));
 
     const legacy = Object.entries(state.activityLog || {})
       .filter(([, entries]) => Array.isArray(entries) && entries.length)
       .sort(([a],[b]) => b.localeCompare(a))
-      .slice(0, 14)
       .map(([date, entries]) => ({date, entries}));
 
     const reflections = Object.entries(state.reflections || {})
@@ -106,22 +120,22 @@
     };
   }
 
-  function roomHistoryHtml(item, weekdays = []) {
+  function roomHistoryHtml(item, weekdays = [], view) {
     const days = weekdays.length ? `<p class="eyebrow">${esc(weekdays.join(' · '))}</p>` : '';
     const dates = item.history.length
-      ? item.history.map(day => `<div data-clean-room-date="${esc(day.date)}" style="margin-top:10px"><strong>${esc(day.date)}</strong><ul>${day.tasks.map(task => `<li>${esc(task)}</li>`).join('')}</ul></div>`).join('')
+      ? pageHtml(view,roomKey(item.room),item.history,day => `<div data-history-date="${esc(day.date)}" tabindex="-1" data-clean-room-date="${esc(day.date)}" style="margin-top:10px"><strong>${esc(day.date)}</strong><ul>${day.tasks.map(task => `<li>${esc(task)}</li>`).join('')}</ul></div>`)
       : '<p class="note">Ingen registrerad historik för rummet ännu.</p>';
     return `<article class="recipe-card" data-clean-room="${esc(item.room)}">${days}<h4>${esc(item.room)}</h4>${dates}</article>`;
   }
 
-  function roomGroupHtml(title, items, withWeekdays = false) {
+  function roomGroupHtml(title, items, withWeekdays = false, view) {
     if (!items.length) return '';
-    return `<section data-clean-room-group style="margin-top:16px"><h3>${esc(title)}</h3><div class="recipe-grid">${items.map(item => roomHistoryHtml(item, withWeekdays ? item.weekdays : [])).join('')}</div></section>`;
+    return `<section data-clean-room-group style="margin-top:16px"><h3>${esc(title)}</h3><div class="recipe-grid">${items.map(item => roomHistoryHtml(item, withWeekdays ? item.weekdays : [], view)).join('')}</div></section>`;
   }
 
-  function datedListHtml(title, items, renderEntry, attrs = '') {
+  function datedListHtml(title, items, renderEntry, attrs = '', view, key) {
     if (!items.length) return '';
-    return `<section ${attrs} style="margin-top:18px"><h3>${esc(title)}</h3><div class="recipe-grid">${items.map(item => `<article class="recipe-card"><strong>${esc(item.date)}</strong><ul>${item.entries.map(renderEntry).join('')}</ul></article>`).join('')}</div></section>`;
+    return `<section ${attrs} style="margin-top:18px"><h3>${esc(title)}</h3><div class="recipe-grid">${pageHtml(view,key,items,item => `<article class="recipe-card" data-history-date="${esc(item.date)}" tabindex="-1"><strong>${esc(item.date)}</strong><ul>${item.entries.map(renderEntry).join('')}</ul></article>`)}</div></section>`;
   }
 
   function legacyEntryHtml(entry) {
@@ -153,6 +167,7 @@
     if (!history || (!force && ['1','error'].includes(history.dataset.cleanHistoryMvp))) return;
     const state = load();
     const model = buildHistoryModel(state);
+    const view = viewState(history);
     const todayRoom = todayRoomName(state);
     const todayItem = todayRoom
       ? model.currentSchedule.find(item => item.room === todayRoom) || null
@@ -162,18 +177,19 @@
       : [...model.currentSchedule];
 
     const primary = todayItem
-      ? roomGroupHtml('Dagens städhistorik', [todayItem], true)
+      ? roomGroupHtml('Dagens städhistorik', [todayItem], true, view)
       : '';
     const otherParts = [
-      roomGroupHtml('Övrig aktuell städvecka', remainingCurrent, true),
-      roomGroupHtml('Rum utanför städveckan', model.outsideSchedule),
-      roomGroupHtml('Historiska rum', model.historicalRooms),
-      datedListHtml('Dagens egna', model.daily, text => `<li>${esc(text)}</li>`, 'data-clean-daily-history'),
-      datedListHtml('Osäkra äldre registreringar', model.ambiguous, raw => `<li><strong>Äldre registrering – kan inte delas upp säkert:</strong> ${esc(raw)}</li>`, 'data-clean-ambiguous-history'),
-      model.legacy.length ? `<section data-clean-legacy-history style="margin-top:18px"><h3>Äldre registreringar</h3><p class="note">Dessa visas separat och har inte slagits ihop med övrig historik.</p><div class="recipe-grid">${model.legacy.map(item => `<article class="recipe-card"><strong>${esc(item.date)}</strong><ul>${item.entries.map(legacyEntryHtml).join('')}</ul></article>`).join('')}</div></section>` : '',
-      model.reflections.length ? `<section data-clean-reflection-history style="margin-top:18px"><h3>Städreflektioner</h3><div class="recipe-grid">${model.reflections.map(item => `<article class="recipe-card" data-clean-reflection-date="${esc(item.date)}"><strong>${esc(item.date)}</strong><div data-clean-reflection-body>${reflectionHistoryHtml(item.reflection)}</div></article>`).join('')}</div></section>` : ''
+      roomGroupHtml('Övrig aktuell städvecka', remainingCurrent, true, view),
+      roomGroupHtml('Rum utanför städveckan', model.outsideSchedule, false, view),
+      roomGroupHtml('Historiska rum', model.historicalRooms, false, view),
+      datedListHtml('Dagens egna', model.daily, text => `<li>${esc(text)}</li>`, 'data-clean-daily-history', view, 'daily'),
+      datedListHtml('Osäkra äldre registreringar', model.ambiguous, raw => `<li><strong>Äldre registrering – kan inte delas upp säkert:</strong> ${esc(raw)}</li>`, 'data-clean-ambiguous-history', view, 'ambiguous'),
+      model.legacy.length ? `<section data-clean-legacy-history style="margin-top:18px"><h3>Äldre registreringar</h3><p class="note">Dessa visas separat och har inte slagits ihop med övrig historik.</p><div class="recipe-grid">${pageHtml(view,'legacy',model.legacy,item => `<article class="recipe-card" data-history-date="${esc(item.date)}" tabindex="-1"><strong>${esc(item.date)}</strong><ul>${item.entries.map(legacyEntryHtml).join('')}</ul></article>`)}</div></section>` : '',
+      model.reflections.length ? `<section data-clean-reflection-history style="margin-top:18px"><h3>Städreflektioner</h3><div class="recipe-grid">${pageHtml(view,'reflections',model.reflections,item => `<article class="recipe-card" data-history-date="${esc(item.date)}" tabindex="-1" data-clean-reflection-date="${esc(item.date)}"><strong>${esc(item.date)}</strong><div data-clean-reflection-body>${reflectionHistoryHtml(item.reflection)}</div></article>`)}</div></section>` : ''
     ].filter(Boolean);
-    const wasOpen = history.querySelector('[data-clean-other-history]')?.open;
+    const wasOpen = history.querySelector('[data-clean-other-history]')?.open ?? view.otherOpen;
+    view.otherOpen = wasOpen;
     const other = `<details data-clean-other-history style="margin-top:18px" ${wasOpen?'open':''}><summary><strong>Visa övrig historik</strong></summary><div style="margin-top:12px">${otherParts.length ? otherParts.join('') : '<p class="note">Ingen övrig städhistorik ännu.</p>'}</div></details>`;
 
     history.innerHTML = `${primary}${other}`;
@@ -284,6 +300,50 @@
       }
     });
   }
+
+  // Expand in place: preserve open groups and any existing reflection editor.
+  document.addEventListener('click', event => {
+    const button = event.target.closest('[data-history-more]');
+    const page = button?.closest('[data-history-page]');
+    const history = page?.closest('#cleanHistory');
+    if (!history || button.disabled) return;
+    if (window.malixAccountDataReady?.() !== true) return;
+    const view = viewState(history), key = page.dataset.historyPage;
+    const previous = limitFor(view,key);
+    const model = buildHistoryModel(load());
+    let items, render;
+    if (key.startsWith('room:')) {
+      const room = [...model.currentSchedule,...model.outsideSchedule,...model.historicalRooms].find(x=>roomKey(x.room)===key);
+      if (!room) return;
+      items=room.history;
+      render=day=>`<div data-history-date="${esc(day.date)}" tabindex="-1" data-clean-room-date="${esc(day.date)}" style="margin-top:10px"><strong>${esc(day.date)}</strong><ul>${day.tasks.map(task=>`<li>${esc(task)}</li>`).join('')}</ul></div>`;
+    } else {
+      items=model[key];
+      if (!Array.isArray(items)) return;
+      render=item=>key==='reflections'
+        ? `<article class="recipe-card" data-history-date="${esc(item.date)}" tabindex="-1" data-clean-reflection-date="${esc(item.date)}"><strong>${esc(item.date)}</strong><div data-clean-reflection-body>${reflectionHistoryHtml(item.reflection)}</div></article>`
+        : `<article class="recipe-card" data-history-date="${esc(item.date)}" tabindex="-1"><strong>${esc(item.date)}</strong><ul>${item.entries.map(entry=>key==='legacy'?legacyEntryHtml(entry):key==='ambiguous'?`<li><strong>Äldre registrering – kan inte delas upp säkert:</strong> ${esc(entry)}</li>`:`<li>${esc(entry)}</li>`).join('')}</ul></article>`;
+    }
+    const host=page.querySelector('[data-history-items]');
+    const existing=[...host.children].map(el=>el.dataset.historyDate);
+    // A changed dataset must not cause duplicates or skip dates.
+    if (existing.length!==Math.min(previous,items.length) || existing.some((date,i)=>date!==items[i]?.date)) {
+      if (!history.querySelector('[data-clean-history-edit-form],[data-clean-history-simple-editor]')) {
+        renderHistoryMvp(true); enhanceHistory();
+        [...history.querySelectorAll('[data-history-page]')].find(el=>el.dataset.historyPage===key)?.querySelector('[data-history-more]')?.focus();
+      }
+      return;
+    }
+    const added=items.slice(previous,previous+PAGE_SIZE);
+    if (!added.length) return;
+    const firstIndex=host.children.length;
+    host.insertAdjacentHTML('beforeend',added.map(render).join(''));
+    view.limits.set(key,previous+PAGE_SIZE);
+    page.querySelector('[data-history-status]').textContent=`${host.children.length} av ${items.length} datum visas.`;
+    if (host.children.length>=items.length) { button.disabled=true; button.textContent='All sparad historik visas'; }
+    enhanceHistory();
+    host.children[firstIndex]?.focus();
+  });
 
   let scheduled = false;
   function scheduleEnhance() {
