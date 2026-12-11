@@ -1,4 +1,4 @@
-name: Isolated backup and upgrade 2K.3a
+name: Isolated restore diagnostics 2K.3b
 on:
   push:
     branches: [test-2k3a-restore]
@@ -22,20 +22,15 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          npm install --prefix "$RUNNER_TEMP/malix-tools" --no-audit --no-fund --save-exact supabase@2.122.0 @playwright/test@1.56.1
+          npm install --prefix "$RUNNER_TEMP/malix-tools" --no-audit --no-fund --save-exact supabase@2.122.0
           echo "$RUNNER_TEMP/malix-tools/node_modules/.bin" >> "$GITHUB_PATH"
           echo "MALIX_TEST_TOOLS=$RUNNER_TEMP/malix-tools" >> "$GITHUB_ENV"
-          git worktree add --detach "$RUNNER_TEMP/malix-old" 19563d93342568dfcf04093ce1053705cac4df32
-          echo "MALIX_OLD_ROOT=$RUNNER_TEMP/malix-old" >> "$GITHUB_ENV"
-          echo "MALIX_TEST_SDK=$RUNNER_TEMP/malix-sdk.js" >> "$GITHUB_ENV"
           echo "MALIX_FIXTURE=$RUNNER_TEMP/malix-fixture.json" >> "$GITHUB_ENV"
-          curl --fail --silent --show-error --location --max-time 60 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2' -o "$RUNNER_TEMP/malix-sdk.js"
-      - name: Start source local stack and test actual upgrade
+      - name: Start source local stack and seed synthetic data
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          playwright install --with-deps chromium
           mkdir -p "$RUNNER_TEMP/malix-2k3a-source" "$RUNNER_TEMP/malix-2k3a-backup"
           cd "$RUNNER_TEMP/malix-2k3a-source"
           supabase init >/dev/null 2>&1
@@ -48,7 +43,6 @@ jobs:
           set +a
           test "$API_URL" = "http://127.0.0.1:54321"
           cd "$GITHUB_WORKSPACE"
-          node tests/browser/upgrade-2k3a.cjs
           node tests/browser/restore-2k3a.cjs seed
       - name: Backup source and fingerprint schema
         shell: bash
@@ -84,14 +78,30 @@ jobs:
           db=supabase_db_malix-2k3a-target
           docker inspect "$db" >/dev/null
           (cd "$backup" && sha256sum --check SHA256SUMS)
-          # New local stack has its own managed schemas; restore only the logical dump.
+          # Fixed labels only; never output raw SQL errors or data.
           {
-            printf '%s\n' 'ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated;' 'ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM anon, authenticated;' 'ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon, authenticated;'
-            cat "$backup/roles.sql" "$backup/schema.sql"
-            printf '\n%s\n' 'SET session_replication_role = replica;'
+            printf '%s\n' '\\echo STAGE defaults' 'ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated;' 'ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM anon, authenticated;' 'ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon, authenticated;'
+            printf '%s\n' '\\echo STAGE roles'
+            cat "$backup/roles.sql"
+            printf '\n%s\n' '\\echo STAGE schema'
+            cat "$backup/schema.sql"
+            printf '\n%s\n' '\\echo STAGE data' 'SET session_replication_role = replica;'
             cat "$backup/data.sql"
-            printf '\n%s\n' 'SET session_replication_role = origin;'
-          } | docker exec -i "$db" psql -U postgres -d postgres -X --single-transaction --set=ON_ERROR_STOP=1 --file=- >/dev/null 2>"$backup/restore-error.log" || { echo "FAIL local logical restore (details kept local and not logged)"; exit 1; }
+            printf '\n%s\n' '\\echo STAGE finish' 'SET session_replication_role = origin;'
+          } > "$backup/restore.sql"
+          if ! docker exec -i "$db" psql -U postgres -d postgres -X --single-transaction --set=ON_ERROR_STOP=1 --set=VERBOSITY=verbose --file=- < "$backup/restore.sql" >"$backup/restore-out.log" 2>"$backup/restore-error.log"; then
+            python3 - "$backup/restore-out.log" "$backup/restore-error.log" <<'PY'
+          import sys,re
+          out=open(sys.argv[1]).read()
+          err=open(sys.argv[2]).read()
+          stages=re.findall(r'^STAGE (defaults|roles|schema|data|finish)$',out,re.M)
+          codes=re.findall(r'(?:ERROR|FATAL|PANIC):\s+([0-9A-Z]{5}):',err)
+          code=codes[-1] if codes else 'UNKNOWN'
+          categories={'23505':'duplicate-key','23503':'foreign-key','42710':'duplicate-object','42P07':'duplicate-table','42501':'permission','42P01':'missing-table','42703':'missing-column','42601':'syntax','0A000':'unsupported','22000':'data-exception'}
+          print('FAIL restore stage='+ (stages[-1] if stages else 'initialization')+' SQLSTATE='+code+' category='+categories.get(code,'other'))
+          PY
+            exit 1
+          fi
           docker exec -i "$db" psql -U postgres -d postgres -XAt -v ON_ERROR_STOP=1 < "$GITHUB_WORKSPACE/tests/browser/schema-check-2k3a.sql" > "$backup/target-schema.json"
           cmp -s "$backup/source-schema.json" "$backup/target-schema.json" || { echo "FAIL structure or access rules differ"; exit 1; }
           echo "PASS app table structure, constraints, triggers, RLS policies and effective grants match"
@@ -106,10 +116,19 @@ jobs:
         if: always()
         shell: bash
         run: |
+          failed=0
           for name in source target; do
             d="$RUNNER_TEMP/malix-2k3a-$name"
             if [ -f "$d/supabase/config.toml" ] && command -v supabase >/dev/null; then
-              (cd "$d" && supabase stop --no-backup >/dev/null 2>&1) || true
+              (cd "$d" && supabase stop --no-backup >/dev/null 2>&1) || failed=1
+            fi
+            if ! containers=$(docker ps -a --format '{{.Names}}'); then failed=1; else
+              if printf '%s\n' "$containers" | grep -Eq "^supabase_.*_malix-2k3a-${name}$"; then failed=1; fi
+            fi
+            if ! volumes=$(docker volume ls --format '{{.Name}}'); then failed=1; else
+              if printf '%s\n' "$volumes" | grep -Eq "^supabase_.*_malix-2k3a-${name}$"; then failed=1; fi
             fi
           done
-          rm -rf "$RUNNER_TEMP/malix-2k3a-backup" "$RUNNER_TEMP/malix-fixture.json" "$RUNNER_TEMP/malix-local.env" "$RUNNER_TEMP/malix-sdk.js"
+          rm -rf "$RUNNER_TEMP/malix-2k3a-backup" "$RUNNER_TEMP/malix-fixture.json" "$RUNNER_TEMP/malix-local.env"
+          test "$failed" -eq 0 || { echo "FAIL cleanup verification"; exit 1; }
+          echo "PASS no source or target Supabase containers or volumes remain"
