@@ -1,0 +1,52 @@
+# 2K.3a – säkerhetskopiering och återställning
+
+Status: påbörjad, inte slutgodkänd. Ingen publicering. Dokumentet gäller enbart testbranchen `test-2k3a-restore` och innehåller inga användaruppgifter eller hemligheter.
+
+## Versionsgräns
+
+- Tidigare produktion: `19563d93342568dfcf04093ce1053705cac4df32` (teknisk historik, får inte automatiskt återpubliceras).
+- Godkänd säkerhetsversion: `2cb3175550584e9d1e3e412065f5c569cfb3b702`.
+- Tidigare verifiering: Actions-run 48726500070, 104 isolerade tester och nio praktiska testgrupper, återanvänds enligt granskarens beslut. Denna uppgift kör endast kompletterande kontroller.
+- Ny isolerad körning: [48754637855](https://github.com/malixse-commits/malix-app/actions/runs/48754637855), testcommit `9ab770de85be6fa4c2299260f1ac0ece5191d19d`. Startad, slutresultat ännu inte verifierat vid dokumentets skapande.
+
+## Kostnadsfri metod – kandidat för verifiering
+
+Supabase Free är tidigare verifierad via anslutningen. Automatiska dagliga säkerhetskopior ingår inte; befintlig manuell kopia och datum är ännu okända. Officiell metod: [Database Backups](https://supabase.com/docs/guides/platform/backups) och [Backup and Restore using the CLI](https://supabase.com/docs/guides/platform/migrating-within-supabase/backup-restore). CLI skapar separata roller, schema och data. Standarddumpen är inte en fullständig säkerhetskopia; särskilt Auth-data, eventuella ändringar av hanterade scheman, Storage-objekt, projektkonfiguration och krypteringsnycklar måste beaktas. Produktionskatalog, fullständig omfattning och eventuell Vault/Storage-användning är inte verifierade i detta uppdrag. Tre separata dumpar är inte en atomär ögonblicksbild av hela projektet; inga schemaändringar under backup, håll skrivningar stilla om möjligt utan att rensa osynkade uppgifter. Dokumentera start/sluttid. Nyare data efter backup får aldrig ersättas med en äldre snapshot som del av en kodåterställning.
+
+### Praktiskt test (endast syntetiska uppgifter)
+
+Workflow `.github/workflows/isolated-restore-2k3a.yml` körs enbart på offentlig testbranch med standardrunner. Ingen produktionsanslutning, inga hosted-projekt, inga publiceringssteg, inga GitHub-secrets och inga uppladdade backup-artefakter. Två temporära lokala Supabase-stackar skapas sekventiellt. Webbläsaren får endast lokala origins och en tillfälligt nedladdad SDK. Gamla committen checkas ut separat; godkänd kod ändras inte. Samma browser context/origin övergår från gammal till godkänd kod med en verklig osynkad städuppgift, en synkad städuppgift och en nyare molnmarkör. Kontrollerar faktisk synkning, lokal data och kontoägarskap. Två syntetiska konton utgör backup-fixture. Testet dumpar roller, schema och data med CLI, beräknar SHA-256, återställer till en ny lokal stack, jämför appens kolumner, constraints, RLS, triggers, funktion och effektiva grants, och verifierar kontonas UUID, inloggning, registreringar och åtkomstisolering via riktiga lokala API:er. PLUS-behörighet testas som syntetisk data, ingen förändring av betalmodell. Ett nytt skrivtest i återställd databas är inte en produktionskontroll eller ett test av en separat kodrollback.
+
+Syntetiska fixtures, SQL-dumpar, lokala nycklar och lösenord förvaras i privata temporära filer och får inte skrivas till Actions-logg eller artefakter. Fullständiga SQL-fel hålls lokalt. Rensning sker i always-steget och den tillfälliga runnern tas bort. Testet avser lokalt schema från repot, inte faktisk produktions-RLS eller komplett produktionskonfiguration. De nya testerna får inte betecknas som godkända förrän faktiska stegresultat har verifierats.
+
+## Åtgärdsplan vid produktionsfel
+
+1. Stoppa nästa publicering. Dokumentera fel, tid och publicerad commit utan registreringar, kontouppgifter eller nycklar. Informera appägaren/granskaren.
+2. Be användare stänga appflikar utan att logga ut, rensa lagring, byta konto eller tvinga synkning. Stängning på en enhet garanterar inte att andra flikar/enheter stängts.
+3. Vid behov föreslå separat godkänd underhållssida som inte laddar appkod, SDK eller databasanslutning och inte ändrar lokal lagring. Den stoppar inte redan öppna/cachade klienter; eventuell serverbaserad avstängning kräver separat beslut och bedömning, ingen ändring av produktionsdatabas i 2K.3a.
+4. Återpublicera aldrig automatiskt tidigare osäkra `19563d...`. Behåll den som historik. Om godkänd säkerhetsversion fortfarande är lämplig, verifiera och återpublicera dess exakta kod efter granskarens godkännande. Om felet finns i den versionen, korrigera i separat branch och granska/testa berörda säkerhetsmekanismer innan publicering.
+5. Ingen databasrestore vid kodfel. Bevara både lokala och molnlagrade nyare registreringar. Om dataskada misstänks: stoppa osäkra skrivningar, skydda befintliga versioner, ta ny krypterad backup och analysera differenser utan att skicka riktiga data till GitHub/ChatGPT. Eventuell selektiv dataåterställning är separat uppdrag med egen plan och godkännande. Ingen full äldre dump skrivs över produktion.
+6. Verifiera publicerad kodversion, inga destruktiva tester med riktiga uppgifter. Granskaren beslutar om återöppning. Bevara godkänd bascommit och dokumentera resultat.
+
+## Appägarens instruktion – endast lokal förvaring
+
+Nu: öppna projektets Database > Backups och meddela endast om en kopia finns och datum. Ingen restore, ingen planändring. Håll gamla appflikar stängda. Rensa inte webbläsardata.
+
+När metoden har verifierats och granskaren godkänt att en verklig läsbackup skapas: använd egen betrodd dator, kostnadsfri Supabase CLI och Docker enligt officiella guiden. Kontrollera CLI-version och db dump --help. Skapa/mounta en lokal krypterad volym (t.ex. VeraCrypt) med tillräckligt utrymme. Använd inte en Git-mapp eller molnsynkad mapp. Skapa en datumstämplad mapp på volymen. Hämta Session pooler-anslutningen i projektets Connect-panel, använd befintligt databaslösenord, TLS, och mata endast in lokalt i terminalen; skicka aldrig kopierad URL/lösenord hit. Återställ inte databaslösenord inom uppdraget om det saknas; stoppa i stället. Använd inga CLI-debugloggar, terminaltranskriptioner eller skärminspelningar.
+
+Med testad CLI-version, i krypterad backupmapp, enligt officiell guide:
+```powershell
+# $dbUrl har matats in lokalt utan att sparas i kommandoradshistorik.
+supabase db dump --db-url $dbUrl --role-only -f roles.sql
+supabase db dump --db-url $dbUrl -f schema.sql
+supabase db dump --db-url $dbUrl --data-only --use-copy -x storage.buckets_vectors -x storage.vector_indexes -f data.sql
+```
+Avbryt vid första fel; kör inte restore-kommandon. Kontrollera att alla tre filer finns och att innehållets omfattning (inklusive Auth) är korrekt lokalt, inte genom att ladda upp dem. Spara SHA-256-kontrollsummor i samma krypterade mapp, notera datum, CLI-version, källcommit och status utan hemligheter. Rensa variabeln ur terminalsessionen och stäng terminalen. CLI-argument kan vara synliga för lokala processer medan kommandot körs; använd en betrodd dator, stäng andra användarsessioner. Stäng den krypterade volymen efter kopiering till en andra krypterad, separat förvaringsplats. Förvara krypteringslösenord separat i en säker lösenordshanterare; aldrig i repot. Kontrollera att reservkopian kan öppnas och att kontrollsummor matchar. Kontrollsummor visar filintegritet, inte att en backup är fullständig eller återställningsbar. Rapportera endast datum, metod, verifieringsstatus och eventuella fel utan data eller nycklar. Lokala osynkade webbläsarregistreringar omfattas inte av en serverdump. Behåll webbläsarprofilen, stäng flikarna och gör ingen rensning eller tvingad återställning.
+
+## Kvarstående grindar
+
+- Faktiska resultat från 48754637855 (inte antagna).
+- Verklig lokal krypterad backup samt bekräftelse av datum och omfattning från appägaren; ingen riktig data i testmiljön.
+- Eventuella avvikelser i restore-metoden måste utredas och testas separat.
+- Godkänd incidentplan och granskarens uttryckliga tillstånd före sammanföring till main.
+- Ingen ändring av produktionsdatabasen, betalmodell, appfunktioner eller godkänd säkerhetskod.
