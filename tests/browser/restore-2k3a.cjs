@@ -8,7 +8,7 @@ assert.equal(api.pathname,'/');
 const anon=process.env.ANON_KEY||process.env.PUBLISHABLE_KEY;
 const admin=process.env.SERVICE_ROLE_KEY||process.env.SECRET_KEY;
 assert.ok(anon&&admin&&anon!==admin);
-const f=JSON.parse(fs.readFileSync(process.env.MALIX_FIXTURE,'utf8'));
+let f;
 async function req(endpoint,{key=anon,token=key,method='GET',body}={}){
  const u=new URL(endpoint,api.origin);assert.equal(u.origin,api.origin);
  return fetch(u,{method,headers:{apikey:key,Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),redirect:'error'});
@@ -18,10 +18,23 @@ async function login(email){return json(await req('/auth/v1/token?grant_type=pas
 async function row(id,access){const data=await json(await req('/rest/v1/user_app_state?user_id=eq.'+id+'&select=state,updated_at',{token:access}));return data[0]||null}
 async function run(){
  if(process.argv[2]==='seed'){
+  const {randomUUID}=require('node:crypto');
+  const tag=randomUUID(),password='Synthetic-'+tag,emails=['a-'+tag+'@example.invalid','b-'+tag+'@example.invalid'],ids=[],states=[];
+  f={password,emails,ids,states};
+  for(let n=0;n<2;n++){
+   const u=await json(await req('/auth/v1/admin/users',{key:admin,method:'POST',body:{email:emails[n],password,email_confirm:true}}));
+   ids.push(u.id);
+   const session=await login(emails[n]);
+   const state={'malix-2k3b-test':JSON.stringify({entry:n,marker:'synthetic'})};
+   assert.ok((await req('/rest/v1/user_app_state',{token:session.access_token,method:'POST',body:{user_id:u.id,state}})).ok);
+   states.push(await row(u.id,session.access_token));
+  }
+  fs.writeFileSync(process.env.MALIX_FIXTURE,JSON.stringify(f),{mode:0o600});
   assert.ok((await req('/rest/v1/user_plus_entitlements',{key:admin,method:'POST',body:{user_id:f.ids[0],valid_until:null}})).ok);
   console.log('PASS synthetic active entitlement created');return;
  }
  assert.equal(process.argv[2],'verify');
+ f=JSON.parse(fs.readFileSync(process.env.MALIX_FIXTURE,'utf8'));
  const sessions=await Promise.all(f.emails.map(login));
  for(let n=0;n<2;n++){
   assert.equal(sessions[n].user.id,f.ids[n]);
@@ -42,7 +55,9 @@ async function run(){
  console.log('PASS restored account isolation and entitlement restrictions');
  const newer={...stateA.state,'malix-2k3a-after-backup':'synthetic-newer'};
  assert.ok((await req('/rest/v1/user_app_state?user_id=eq.'+f.ids[0],{token:a,method:'PATCH',body:{state:newer}})).ok);
- assert.deepEqual((await row(f.ids[0],a)).state,newer);
+ const saved=await row(f.ids[0],a);
+ assert.deepEqual(saved.state,newer);
+ assert.ok(Date.parse(saved.updated_at)>Date.parse(stateA.updated_at));
  console.log('PASS restored database accepts new authenticated registration; no second data restore attempted');
 }
 run().catch(()=>{console.error('FAIL local synthetic database verification');process.exitCode=1});
