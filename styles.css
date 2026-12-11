@@ -57,3 +57,6 @@
 }
 :is(#cleaningToday,#cleaningStep,#cleaningStructure,#cleaningFinish,#homeHub) :is(input,textarea)::placeholder {color:#57665b;opacity:1;}
 :is(#cleaningToday,#cleaningStep,#cleaningStructure,#cleaningFinish,#homeHub) :is(.choice-card small,.recipe-card small,.meta,.empty) {color:#46564b;}
+
+/* 2L.4a: contrast of support choices only; existing focus outline retained. */
+#cleaningStep button.choice-card {border-color:#75867a;}
