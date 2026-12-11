@@ -1,0 +1,21 @@
+name: Home accessibility 2L4
+on:
+  push:
+    branches: [home-history-accessibility]
+    paths: ['.github/workflows/accessibility-2l4.yml','tests/browser/accessibility-2l4.cjs']
+permissions:
+  contents: read
+jobs:
+  history:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: node --check cleaning-reflection-history-edit.js
+      - run: |
+          npm install --prefix "$RUNNER_TEMP/history-tools" --no-audit --no-fund --save-exact @playwright/test@1.56.1
+          "$RUNNER_TEMP/history-tools/node_modules/.bin/playwright" install chromium
+      - run: NODE_PATH="$RUNNER_TEMP/history-tools/node_modules" node tests/browser/accessibility-2l4.cjs
