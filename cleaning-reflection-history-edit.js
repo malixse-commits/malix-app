@@ -167,13 +167,21 @@
     return `<section ${attrs} style="margin-top:18px"><h3>${esc(title)}</h3><div class="recipe-grid">${pageHtml(view,key,items,item => `<article class="recipe-card" data-history-date="${esc(item.date)}" tabindex="-1"><strong>${esc(item.date)}</strong><ul>${item.entries.map(entry=>renderEntry(entry,item.date)).join('')}</ul></article>`)}</div></section>`;
   }
 
-  function legacyEntryHtml(entry) {
+  const legacyTokens = new WeakMap();
+  function legacyEntryHtml(entry,date,index,total) {
+    const identifiable=typeof entry?.text==='string' && entry.text.trim()!=='' &&
+      (entry.room==null||typeof entry.room==='string') && validHistoryDate(date);
+    const description=[date,'Registrering '+(index+1)+' av '+total,entry?.room,entry?.text].filter(Boolean).join(' · ');
+    const controls=identifiable?`<p class="note">Registrering ${index+1} av ${total}</p><button type="button" class="secondary" data-legacy-remove="${index}" aria-label="${esc('Ta bort – '+description)}">Ta bort registrering</button><span data-legacy-status role="status"></span>`:'';
+    return `<li data-legacy-entry>${legacyEntryContent(entry)}${controls}</li>`;
+  }
+  function legacyEntryContent(entry) {
     const room = entry?.room == null ? '' : String(entry.room);
     const text = entry?.text == null ? '' : String(entry.text);
-    if (room && text) return `<li><strong>${esc(room)}</strong>: ${esc(text)}</li>`;
-    if (room) return `<li><strong>Rum/område:</strong> ${esc(room)}</li>`;
-    if (text) return `<li>${esc(text)}</li>`;
-    return '<li><span class="note">Registreringen saknar sparad rum- och textuppgift.</span></li>';
+    if (room && text) return `<strong>${esc(room)}</strong>: ${esc(text)}`;
+    if (room) return `<strong>Rum/område:</strong> ${esc(room)}`;
+    if (text) return esc(text);
+    return '<span class="note">Registreringen saknar sparad rum- och textuppgift.</span>';
   }
 
   function newReflectionHtml(reflection) {
@@ -219,7 +227,7 @@
       datedListHtml('Dagens egna', model.daily, markHtml, 'data-clean-daily-history', view, 'daily'),
       datedListHtml('Osäkra äldre registreringar', model.ambiguous, raw => `<li><strong>Äldre registrering – kan inte delas upp säkert:</strong> ${esc(raw)}</li>`, 'data-clean-ambiguous-history', view, 'ambiguous'),
       model.unmarked.length ? `<details data-clean-unmarked-history ${sameOwner&&history.querySelector('[data-clean-unmarked-history]')?.open?'open':''}><summary>Visa avmarkerade uppgifter</summary><p class="note">Dessa räknas inte som genomförda.</p>${pageHtml(view,'unmarked',model.unmarked,item=>`<article class="recipe-card" data-history-date="${esc(item.date)}" tabindex="-1"><strong>${esc(item.date)}</strong><ul>${item.entries.map(entry=>markHtml({...entry,task:(entry.room||'Dagens egna')+' – '+(entry.task??entry.text)},item.date)).join('')}</ul></article>`)}</details>` : '',
-      model.legacy.length ? `<section data-clean-legacy-history style="margin-top:18px"><h3>Äldre registreringar</h3><p class="note">Dessa visas separat och har inte slagits ihop med övrig historik.</p><div class="recipe-grid">${pageHtml(view,'legacy',model.legacy,item => `<article class="recipe-card" data-history-date="${esc(item.date)}" tabindex="-1"><strong>${esc(item.date)}</strong><ul>${item.entries.map(legacyEntryHtml).join('')}</ul></article>`)}</div></section>` : '',
+      model.legacy.length ? `<section data-clean-legacy-history style="margin-top:18px"><h3>Äldre registreringar</h3><p class="note">Dessa visas separat och har inte slagits ihop med övrig historik.</p><div class="recipe-grid">${pageHtml(view,'legacy',model.legacy,item => `<article class="recipe-card" data-history-date="${esc(item.date)}" tabindex="-1"><strong>${esc(item.date)}</strong><ul>${item.entries.map((entry,index)=>legacyEntryHtml(entry,item.date,index,item.entries.length)).join('')}</ul></article>`)}</div></section>` : '',
       model.reflections.length ? `<section data-clean-reflection-history style="margin-top:18px"><h3>Städreflektioner</h3><div class="recipe-grid">${pageHtml(view,'reflections',model.reflections,item => `<article class="recipe-card" data-history-date="${esc(item.date)}" tabindex="-1" data-clean-reflection-date="${esc(item.date)}"><strong>${esc(item.date)}</strong><div data-clean-reflection-body>${reflectionHistoryHtml(item.reflection)}</div></article>`)}</div></section>` : ''
     ].filter(Boolean);
     const wasOpen = sameOwner ? (history.querySelector('[data-clean-other-history]')?.open ?? view.otherOpen) : false;
@@ -229,6 +237,7 @@
     history.innerHTML = `${primary}${other}`;
     history.dataset.cleanHistoryMvp = '1';
     bindCorrections(history,window.malixCleaningData.raw?.());
+    bindLegacy(history,window.malixCleaningData.raw?.());
   }
 
   function legacyOptions(options,value){
@@ -359,7 +368,7 @@
       if (!Array.isArray(items)) return;
       render=item=>key==='reflections'
         ? `<article class="recipe-card" data-history-date="${esc(item.date)}" tabindex="-1" data-clean-reflection-date="${esc(item.date)}"><strong>${esc(item.date)}</strong><div data-clean-reflection-body>${reflectionHistoryHtml(item.reflection)}</div></article>`
-        : `<article class="recipe-card" data-history-date="${esc(item.date)}" tabindex="-1"><strong>${esc(item.date)}</strong><ul>${item.entries.map(entry=>key==='unmarked'?markHtml({...entry,task:(entry.room||'Dagens egna')+' – '+(entry.task??entry.text)},item.date):key==='daily'?markHtml(entry,item.date):key==='legacy'?legacyEntryHtml(entry):key==='ambiguous'?`<li><strong>Äldre registrering – kan inte delas upp säkert:</strong> ${esc(entry)}</li>`:`<li>${esc(entry)}</li>`).join('')}</ul></article>`;
+        : `<article class="recipe-card" data-history-date="${esc(item.date)}" tabindex="-1"><strong>${esc(item.date)}</strong><ul>${item.entries.map((entry,index)=>key==='unmarked'?markHtml({...entry,task:(entry.room||'Dagens egna')+' – '+(entry.task??entry.text)},item.date):key==='daily'?markHtml(entry,item.date):key==='legacy'?legacyEntryHtml(entry,item.date,index,item.entries.length):key==='ambiguous'?`<li><strong>Äldre registrering – kan inte delas upp säkert:</strong> ${esc(entry)}</li>`:`<li>${esc(entry)}</li>`).join('')}</ul></article>`;
     }
     const host=page.querySelector('[data-history-items]');
     const existing=[...host.children].map(el=>el.dataset.historyDate);
@@ -376,6 +385,7 @@
     const firstIndex=host.children.length;
     host.insertAdjacentHTML('beforeend',added.map(render).join(''));
     bindCorrections(history,window.malixCleaningData.raw?.());
+    bindLegacy(history,window.malixCleaningData.raw?.());
     view.limits.set(key,previous+PAGE_SIZE);
     page.querySelector('[data-history-status]').textContent=`${host.children.length} av ${items.length} datum visas.`;
     if (host.children.length>=items.length) { button.disabled=true; button.textContent='All sparad historik visas'; }
@@ -406,6 +416,56 @@
     } catch(error) {
       if(status)status.textContent=error?.message||'Markeringen kunde inte sparas.';
     }
+  });
+  function bindLegacy(history,source){
+    const owner=verifiedOwner();
+    if(!owner||typeof source!=='string')return;
+    const state=JSON.parse(source);
+    for(const button of history.querySelectorAll('[data-legacy-remove]')){
+      if(legacyTokens.has(button))continue;
+      const date=button.closest('[data-history-date]')?.dataset.historyDate;
+      const index=Number(button.dataset.legacyRemove);
+      const entry=state.activityLog?.[date]?.[index];
+      if(!Number.isSafeInteger(index)||index<0||!entry)continue;
+      legacyTokens.set(button,{owner,source,date,index,entry:JSON.stringify(entry)});
+    }
+  }
+  function checkLegacy(button){
+    const token=legacyTokens.get(button),api=window.malixCleaningData;
+    if(window.malixAccountDataReady?.(true)!==true||!token?.owner||token.owner!==verifiedOwner()||api.raw()!==token.source)
+      throw Error('Historiken eller kontot har ändrats. Öppna historiken igen.');
+    const state=load(),entries=state.activityLog?.[token.date],entry=entries?.[token.index];
+    if(!validHistoryDate(token.date)||!Array.isArray(entries)||!own(entries,token.index)||JSON.stringify(entry)!==token.entry||typeof entry?.text!=='string'||!entry.text.trim()||(entry.room!=null&&typeof entry.room!=='string'))
+      throw Error('Registreringen kan inte identifieras säkert.');
+    return {state,entries,token};
+  }
+  document.addEventListener('click',event=>{
+    const button=event.target.closest('[data-legacy-remove],[data-legacy-confirm],[data-legacy-cancel]');
+    const row=button?.closest('[data-legacy-entry]'),history=row?.closest('#cleanHistory');
+    if(!history)return;
+    const initial=row.querySelector('[data-legacy-remove]'),status=row.querySelector('[data-legacy-status]');
+    const confirmation=row.querySelector('[data-legacy-confirmation]');
+    if(button.hasAttribute('data-legacy-cancel')){
+      confirmation?.remove();initial.hidden=false;initial.focus();return;
+    }
+    try{
+      if(history.querySelector('[data-clean-history-edit-form],[data-clean-history-simple-editor]'))throw Error('Avsluta den öppna reflektionen först.');
+      const {state,entries,token}=checkLegacy(initial);
+      if(button===initial){
+        if(confirmation)return;
+        const holder=document.createElement('div');
+        holder.dataset.legacyConfirmation='';
+        holder.innerHTML='<p>Vill du ta bort just den här registreringen? Övrig historik behålls.</p><button type="button" class="secondary" data-legacy-cancel>Avbryt</button> <button type="button" class="secondary" data-legacy-confirm>Ta bort denna registrering</button>';
+        row.appendChild(holder);initial.hidden=true;holder.querySelector('[data-legacy-cancel]').focus();return;
+      }
+      if(!confirmation||!confirmation.contains(button))return;
+      entries.splice(token.index,1);
+      save(state);
+      renderHistoryMvp(true);enhanceHistory();
+      const target=history.querySelector('[data-clean-legacy-history] h3')||history.querySelector('[data-clean-other-history] summary');
+      if(target){target.setAttribute('tabindex','-1');target.focus();}
+      const note=document.createElement('p');note.setAttribute('role','status');note.textContent='Registreringen har tagits bort.';target?.after(note);
+    }catch(error){if(status)status.textContent=error?.message||'Registreringen kunde inte tas bort.';}
   });
   let scheduled = false;
   function scheduleEnhance() {
