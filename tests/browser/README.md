@@ -1,0 +1,11 @@
+# Isolerad testmiljö (2K.2a)
+
+Endast testfiler; appens funktioner och produktionskonfiguration ändras inte.
+
+Körningen triggas vid ändringar i testfiler på security-2k1, på en vanlig GitHub-hosted Ubuntu-server. Den är spärrad för privata repositories och andra branches. Ingen publicering, cache eller artefaktuppladdning. Jobbet har en tidsgräns på 20 minuter. När workflow finns på default branch kan workflow_dispatch användas för den tillåtna branchen; före dess gäller push-triggern.
+
+Supabase CLI startar en tillfällig lokal Docker-stack i RUNNER_TEMP och använder oförändrad supabase-schema.sql som baseline. Inga access tokens, projektlänkar eller hosted-databasuppgifter används. Två syntetiska konton skapas via den lokala Auth-servern. Den lokala service-nyckeln används enbart i Node för att skapa testkontona, aldrig i webbläsaren. Appen serveras över loopback med ersatt cloud-config.js i HTTP-svaret; repots config lämnas orörd. Playwright tillåter enbart de två lokala origins och levererar den riktiga CDN-SDK:n från en tillfällig fil. Andra nätanrop blockeras. Detta är inte en mock av Supabase, men endast Chromium, två webbläsarkontexter på samma maskin och mobil emulering (390 px), inte två fysiska enheter eller produktions-RLS. SDK:n hämtas från samma major-version som appen; CLI och Playwright har fasta direkta paketversioner; en fullständig npm lockfil är ännu inte verifierad.
+
+Testerna kontrollerar riktig autentisering, uppstart, registrering och ångring med UI, läsning från lokal server med respektive användares token, synkning i båda riktningar, återinloggning, A/B/A-kontobyte, RLS och en del befintliga städfunktioner. Resultat skrivs till Actions-loggen; ett misslyckat villkor stoppar körningen. Ingen godkänd praktisk verifiering får anges utan faktisk körningslogg. Vid framtida uppdrag kan testfallen utökas separat. Äldre matreflektioner testas med en syntetisk, okänd ägare. Databas och testfiler rensas från den tillfälliga körmiljön. Kostnadsförutsättningen är offentlig repo + standardrunner och inga extra betaltjänster.
+
+Körningens status och eventuella blockerare granskas innan sammanslagning eller publicering. Inga testkonton skapas i produktion.
