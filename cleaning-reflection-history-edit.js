@@ -21,26 +21,35 @@
   const save = state => window.malixCleaningData.save(state);
   const weekdayName = day => ['Söndag','Måndag','Tisdag','Onsdag','Torsdag','Fredag','Lördag'][Number(day)] || '';
 
+  const own = (o,k) => Object.prototype.hasOwnProperty.call(o||{},k);
+  function validHistoryDate(date) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+    const time=Date.parse(date+'T00:00:00Z');
+    const now=new Date(), today=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');
+    return Number.isFinite(time)&&new Date(time).toISOString().slice(0,10)===date&&date<=today;
+  }
+  // Existing false values cannot be distinguished from previous unchecked tasks.
+  // Show them explicitly as not marked, never as completed or newly undone.
   function completionEntriesForDay(state, key) {
     return Object.entries(state.done?.[key] || {})
-      .filter(([, value]) => !!value)
-      .map(([id]) => {
+      .filter(([, value]) => typeof value==='boolean')
+      .map(([id,marked]) => {
         const raw = String(id);
         const alias = window.malixCleaningData?.describeCompletion?.(state, raw);
-        if (alias) return {type:'task', room:alias.room, task:alias.task};
+        if (alias) return {type:'task', room:alias.room, task:alias.task, id:raw, marked};
         if (raw.startsWith('Dagens egna::')) {
           const dailyId = raw.slice('Dagens egna::'.length);
           const item = (state.dailyTasks?.[key] || []).find(x => String(x.id) === dailyId);
           return item
-            ? {type:'daily', text:String(item.text ?? '')}
+            ? {type:'daily', text:String(item.text ?? ''), id:raw, marked}
             : {type:'ambiguous', raw};
         }
         const parts = raw.split('::');
         if (parts.length === 2 && parts[0] && parts[1]) {
-          return {type:'task', room:parts[0], task:parts[1]};
+          return {type:'task', room:parts[0], task:parts[1], id:raw, marked};
         }
         return {type:'ambiguous', raw};
-      });
+      }).filter(entry=>entry.type!=='ambiguous'||state.done[key][entry.raw]===true);
   }
 
   function buildHistoryModel(state) {
@@ -54,10 +63,10 @@
           if (!roomDates.has(entry.room)) roomDates.set(entry.room, new Map());
           const dates = roomDates.get(entry.room);
           if (!dates.has(key)) dates.set(key, []);
-          dates.get(key).push(entry.task);
+          dates.get(key).push(entry);
         } else if (entry.type === 'daily') {
           if (!dailyDates.has(key)) dailyDates.set(key, []);
-          dailyDates.get(key).push(entry.text);
+          dailyDates.get(key).push(entry);
         } else if (entry.type === 'ambiguous') {
           if (!ambiguousDates.has(key)) ambiguousDates.set(key, []);
           ambiguousDates.get(key).push(entry.raw);
@@ -120,10 +129,23 @@
     };
   }
 
+  // Bind controls to the exact raw snapshot and DOM instance, not inferred names.
+  const correctionTokens = new WeakMap();
+  function markHtml(entry,date) {
+    const label=entry.task??entry.text;
+    const action=entry.marked?'Ångra markering':'Återställ markering';
+    const context=[date,entry.room||'Dagens egna',label].join(' · ');
+    return `<li><span>${esc(label)}</span> <span class="note">${entry.marked?'Markerad som genomförd':'Inte markerad som genomförd'}</span>${validHistoryDate(date)?` <button type="button" class="secondary" data-history-correct="${esc(entry.id)}" data-history-expected="${entry.marked}" aria-label="${esc(action+' – '+context)}">${action}</button><span class="status" role="status" data-correction-status></span>`:''}</li>`;
+  }
+  function bindCorrections(history,source) {
+    for(const button of history.querySelectorAll('[data-history-correct]')) {
+      if(!correctionTokens.has(button)) correctionTokens.set(button,source);
+    }
+  }
   function roomHistoryHtml(item, weekdays = [], view) {
     const days = weekdays.length ? `<p class="eyebrow">${esc(weekdays.join(' · '))}</p>` : '';
     const dates = item.history.length
-      ? pageHtml(view,roomKey(item.room),item.history,day => `<div data-history-date="${esc(day.date)}" tabindex="-1" data-clean-room-date="${esc(day.date)}" style="margin-top:10px"><strong>${esc(day.date)}</strong><ul>${day.tasks.map(task => `<li>${esc(task)}</li>`).join('')}</ul></div>`)
+      ? pageHtml(view,roomKey(item.room),item.history,day => `<div data-history-date="${esc(day.date)}" tabindex="-1" data-clean-room-date="${esc(day.date)}" style="margin-top:10px"><strong>${esc(day.date)}</strong><ul>${day.tasks.map(task => markHtml(task,day.date)).join('')}</ul></div>`)
       : '<p class="note">Ingen registrerad historik för rummet ännu.</p>';
     return `<article class="recipe-card" data-clean-room="${esc(item.room)}">${days}<h4>${esc(item.room)}</h4>${dates}</article>`;
   }
@@ -135,7 +157,7 @@
 
   function datedListHtml(title, items, renderEntry, attrs = '', view, key) {
     if (!items.length) return '';
-    return `<section ${attrs} style="margin-top:18px"><h3>${esc(title)}</h3><div class="recipe-grid">${pageHtml(view,key,items,item => `<article class="recipe-card" data-history-date="${esc(item.date)}" tabindex="-1"><strong>${esc(item.date)}</strong><ul>${item.entries.map(renderEntry).join('')}</ul></article>`)}</div></section>`;
+    return `<section ${attrs} style="margin-top:18px"><h3>${esc(title)}</h3><div class="recipe-grid">${pageHtml(view,key,items,item => `<article class="recipe-card" data-history-date="${esc(item.date)}" tabindex="-1"><strong>${esc(item.date)}</strong><ul>${item.entries.map(entry=>renderEntry(entry,item.date)).join('')}</ul></article>`)}</div></section>`;
   }
 
   function legacyEntryHtml(entry) {
@@ -183,7 +205,7 @@
       roomGroupHtml('Övrig aktuell städvecka', remainingCurrent, true, view),
       roomGroupHtml('Rum utanför städveckan', model.outsideSchedule, false, view),
       roomGroupHtml('Historiska rum', model.historicalRooms, false, view),
-      datedListHtml('Dagens egna', model.daily, text => `<li>${esc(text)}</li>`, 'data-clean-daily-history', view, 'daily'),
+      datedListHtml('Dagens egna', model.daily, markHtml, 'data-clean-daily-history', view, 'daily'),
       datedListHtml('Osäkra äldre registreringar', model.ambiguous, raw => `<li><strong>Äldre registrering – kan inte delas upp säkert:</strong> ${esc(raw)}</li>`, 'data-clean-ambiguous-history', view, 'ambiguous'),
       model.legacy.length ? `<section data-clean-legacy-history style="margin-top:18px"><h3>Äldre registreringar</h3><p class="note">Dessa visas separat och har inte slagits ihop med övrig historik.</p><div class="recipe-grid">${pageHtml(view,'legacy',model.legacy,item => `<article class="recipe-card" data-history-date="${esc(item.date)}" tabindex="-1"><strong>${esc(item.date)}</strong><ul>${item.entries.map(legacyEntryHtml).join('')}</ul></article>`)}</div></section>` : '',
       model.reflections.length ? `<section data-clean-reflection-history style="margin-top:18px"><h3>Städreflektioner</h3><div class="recipe-grid">${pageHtml(view,'reflections',model.reflections,item => `<article class="recipe-card" data-history-date="${esc(item.date)}" tabindex="-1" data-clean-reflection-date="${esc(item.date)}"><strong>${esc(item.date)}</strong><div data-clean-reflection-body>${reflectionHistoryHtml(item.reflection)}</div></article>`)}</div></section>` : ''
@@ -194,6 +216,7 @@
 
     history.innerHTML = `${primary}${other}`;
     history.dataset.cleanHistoryMvp = '1';
+    bindCorrections(history,window.malixCleaningData.raw?.());
   }
 
   function legacyOptions(options,value){
@@ -316,13 +339,13 @@
       const room = [...model.currentSchedule,...model.outsideSchedule,...model.historicalRooms].find(x=>roomKey(x.room)===key);
       if (!room) return;
       items=room.history;
-      render=day=>`<div data-history-date="${esc(day.date)}" tabindex="-1" data-clean-room-date="${esc(day.date)}" style="margin-top:10px"><strong>${esc(day.date)}</strong><ul>${day.tasks.map(task=>`<li>${esc(task)}</li>`).join('')}</ul></div>`;
+      render=day=>`<div data-history-date="${esc(day.date)}" tabindex="-1" data-clean-room-date="${esc(day.date)}" style="margin-top:10px"><strong>${esc(day.date)}</strong><ul>${day.tasks.map(task=>markHtml(task,day.date)).join('')}</ul></div>`;
     } else {
       items=model[key];
       if (!Array.isArray(items)) return;
       render=item=>key==='reflections'
         ? `<article class="recipe-card" data-history-date="${esc(item.date)}" tabindex="-1" data-clean-reflection-date="${esc(item.date)}"><strong>${esc(item.date)}</strong><div data-clean-reflection-body>${reflectionHistoryHtml(item.reflection)}</div></article>`
-        : `<article class="recipe-card" data-history-date="${esc(item.date)}" tabindex="-1"><strong>${esc(item.date)}</strong><ul>${item.entries.map(entry=>key==='legacy'?legacyEntryHtml(entry):key==='ambiguous'?`<li><strong>Äldre registrering – kan inte delas upp säkert:</strong> ${esc(entry)}</li>`:`<li>${esc(entry)}</li>`).join('')}</ul></article>`;
+        : `<article class="recipe-card" data-history-date="${esc(item.date)}" tabindex="-1"><strong>${esc(item.date)}</strong><ul>${item.entries.map(entry=>key==='daily'?markHtml(entry,item.date):key==='legacy'?legacyEntryHtml(entry):key==='ambiguous'?`<li><strong>Äldre registrering – kan inte delas upp säkert:</strong> ${esc(entry)}</li>`:`<li>${esc(entry)}</li>`).join('')}</ul></article>`;
     }
     const host=page.querySelector('[data-history-items]');
     const existing=[...host.children].map(el=>el.dataset.historyDate);
@@ -338,6 +361,7 @@
     if (!added.length) return;
     const firstIndex=host.children.length;
     host.insertAdjacentHTML('beforeend',added.map(render).join(''));
+    bindCorrections(history,window.malixCleaningData.raw?.());
     view.limits.set(key,previous+PAGE_SIZE);
     page.querySelector('[data-history-status]').textContent=`${host.children.length} av ${items.length} datum visas.`;
     if (host.children.length>=items.length) { button.disabled=true; button.textContent='All sparad historik visas'; }
@@ -345,6 +369,29 @@
     host.children[firstIndex]?.focus();
   });
 
+  document.addEventListener('click',event=>{
+    const button=event.target.closest('[data-history-correct]');
+    const history=button?.closest('#cleanHistory'), row=button?.closest('[data-history-date]');
+    if(!history||!row)return;
+    const status=button.parentElement.querySelector('[data-correction-status]');
+    const date=row.dataset.historyDate,id=button.dataset.historyCorrect,expected=button.dataset.historyExpected==='true';
+    try {
+      if(window.malixAccountDataReady?.(true)!==true)throw Error('Kontot eller synkningen är inte redo. Försök igen.');
+      if(history.querySelector('[data-clean-history-edit-form],[data-clean-history-simple-editor]'))throw Error('Avsluta den öppna reflektionen först.');
+      const api=window.malixCleaningData;
+      if(!correctionTokens.has(button)||api.raw()!==correctionTokens.get(button))throw Error('Historiken har ändrats. Öppna den igen innan du ändrar.');
+      const state=load(), entries=state.done?.[date];
+      const entry=completionEntriesForDay(state,date).find(x=>x.type!=='ambiguous'&&x.id===id);
+      if(!validHistoryDate(date)||!own(entries,id)||entries[id]!==expected||!entry)throw Error('Registreringen kan inte identifieras säkert.');
+      entries[id]=!expected;
+      save(state);
+      renderHistoryMvp(true); enhanceHistory();
+      const next=[...history.querySelectorAll('[data-history-correct]')].find(b=>b.dataset.historyCorrect===id&&b.closest('[data-history-date]')?.dataset.historyDate===date);
+      if(next){next.focus();next.parentElement.querySelector('[data-correction-status]').textContent='Markeringen är sparad.';}
+    } catch(error) {
+      if(status)status.textContent=error?.message||'Markeringen kunde inte sparas.';
+    }
+  });
   let scheduled = false;
   function scheduleEnhance() {
     if (scheduled) return;
