@@ -15,7 +15,7 @@ function presence(d){const a=read('malix-presence-reflections-v1',[]).filter(x=>
 function compass(d){const raw=read(COMPASS,{})[d],a=Array.isArray(raw)?raw:(raw?[raw]:[]),c={green:0,blue:0,red:0};a.forEach(x=>{if(c[x.circle]!==undefined)c[x.circle]++});return{items:a,counts:c}}
 function counts(a){const c={red:0,yellow:0,green:0,blue:0};a.forEach(x=>c[x.color]!==undefined&&c[x.color]++);return c}
 function squares(c){return `🟥 ${c.red} · 🟨 ${c.yellow} · 🟩 ${c.green} · 🟦 ${c.blue}`}
-function locked(d){const a=read('malix-time-day-locks-v1',{}),b=read('malix-food-day-locks-v1',{});return !!(a[d]||b[d])}
+function locked(d){try{const raw=localStorage.getItem('malix-time-day-locks-v1'),a=raw===null?{}:JSON.parse(raw);if(!a||typeof a!=='object'||Array.isArray(a))return true;if(a[d])return true;return typeof window.malixFoodDayLocked==='function'?window.malixFoodDayLocked(d):true}catch{return true}}
 // Matreflektioner utan kontoägarskap migreras inte. TIME har redan samma kontoskydd som DAY.
 function dayMapForWrite(){const raw=localStorage.getItem(DAY),all=raw===null?{}:JSON.parse(raw);if(!plain(all)||Object.values(all).some(v=>!plain(v)))throw new Error('Dagsreflektionerna kunde inte läsas säkert. Inga uppgifter ändrades.');return{raw,all}}
 function writeDayMap(raw,all,automatic=false){if(!accountReady(automatic)||localStorage.getItem(DAY)!==raw)throw new Error('Uppgifterna ändrades eller kontot är inte verifierat. Försök igen.');const encoded=JSON.stringify(all);localStorage.setItem(DAY,encoded);if(localStorage.getItem(DAY)!==encoded)throw new Error('Reflektionen kunde inte verifieras efter sparning.')}
