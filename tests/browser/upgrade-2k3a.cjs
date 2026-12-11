@@ -125,11 +125,26 @@ async function run(){
  await p.evaluate(k=>localStorage.setItem(k,'synthetic-base'),first);
  await eventually(async()=> (await row(ids[0],access[0]))?.state?.[first]==='synthetic-base','old code established remote base');
  await p.waitForFunction(k=>JSON.parse(localStorage.getItem('malix-cloud-meta-v2')||'{}').lastSyncedSnapshot?.[k]==='synthetic-base',first);
+ // A real app registration, rather than only generic sync markers.
+ await openCleaning(p);
+ const firstTask=await p.locator('#cleaningRoomPanel [data-clean-task]').nth(0).getAttribute('data-clean-task');
+ const secondTask=await p.locator('#cleaningRoomPanel [data-clean-task]').nth(1).getAttribute('data-clean-task');
+ assert.ok(firstTask&&secondTask&&firstTask!==secondTask);
+ await checked(p,firstTask).check();
+ await eventually(async()=>remoteDone(await row(ids[0],access[0]),firstTask),'old app synced actual first task');
+ await p.waitForFunction(({key,id})=>{
+  const base=JSON.parse(localStorage.getItem('malix-cloud-meta-v2')||'{}').lastSyncedSnapshot;
+  return Object.values(JSON.parse(base?.[key]||'{}').done||{}).some(d=>d[decodeURIComponent(id)]===true)
+ },{key:cleaning,id:firstTask});
  await a.setOffline(true);
+ await checked(p,secondTask).check();
+ assert.equal(await localDone(p,secondTask),true);
  await p.evaluate(k=>localStorage.setItem(k,'synthetic-offline'),local);
  await p.close();
  const oldRow=await row(ids[0],access[0]);
  assert.equal(oldRow.state[local],undefined);
+ assert.equal(remoteDone(oldRow,firstTask),true);
+ assert.equal(remoteDone(oldRow,secondTask),false);
  const changed={...oldRow.state,[remote]:'synthetic-remote'};
  assert.ok((await req('/rest/v1/user_app_state?user_id=eq.'+ids[0],{token:access[0],method:'PATCH',body:{state:changed}})).ok);
  root=approvedRoot;
@@ -137,7 +152,11 @@ async function run(){
  const q=await a.newPage();
  await q.goto(origin);
  await expect(q.locator('main')).toBeVisible({timeout:30000});
- await eventually(async()=>{const r=await row(ids[0],access[0]);return r?.state?.[local]==='synthetic-offline'&&r.state[remote]==='synthetic-remote'},'upgrade merged distinct keys');
+ await eventually(async()=>{const r=await row(ids[0],access[0]);return r?.state?.[local]==='synthetic-offline'&&r.state[remote]==='synthetic-remote'&&remoteDone(r,firstTask)&&remoteDone(r,secondTask)},'upgrade merged distinct keys');
+ await q.waitForFunction(({local,remote})=>window.malixAccountDataReady?.(true)===true&&localStorage.getItem(local)==='synthetic-offline'&&localStorage.getItem(remote)==='synthetic-remote',{local,remote},{timeout:20000});
+ await openCleaning(q);
+ await expect(checked(q,firstTask)).toBeChecked();
+ await expect(checked(q,secondTask)).toBeChecked();
  assert.equal(await q.evaluate(k=>localStorage.getItem(k),local),'synthetic-offline');
  assert.equal(await q.evaluate(k=>localStorage.getItem(k),remote),'synthetic-remote');
  assert.equal(await q.evaluate(()=>localStorage.getItem('malixLocalOwnerV1')),ids[0]);
@@ -147,6 +166,7 @@ async function run(){
  await login(z,emails[1]);
  await z.evaluate(k=>localStorage.setItem(k,'synthetic-B'),first);
  await eventually(async()=> (await row(ids[1],access[1]))?.state?.[first]==='synthetic-B','B record');
+ await browser.close();browser=null;
  const states=[await row(ids[0],access[0]),await row(ids[1],access[1])];
  fs.writeFileSync(process.env.MALIX_FIXTURE,JSON.stringify({ids,emails,password,states}),{mode:0o600});
  passed('two synthetic accounts and records ready for backup');
