@@ -58,6 +58,15 @@ jobs:
           db=supabase_db_malix-2k3a-source
           docker inspect "$db" >/dev/null
           docker exec -i "$db" psql -U postgres -d postgres -XAt -v ON_ERROR_STOP=1 < "$GITHUB_WORKSPACE/tests/browser/schema-check-2k3a.sql" > "$backup/source-schema.json"
+          cat > "$backup/role-check.sql" <<'SQL'
+          WITH items AS (
+           SELECT 'role' AS kind,rolname AS name,jsonb_build_array(rolsuper,rolinherit,rolcreaterole,rolcreatedb,rolcanlogin,rolreplication,rolconnlimit,rolbypassrls,rolconfig) AS attrs FROM pg_roles
+           UNION ALL
+           SELECT 'membership',concat(r.rolname,' -> ',m.rolname,' by ',g.rolname),jsonb_build_array(a.admin_option,a.inherit_option,a.set_option)
+           FROM pg_auth_members a JOIN pg_roles r ON r.oid=a.roleid JOIN pg_roles m ON m.oid=a.member JOIN pg_roles g ON g.oid=a.grantor
+          ) SELECT coalesce(jsonb_agg(to_jsonb(items) ORDER BY kind,name,attrs),'[]'::jsonb) FROM items;
+          SQL
+          docker exec -i "$db" psql -U postgres -d postgres -XAt -v ON_ERROR_STOP=1 < "$backup/role-check.sql" > "$backup/source-roles.json"
           supabase db dump --local --role-only -f "$backup/roles.sql" >/dev/null 2>&1 || { echo "FAIL local roles dump"; exit 1; }
           supabase db dump --local -f "$backup/schema.sql" >/dev/null 2>&1 || { echo "FAIL local schema dump"; exit 1; }
           supabase db dump --local --data-only --use-copy -x storage.buckets_vectors -x storage.vector_indexes -f "$backup/data.sql" >/dev/null 2>&1 || { echo "FAIL local data dump"; exit 1; }
@@ -83,11 +92,34 @@ jobs:
           db=supabase_db_malix-2k3a-target
           docker inspect "$db" >/dev/null
           (cd "$backup" && sha256sum --check SHA256SUMS)
+          # Local stacks use the same pinned CLI and initial roles. Require exact catalog equivalence before omitting replay of role DDL.
+          docker exec -i "$db" psql -U postgres -d postgres -XAt -v ON_ERROR_STOP=1 < "$backup/role-check.sql" > "$backup/target-roles.json"
+          python3 - "$backup" <<'PY'
+          import json,sys,pathlib,re
+          p=pathlib.Path(sys.argv[1])
+          a=json.loads((p/'source-roles.json').read_text())
+          b=json.loads((p/'target-roles.json').read_text())
+          if not a or not b or a!=b:
+              print('FAIL role catalog equivalence: missing or differing roles/memberships; no role replay permitted')
+              sys.exit(1)
+          # Only known catalog role names and a narrow GRANT grammar may appear in diagnostic output.
+          names={x['name'] for x in a if x['kind']=='role'}
+          lines=(p/'roles.sql').read_text().splitlines()
+          if len(lines)>=12:
+              # Original script had six lines before the dump, so line 18 corresponds to line 12.
+              m=re.fullmatch(r'\s*GRANT\s+("?[\w]+"?)\s+TO\s+("?[\w]+"?)(?:\s+WITH\s+(?:ADMIN|INHERIT|SET)\s+(?:OPTION|TRUE|FALSE)(?:\s*,\s*(?:ADMIN|INHERIT|SET)\s+(?:OPTION|TRUE|FALSE))*)?(?:\s+GRANTED BY\s+("?[\w]+"?))?\s*;\s*',lines[11],re.I)
+              if m:
+                  roles=[v.strip('"') for v in m.groups() if v]
+                  if all(v in names for v in roles):
+                      print('ROLE original-line candidate GRANT '+roles[0]+' TO '+roles[1]+(' GRANTED BY '+roles[2] if len(roles)>2 else ''))
+          print('PASS all source and target role attributes and membership options (including grantors) match before restore')
+          PY
           # Fixed labels only; never output raw SQL errors or data.
           {
             printf '%s\n' '\echo STAGE defaults' 'ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated;' 'ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM anon, authenticated;' 'ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon, authenticated;'
             printf '%s\n' '\echo STAGE roles'
-            cat "$backup/roles.sql"
+            # Roles are already present and catalog-verified; retain original dump, do not replay managed role DDL.
+            printf '%s\n' '-- role catalog equivalence verified'
             printf '\n%s\n' '\echo STAGE schema'
             cat "$backup/schema.sql"
             printf '\n%s\n' '\echo STAGE data' 'SET session_replication_role = replica;'
@@ -127,6 +159,9 @@ jobs:
           docker exec -i "$db" psql -U postgres -d postgres -XAt -v ON_ERROR_STOP=1 < "$GITHUB_WORKSPACE/tests/browser/schema-check-2k3a.sql" > "$backup/target-schema.json"
           cmp -s "$backup/source-schema.json" "$backup/target-schema.json" || { echo "FAIL structure or access rules differ"; exit 1; }
           echo "PASS app table structure, constraints, triggers, RLS policies and effective grants match"
+          docker exec -i "$db" psql -U postgres -d postgres -XAt -v ON_ERROR_STOP=1 < "$backup/role-check.sql" > "$backup/target-roles-after.json"
+          cmp -s "$backup/source-roles.json" "$backup/target-roles-after.json" || { echo "FAIL roles or memberships changed during restore"; exit 1; }
+          echo "PASS roles and memberships unchanged after restore"
           supabase status -o env > "$RUNNER_TEMP/malix-local.env" 2>/dev/null
           set -a
           source "$RUNNER_TEMP/malix-local.env"
