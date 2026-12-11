@@ -44,27 +44,6 @@
     renderStockChooser({viewSelector:'#leftovers',inputSelector:'#leftoverInput',marker:'data-plus-rescue-stock',title:'♻️ Vad behöver användas först?',note:'Välj Kyl, Frys eller Skafferi och därefter det du vill använda.',groupByPlace:true});
   }
 
-  function showLeftoverQuestion(recipe){
-    const view=document.querySelector('#foodLog');if(!view||!recipe)return;
-    view.querySelector('[data-leftover-question]')?.remove();
-    const panel=document.createElement('section');
-    panel.className='panel calm';panel.dataset.leftoverQuestion='1';
-    panel.innerHTML=`<p class="eyebrow">PLUS · Rädda maten</p><h3>♻️ Blev det något över av ${esc(recipe.name)}?</h3><p class="note">Om du sparar resten läggs den i Kyl, frys & skafferi. Då kan Vad finns hemma? och Rädda maten använda den senare.</p><div class="chips"><button type="button" class="primary" data-leftover-yes>Ja, spara resten</button><button type="button" class="secondary" data-leftover-no>Nej</button></div><form data-leftover-form class="record-form" hidden style="margin-top:12px"><label>Vad blev över?<input name="item" value="${esc(recipe.name)}" required></label><label>Hur mycket?<input name="amount" value="1 portion" placeholder="t.ex. 2 portioner eller 3 dl" required></label><label>Var sparar du det?<select name="place"><option>Kyl</option><option>Frys</option></select></label><button class="primary" type="submit">Spara resten</button></form><p data-leftover-status class="status" aria-live="polite"></p>`;
-    const anchor=view.querySelector('#mealSaved')?.closest('.panel')||view.querySelector('.panel');anchor?.insertAdjacentElement('beforebegin',panel);
-    const form=panel.querySelector('[data-leftover-form]'),status=panel.querySelector('[data-leftover-status]');
-    panel.querySelector('[data-leftover-yes]')?.addEventListener('click',()=>{form.hidden=false;form.querySelector('input')?.focus()});
-    panel.querySelector('[data-leftover-no]')?.addEventListener('click',()=>{form.hidden=true;status.textContent='Ingen rest sparades.'});
-    form?.addEventListener('submit',e=>{
-      e.preventDefault();const data=new FormData(form),item=String(data.get('item')||'').trim(),amount=String(data.get('amount')||'').trim(),place=String(data.get('place')||'Kyl');
-      if(!item||!amount)return;
-      if(typeof window.malixAddKitchenItem!=='function'){status.textContent='PLUS-köket kunde inte uppdateras just nu.';return}
-      window.malixAddKitchenItem(item,place,amount);
-      status.textContent=`Sparat i ${place === 'Kyl' ? 'Kylen' : 'Frysen'}: ${item} · ${amount}. Du hittar resten under Kyl, frys & skafferi och kan använda den i Rädda maten.`;
-      form.hidden=true;enhanceKitchenSearches();
-    });
-  }
-
-  document.addEventListener('malix-recipe-cooked',event=>showLeftoverQuestion(event.detail?.recipe));
   document.addEventListener('malix-smart-kitchen-updated',enhanceKitchenSearches);
   document.addEventListener('malix-plus-view-ready',enhanceKitchenSearches);
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',enhanceKitchenSearches,{once:true});else enhanceKitchenSearches();
