@@ -208,7 +208,7 @@
     const rows=result?.results||[],handledNoMatch=rows.filter(row=>row.status==='no_match'&&row.shoppingAction),genericUnresolved=rows.filter(row=>['no_match','multiple_matches','invalid_amount','incompatible_unit','insufficient_stock','skipped_unstructured'].includes(row.status)&&!row.shoppingAction),left=rows.filter(row=>row.status==='user_left_unchanged').length;
     const parts=[];
     if(result?.updated)parts.push(`Lagret uppdaterades för ${result.updated} vara${result.updated===1?'':'or'}.`);
-    if(result?.emptied)parts.push(`${result.emptied} vara${result.emptied===1?'':'or'} tog slut och lades på PLUS-listan.`);
+    if(result?.emptied)parts.push(`${result.emptied} lagerpost${result.emptied===1?'':'er'} tog slut.`);
     handledNoMatch.forEach(row=>{
       if(row.shoppingAction==='added')parts.push(`${row.item} finns inte registrerad i Kyl, frys & skafferi. ${row.item} lades på PLUS-listan.`);
       else if(row.shoppingAction==='duplicate')parts.push(`${row.item} finns inte registrerad i Kyl, frys & skafferi. ${row.item} finns redan på PLUS-listan.`);
@@ -283,17 +283,20 @@
     if(editingStorageIndex!==null&&meals[editingStorageIndex]){
       const original=meals[editingStorageIndex];
       meals[editingStorageIndex]={...original,...values,items,date:original.date};
-      try{window.malixFoodStorage.write('malix-meals',meals)}catch(e){window.malixFoodStorage.report(e,'#mealSaved');return}
-      let editKitchenResult=null;
-      try{editKitchenResult=adjustCurrentStockAfterEdit()}catch(error){console.error('Kunde inte justera lagret efter måltidsredigering:',error);editKitchenResult={updated:0,emptied:0,results:[],unavailable:true}}
-      showEditedMealStatus(values.meal,editKitchenResult);
+      // Historical corrections describe what happened; never replay a past stock debit.
+      try{window.malixFoodStorage.commit([['malix-meals',meals]])}catch(e){window.malixFoodStorage.report(e,'#mealSaved');return}
+      showEditedMealStatus(values.meal,{results:[]});
     }else{
-      const date=new Date(`${key}T12:00:00`);
-      meals.unshift({...values,items,date:date.toISOString()});
-      try{window.malixFoodStorage.write('malix-meals',meals)}catch(e){window.malixFoodStorage.report(e,'#mealSaved');return}
-      let kitchenResult=null;
-      try{kitchenResult=processNewMealKitchen(items)}catch(error){console.error('Kunde inte uppdatera lagret efter måltidssparning:',error);kitchenResult={updated:0,emptied:0,results:[],unavailable:true}}
-      showNewMealSavedStatus(kitchenResult);
+      const date=new Date(`${key}T12:00:00`),store=window.malixFoodStorage;
+      try{
+        const changes=[['malix-meals',meals]],linked=items.filter(x=>x?.source==='smart-kitchen-stock');
+        let kitchenResult={updated:0,emptied:0,results:[]};
+        if(linked.length){const stock=store.read('malix-smart-kitchen-v1');kitchenResult=window.malixStageMealStock(stock,linked);changes.push(['malix-smart-kitchen-v1',stock])}
+        meals.unshift({...values,items,date:date.toISOString(),stockEffects:kitchenResult.results});
+        store.commit(changes);
+        if(linked.length){window.malixRenderSmartKitchen?.();document.dispatchEvent(new CustomEvent('malix-smart-kitchen-updated'))}
+        showNewMealSavedStatus(kitchenResult);
+      }catch(e){store.report(e,'#mealSaved');return}
     }
     form.reset();selected.length=0;stopEditing();renderSelected();renderGroups();renderActiveDate();window.renderMeals();document.dispatchEvent(new CustomEvent('malix-day-changed'));
   },true);
