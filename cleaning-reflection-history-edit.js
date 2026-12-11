@@ -54,11 +54,16 @@
 
   function buildHistoryModel(state) {
     const roomDates = new Map();
+    const unmarkedDates = new Map();
     const dailyDates = new Map();
     const ambiguousDates = new Map();
 
     Object.keys(state.done || {}).forEach(key => {
       completionEntriesForDay(state, key).forEach(entry => {
+        if(entry.type!=='ambiguous' && !entry.marked){
+          if(!unmarkedDates.has(key))unmarkedDates.set(key,[]);
+          unmarkedDates.get(key).push(entry);return;
+        }
         if (entry.type === 'task') {
           if (!roomDates.has(entry.room)) roomDates.set(entry.room, new Map());
           const dates = roomDates.get(entry.room);
@@ -123,6 +128,7 @@
       outsideSchedule,
       historicalRooms,
       daily:recentMap(dailyDates),
+      unmarked:recentMap(unmarkedDates),
       ambiguous:recentMap(ambiguousDates),
       legacy,
       reflections
@@ -131,6 +137,7 @@
 
   // Bind controls to the exact raw snapshot and DOM instance, not inferred names.
   const correctionTokens = new WeakMap();
+  const verifiedOwner = () => window.malixAccountDataReady?.()===true ? localStorage.getItem('malixLocalOwnerV1') : null;
   function markHtml(entry,date) {
     const label=entry.task??entry.text;
     const action=entry.marked?'Ångra markering':'Återställ markering';
@@ -139,7 +146,7 @@
   }
   function bindCorrections(history,source) {
     for(const button of history.querySelectorAll('[data-history-correct]')) {
-      if(!correctionTokens.has(button)) correctionTokens.set(button,source);
+      if(!correctionTokens.has(button)) correctionTokens.set(button,{source,owner:verifiedOwner()});
     }
   }
   function roomHistoryHtml(item, weekdays = [], view) {
@@ -186,10 +193,12 @@
 
   function renderHistoryMvp(force = false) {
     const history = document.querySelector('#cleanHistory');
-    if (!history || (!force && ['1','error'].includes(history.dataset.cleanHistoryMvp))) return;
+    if (!history || (!force && ['1','error'].includes(history.dataset.cleanHistoryMvp) && viewState(history).owner===verifiedOwner())) return;
     const state = load();
     const model = buildHistoryModel(state);
     const view = viewState(history);
+    const owner=verifiedOwner();
+    if(view.owner!==owner){view.limits.clear();view.otherOpen=false;view.owner=owner;}
     const todayRoom = todayRoomName(state);
     const todayItem = todayRoom
       ? model.currentSchedule.find(item => item.room === todayRoom) || null
@@ -207,6 +216,7 @@
       roomGroupHtml('Historiska rum', model.historicalRooms, false, view),
       datedListHtml('Dagens egna', model.daily, markHtml, 'data-clean-daily-history', view, 'daily'),
       datedListHtml('Osäkra äldre registreringar', model.ambiguous, raw => `<li><strong>Äldre registrering – kan inte delas upp säkert:</strong> ${esc(raw)}</li>`, 'data-clean-ambiguous-history', view, 'ambiguous'),
+      model.unmarked.length ? `<details data-clean-unmarked-history ${history.querySelector('[data-clean-unmarked-history]')?.open?'open':''}><summary>Visa avmarkerade uppgifter</summary><p class="note">Dessa räknas inte som genomförda.</p>${pageHtml(view,'unmarked',model.unmarked,item=>`<article class="recipe-card" data-history-date="${esc(item.date)}" tabindex="-1"><strong>${esc(item.date)}</strong><ul>${item.entries.map(entry=>markHtml({...entry,task:(entry.room||'Dagens egna')+' – '+(entry.task??entry.text)},item.date)).join('')}</ul></article>`)}</details>` : '',
       model.legacy.length ? `<section data-clean-legacy-history style="margin-top:18px"><h3>Äldre registreringar</h3><p class="note">Dessa visas separat och har inte slagits ihop med övrig historik.</p><div class="recipe-grid">${pageHtml(view,'legacy',model.legacy,item => `<article class="recipe-card" data-history-date="${esc(item.date)}" tabindex="-1"><strong>${esc(item.date)}</strong><ul>${item.entries.map(legacyEntryHtml).join('')}</ul></article>`)}</div></section>` : '',
       model.reflections.length ? `<section data-clean-reflection-history style="margin-top:18px"><h3>Städreflektioner</h3><div class="recipe-grid">${pageHtml(view,'reflections',model.reflections,item => `<article class="recipe-card" data-history-date="${esc(item.date)}" tabindex="-1" data-clean-reflection-date="${esc(item.date)}"><strong>${esc(item.date)}</strong><div data-clean-reflection-body>${reflectionHistoryHtml(item.reflection)}</div></article>`)}</div></section>` : ''
     ].filter(Boolean);
@@ -332,6 +342,7 @@
     if (!history || button.disabled) return;
     if (window.malixAccountDataReady?.() !== true) return;
     const view = viewState(history), key = page.dataset.historyPage;
+    if(!view.owner||view.owner!==verifiedOwner())return;
     const previous = limitFor(view,key);
     const model = buildHistoryModel(load());
     let items, render;
@@ -345,7 +356,7 @@
       if (!Array.isArray(items)) return;
       render=item=>key==='reflections'
         ? `<article class="recipe-card" data-history-date="${esc(item.date)}" tabindex="-1" data-clean-reflection-date="${esc(item.date)}"><strong>${esc(item.date)}</strong><div data-clean-reflection-body>${reflectionHistoryHtml(item.reflection)}</div></article>`
-        : `<article class="recipe-card" data-history-date="${esc(item.date)}" tabindex="-1"><strong>${esc(item.date)}</strong><ul>${item.entries.map(entry=>key==='daily'?markHtml(entry,item.date):key==='legacy'?legacyEntryHtml(entry):key==='ambiguous'?`<li><strong>Äldre registrering – kan inte delas upp säkert:</strong> ${esc(entry)}</li>`:`<li>${esc(entry)}</li>`).join('')}</ul></article>`;
+        : `<article class="recipe-card" data-history-date="${esc(item.date)}" tabindex="-1"><strong>${esc(item.date)}</strong><ul>${item.entries.map(entry=>key==='unmarked'?markHtml({...entry,task:(entry.room||'Dagens egna')+' – '+(entry.task??entry.text)},item.date):key==='daily'?markHtml(entry,item.date):key==='legacy'?legacyEntryHtml(entry):key==='ambiguous'?`<li><strong>Äldre registrering – kan inte delas upp säkert:</strong> ${esc(entry)}</li>`:`<li>${esc(entry)}</li>`).join('')}</ul></article>`;
     }
     const host=page.querySelector('[data-history-items]');
     const existing=[...host.children].map(el=>el.dataset.historyDate);
@@ -379,7 +390,8 @@
       if(window.malixAccountDataReady?.(true)!==true)throw Error('Kontot eller synkningen är inte redo. Försök igen.');
       if(history.querySelector('[data-clean-history-edit-form],[data-clean-history-simple-editor]'))throw Error('Avsluta den öppna reflektionen först.');
       const api=window.malixCleaningData;
-      if(!correctionTokens.has(button)||api.raw()!==correctionTokens.get(button))throw Error('Historiken har ändrats. Öppna den igen innan du ändrar.');
+      const token=correctionTokens.get(button);
+      if(!token?.owner||token.owner!==verifiedOwner()||api.raw()!==token.source)throw Error('Historiken har ändrats. Öppna den igen innan du ändrar.');
       const state=load(), entries=state.done?.[date];
       const entry=completionEntriesForDay(state,date).find(x=>x.type!=='ambiguous'&&x.id===id);
       if(!validHistoryDate(date)||!own(entries,id)||entries[id]!==expected||!entry)throw Error('Registreringen kan inte identifieras säkert.');
@@ -387,7 +399,7 @@
       save(state);
       renderHistoryMvp(true); enhanceHistory();
       const next=[...history.querySelectorAll('[data-history-correct]')].find(b=>b.dataset.historyCorrect===id&&b.closest('[data-history-date]')?.dataset.historyDate===date);
-      if(next){next.focus();next.parentElement.querySelector('[data-correction-status]').textContent='Markeringen är sparad.';}
+      if(next){if(!expected){next.closest('[data-clean-other-history]')?.setAttribute('open','');}else{next.closest('[data-clean-other-history]')?.setAttribute('open','');next.closest('[data-clean-unmarked-history]')?.setAttribute('open','');}next.focus();next.parentElement.querySelector('[data-correction-status]').textContent='Markeringen är sparad.';}else{const summary=history.querySelector('[data-clean-unmarked-history] summary');if(summary){summary.closest('[data-clean-other-history]')?.setAttribute('open','');summary.focus();}}
     } catch(error) {
       if(status)status.textContent=error?.message||'Markeringen kunde inte sparas.';
     }
