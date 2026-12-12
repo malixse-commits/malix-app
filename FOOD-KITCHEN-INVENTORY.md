@@ -56,3 +56,7 @@ Reviewer approval received for 2f243958c8596a5d02788378f30a311d34de9d2b, run 488
 ## 3A.3 – Godkänd utvecklingsetapp
 
 Reviewer approval: d83dc4dee8d532a40845ee077c1aac81ba67ae19, run 48861932225. Rest lifecycle run 48857144629, remaining safety run 48860196373, ordinary adjustments run 48861183844. Approved for tested scenarios only. Same-origin stale draft remained while account readiness temporarily blocked saving; test after readiness returns, truly overlapping writes and actual interrupted writes remain release-gate requirements. Simulated journal recovery is not a real crash test. Independent production backup remains required. 3B authorized; no publication.
+
+## 3D – kvarstående receptmatchning (granskarens uppdrag)
+
+Receptförslagens äldre `recipeScore`/`matches` i smart-kitchen.js och övriga förslagsvyer ska granskas och ersättas med typ-, identitets- och mängdmedveten matchning inom 3D. Namnlikhet eller en restpost får inte räknas som tillgänglig råvara. Hantera osäkra mängder och flera förvaringsplatser utan gissningar. Detta är inte godkänt inom 3B. Faktisk 3B-körning 48941774174 på 2f524f7a8181c6d1ed58db0f30fce3eac6fc185a: fem praktiska testgrupper passerade; tillägg av synlig varutyp testas separat.
