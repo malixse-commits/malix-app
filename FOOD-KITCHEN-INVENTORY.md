@@ -60,3 +60,7 @@ Reviewer approval: d83dc4dee8d532a40845ee077c1aac81ba67ae19, run 48861932225. Re
 ## 3D – kvarstående receptmatchning (granskarens uppdrag)
 
 Receptförslagens äldre `recipeScore`/`matches` i smart-kitchen.js och övriga förslagsvyer ska granskas och ersättas med typ-, identitets- och mängdmedveten matchning inom 3D. Namnlikhet eller en restpost får inte räknas som tillgänglig råvara. Hantera osäkra mängder och flera förvaringsplatser utan gissningar. Detta är inte godkänt inom 3B. Faktisk 3B-körning 48941774174 på 2f524f7a8181c6d1ed58db0f30fce3eac6fc185a: fem praktiska testgrupper passerade; tillägg av synlig varutyp testas separat.
+
+## 3B – Godkänd utvecklingsetapp
+
+Granskaren godkände fe1635b35414a660568ef0705e6481a468b5a3d6 efter körningarna 48941774174 och 48942164293 (fem grundgrupper och fyra kompletterande kontroller). Receptförslag i Rädda maten/Vad finns hemma kvarstår i 3D. 3A:s publiceringsvillkor och krav på oberoende produktionsbackup kvarstår. 3C avser förråd, påfyllning, förflyttning och medveten korrigering. GRATIS-listan är fortsatt separat från PLUS-lagret; avprickning ensam är inte ett bekräftat lagerinköp.
