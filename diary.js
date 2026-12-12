@@ -88,7 +88,7 @@
     const saved=document.querySelector('#mealSaved');if(saved)saved.textContent=duplicate?`${recipeName} finns redan i ${mealType.toLowerCase()} för den här dagen.`:`${recipeName} lades till i ${mealType.toLowerCase()} ✓`;
     if(typeof show==='function')show('foodLog');
   };
-  const kitchenNorm=s=>String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();
+  const kitchenNorm=s=>window.malixKitchenIdentityName(s);
   const kitchenResult=()=>({updated:0,emptied:0,results:[]});
   function mergeKitchenResult(target,part){
     target.updated+=Number(part?.updated||0);
@@ -107,23 +107,20 @@
     const stage=(item,quantity)=>{
       const parsed=window.malixParseStrictKitchenAmount(quantity),available=window.malixParseStrictKitchenAmount(item.amount);
       if(!parsed||!available||parsed.group!==available.group){pushKitchenResult(result,item.item,'invalid_amount');return}
-      if(parsed.base>available.base){
+      if(parsed.ticks>available.ticks){
         if(confirm('Lagret visar '+item.amount+' '+item.item+'. Vill du markera just den lagerposten som förbrukad?'))mergeKitchenResult(result,window.malixStageMealEmpty(stock,item.id));
         else pushKitchenResult(result,item.item,'user_left_unchanged');
         return;
       }
       mergeKitchenResult(result,window.malixStageKitchenDeduction(stock,item.id,quantity,item.amount));
     };
-    const variants={musli:['glutenfri müsli'],havregryn:['glutenfria havregryn'],filmjolk:['laktosfri filmjölk'],yoghurt:['laktosfri yoghurt'],kvarg:['laktosfri kvarg'],gradfil:['laktosfri gräddfil'],gradde:['laktosfri grädde'],mjolk:['laktosfri mjölk'],farskost:['laktosfri färskost'],'riven ost':['laktosfri riven ost']};
     for(const entry of items){
       if(entry?.source==='smart-kitchen-stock'||entry?.kind==='manual')continue;
       if(!(entry?.kind==='structured'&&entry.source==='food-bank')&&entry?.kind!=='semi-structured')continue;
-      const name=String(entry.originalFood||'').trim(),quantity=entry.kind==='structured'?entry.amount+' '+entry.unit:entry.rawQuantity;
+      const name=String(entry.displayFood||entry.originalFood||'').trim(),quantity=entry.kind==='structured'?entry.amount+' '+entry.unit:entry.rawQuantity;
       if(!name||!window.malixParseStrictKitchenAmount(quantity)){pushKitchenResult(result,name,'invalid_amount');continue}
-      const names=new Set([name,entry.displayFood,...(entry.kind==='structured'?(variants[kitchenNorm(name)]||[]):[])].filter(Boolean).map(kitchenNorm));
-      const candidates=stock.stock.filter(x=>x.kind!=='leftover'&&names.has(kitchenNorm(x.item)));
-      if(candidates.length===1){stage(candidates[0],quantity);continue}
-      if(candidates.length>1){pushKitchenResult(result,name,'multiple_matches');continue}
+      const candidates=window.malixKitchenCandidates(stock,name,{ingredientId:entry.ingredientId});
+      if(candidates.length){const chosen=window.malixChooseKitchenCandidate(candidates,name);if(chosen)stage(chosen,quantity);else pushKitchenResult(result,name,'user_left_unchanged');continue}
       const key=kitchenNorm(name);
       // A cooked dish or a previously consumed linked row must not become an automatic shopping entry.
       if(items.some(x=>x.source==='smart-kitchen-stock'&&kitchenNorm(x.originalFood)===key)){pushKitchenResult(result,name,'user_left_unchanged');continue}
