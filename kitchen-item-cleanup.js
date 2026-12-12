@@ -19,8 +19,8 @@
     let state;try{state=store.read(KEY)}catch{return}
     const {stock,shopping}=state;
     let changed=false;
-    stock.forEach(x=>{const clean=cleanName(x.item);if(clean&&clean!==x.item){x.item=clean;changed=true}});
-    shopping.forEach(x=>{const clean=cleanName(x.item);if(clean&&clean!==x.item){x.item=clean;changed=true}});
+    stock.forEach(x=>{if(x.kind||x.ingredientId||x.recipeId||x.identityVersion)return;const clean=cleanName(x.item);if(clean&&clean!==x.item){x.item=clean;changed=true}});
+    shopping.forEach(x=>{if(x.kind||x.ingredientId||x.recipeId||x.identityVersion)return;const clean=cleanName(x.item);if(clean&&clean!==x.item){x.item=clean;changed=true}});
     if(!changed||!store.current(store.token(state)))return;
     busy=true;
     try{store.write(KEY,state);window.malixRenderSmartKitchen?.()}catch(error){console.warn('Automatisk köksrensning kunde inte sparas.',error)}finally{busy=false}
