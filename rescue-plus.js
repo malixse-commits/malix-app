@@ -30,7 +30,7 @@
       box.querySelectorAll('[data-stock-place]').forEach(button=>button.addEventListener('click',()=>{
         const place=button.dataset.stockPlace;
         const matches=items.filter(x=>String(x.place||'').toLocaleLowerCase('sv-SE')===place.toLocaleLowerCase('sv-SE'));
-        result.innerHTML=matches.length?`<div class="chips" style="margin-top:12px">${matches.map(x=>`<button type="button" class="secondary" data-stock-choice="${esc(x.item)}">${esc(x.item)} <small>${esc(x.amount||'')}</small></button>`).join('')}</div>`:`<p class="empty" style="margin-top:12px">Inget registrerat i ${place.toLocaleLowerCase('sv-SE')}.</p>`;
+        result.innerHTML=matches.length?`<div class="chips" style="margin-top:12px">${matches.map(x=>`<button type="button" class="secondary" data-stock-choice="${esc(x.item)}">${esc(x.item)} <small>${esc(window.malixKitchenKindLabel(x))} · ${esc(x.amount||'')}</small></button>`).join('')}</div>`:`<p class="empty" style="margin-top:12px">Inget registrerat i ${place.toLocaleLowerCase('sv-SE')}.</p>`;
         result.querySelectorAll('[data-stock-choice]').forEach(b=>b.addEventListener('click',()=>appendChoice(input,b.dataset.stockChoice)));
       }));
       return;
