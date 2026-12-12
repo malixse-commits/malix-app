@@ -252,10 +252,11 @@
       if(portions>0){const chosen=window.prompt('Var sparar du resterna? Kyl eller Frys.','Kyl');if(chosen===null)return;place=({kyl:'Kyl',frys:'Frys'})[norm(chosen)];if(!place)throw Error('Välj Kyl eller Frys.')}
       const result=kitchenEnvelope(),now=new Date(),operationId=crypto.randomUUID();
       for(const entry of recipeKitchenItems(recipe)){
-        const candidates=stock.stock.filter(x=>x.kind!=='leftover'&&norm(x.item)===norm(entry.food));
-        if(candidates.length!==1){pushKitchenResult(result,entry.food,candidates.length?'multiple_matches':'no_match');continue}
-        const item=candidates[0],current=window.malixParseStrictKitchenAmount(item.amount),needed=window.malixParseStrictKitchenAmount(entry.quantity);
-        if(!current||!needed||current.group!==needed.group||current.base<needed.base){pushKitchenResult(result,entry.food,'invalid_amount');continue}
+        const candidates=window.malixKitchenCandidates(stock,entry.food,{ingredientId:entry.ingredientId,recipe:true});
+        const item=window.malixChooseKitchenCandidate(candidates,entry.food);
+        if(!item){pushKitchenResult(result,entry.food,candidates.length?'user_left_unchanged':'no_match');continue}
+        const current=window.malixParseStrictKitchenAmount(item.amount),needed=window.malixParseStrictKitchenAmount(entry.quantity);
+        if(!current||!needed||current.group!==needed.group||current.ticks<needed.ticks){pushKitchenResult(result,entry.food,'invalid_amount');continue}
         if(!window.confirm('Dra av '+entry.quantity+' '+item.item+' från '+item.place+'?')){pushKitchenResult(result,entry.food,'user_left_unchanged');continue}
         mergeKitchenResult(result,window.malixStageKitchenDeduction(stock,item.id,entry.quantity,item.amount));
       }
