@@ -52,3 +52,7 @@ Se [FOOD-KITCHEN-DESIGN.md](FOOD-KITCHEN-DESIGN.md), appägarens och granskarens
 ## 3A.2 – Slutgodkänt
 
 Reviewer approval received for 2f243958c8596a5d02788378f30a311d34de9d2b, run 48850866367 job 150215599212, eight PASS groups. Earlier 3A.2 run 48847505172 passed 31 checks; 3A.2a run 48848774673 passed free list, PLUS purchase/addition and quota UI before recipe visibility failure; 3A.2b run 48850109999 passed individual stock metadata and visible/stale recipe editor before wrong lock view timeout. 3A.2c passed remaining shared lock, actual reflection save, time lock, quota, stale controls, strict-ready cleanup, real account switch and controlled owner transition. Local databases stopped. No publication; independent production backup remains required. 3A.3 authorized for coordinated meal/cooked/stock persistence and leftovers.
+
+## 3A.3 – Godkänd utvecklingsetapp
+
+Reviewer approval: d83dc4dee8d532a40845ee077c1aac81ba67ae19, run 48861932225. Rest lifecycle run 48857144629, remaining safety run 48860196373, ordinary adjustments run 48861183844. Approved for tested scenarios only. Same-origin stale draft remained while account readiness temporarily blocked saving; test after readiness returns, truly overlapping writes and actual interrupted writes remain release-gate requirements. Simulated journal recovery is not a real crash test. Independent production backup remains required. 3B authorized; no publication.
