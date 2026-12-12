@@ -1,0 +1,72 @@
+name: Food stock 3C
+on:
+  push:
+    branches: [food-kitchen-review]
+    paths:
+      - '.github/workflows/food-stock-3c.yml'
+      - 'tests/browser/food-stock-3c.cjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: malix-food-stock-3c
+  cancel-in-progress: false
+jobs:
+  browser:
+    if: github.event.repository.private == false && github.ref == 'refs/heads/food-kitchen-review'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check modified module syntax
+        run: for f in app.js diary.js smart-kitchen.js calm-navigation.js user-recipes.js food-day-lock.js meal-stock-bridge.js kitchen-item-cleanup.js my-day-summary.js cloud-sync.js meal-log-polish.js rescue-plus.js; do node --check "$f"; done
+      - name: Install test dependencies
+        run: |
+          node --version
+          docker --version
+          npm install --prefix "$RUNNER_TEMP/malix-tools" --no-audit --no-fund --save-exact supabase@2.122.0 @playwright/test@1.56.1
+          echo "$RUNNER_TEMP/malix-tools/node_modules/.bin" >> "$GITHUB_PATH"
+          echo "MALIX_TEST_TOOLS=$RUNNER_TEMP/malix-tools" >> "$GITHUB_ENV"
+      - name: Prepare local Supabase with repository schema
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/malix-local-db"
+          cd "$RUNNER_TEMP/malix-local-db"
+          supabase --version
+          supabase init --help
+          supabase init
+          supabase migration new --help
+          supabase migration new malix_test_baseline
+          cp "$GITHUB_WORKSPACE/supabase-schema.sql" supabase/migrations/*_malix_test_baseline.sql
+          supabase start --help
+          supabase start
+          supabase status --help
+          supabase status -o env > "$RUNNER_TEMP/malix-local.env"
+          # This file contains local-only credentials, never print or upload it.
+          chmod 600 "$RUNNER_TEMP/malix-local.env"
+      - name: Install Chromium and fetch app SDK
+        run: |
+          playwright install --with-deps chromium
+          curl --fail --silent --show-error --location --max-time 60 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2' -o "$RUNNER_TEMP/malix-supabase.js"
+      - name: Real browser and local database tests
+        env:
+          TZ: Europe/Stockholm
+        run: |
+          set -euo pipefail
+          set -a
+          source "$RUNNER_TEMP/malix-local.env"
+          set +a
+          export MALIX_TEST_SDK="$RUNNER_TEMP/malix-supabase.js"
+          node tests/browser/food-stock-3c.cjs
+      - name: Stop temporary local database
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/malix-local-db/supabase/config.toml" ] && command -v supabase >/dev/null; then
+            cd "$RUNNER_TEMP/malix-local-db"
+            supabase stop --help
+            supabase stop --no-backup
+          fi
+          rm -f "$RUNNER_TEMP/malix-local.env" "$RUNNER_TEMP/malix-supabase.js"
