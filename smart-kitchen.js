@@ -192,7 +192,16 @@
       if(typeof entry==='object'&&entry?.ingredientId){
         const found=window.MalixIngredientCatalog?.getById?.(entry.ingredientId);
         food=found?.name||'';ingredientId=found?.id||'';
-        if(food)amount=parseAmount(String(entry.amount)+' '+entry.unit);
+        if(food){
+          amount=parseAmount(String(entry.amount)+' '+entry.unit);
+          // Imported catalog rows may have an exact raw quantity but no structured amount.
+          // Only recover it when both fields are absent and the raw name exactly matches
+          // this catalog identity. Never override inconsistent or invalid structured values.
+          if(entry.amount==null&&entry.unit==null){
+            const m=raw.trim().match(/^(\d+(?:[.,]\d+)?)\s*(kg|g|l|dl|ml|tsk|msk|st|styck|stycken|skiva|skivor|bit|bitar|portion|portioner)\s+(.+)$/i);
+            if(m&&identityName(m[3])===identityName(food))amount=parseAmount(m[1]+' '+m[2]);
+          }
+        }
       }else{
         const m=raw.trim().match(/^(\d+(?:[.,]\d+)?)\s*(kg|g|l|dl|ml|tsk|msk|st|styck|stycken|skiva|skivor|bit|bitar|portion|portioner)\s+(.+)$/i);
         if(m){food=m[3].trim();amount=parseAmount(m[1]+' '+m[2])}
