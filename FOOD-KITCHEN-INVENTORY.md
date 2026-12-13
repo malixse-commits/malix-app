@@ -75,3 +75,6 @@ Granskaren godkände 756f0811d0f718af87c94e296e03850ad198124c efter körningarna
 
 ## 3E – Godkänd utvecklingsetapp
 Granskaren godkände ad78a635f76e560eaa13561c547a660a087d4819 efter körningarna 49135169097, 49135912734, 49138171447 och 49138751567. Strukturkontroll: 173 recept, 151 med kvarstående brister, 22 utan flaggade brister, 44 förändrade, 134 ursprungsversioner (129 med brister), 0 angiven aktiv tid. Övriga 39 granskades i tillgänglig version. Ingen individuell provlagning eller allergigaranti. 3F påbörjas: frivillig personlig planering, skild från historik och lager; endast bekräftade inköp. Ingen publicering; tidigare säkerhets- och backupkrav kvarstår.
+
+## 3F – Godkänd utvecklingsetapp
+Granskaren godkände d3e39018ee4c89415dff1b856d6bb421754cb545 efter körningarna 49140535825, 49142656925 (två grupper) och 49143206819. Verifierat i testade format: 775 ml mjölk och 150 ml laktosfri mjölk, planering utan lager- eller historikpåverkan, kontoskydd. Inte alla tänkbara motstridiga receptuppgifter. 3G påbörjas: historik och frivillig reflektion. Samlad regressionstestning och säkerhetskopieringskrav kvarstår; ingen publicering.
