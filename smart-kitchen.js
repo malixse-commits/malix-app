@@ -279,7 +279,7 @@
     for(const [id,g] of groups){const part=window.malixStageKitchenDeduction(st,id,decimal(g.ticks)+' '+unit[g.group],g.expected??null);result.updated+=part.updated;result.emptied+=part.emptied;result.results.push(...part.results)}
     return result;
   };
-  window.malixRenderSmartKitchen=()=>{if(!document.querySelector('main > #smartKitchen'))renderView();else renderData()};
+  window.malixRenderSmartKitchen=()=>{if(!document.querySelector('main > #smartKitchen'))renderView();else renderData();document.querySelector('#recipeDetail [data-recipe-cooked-actions]')?.refreshKitchenAvailability?.()};
   window.malixKitchenHasStock=food=>{try{return load().stock.some(x=>identityName(x.item)===identityName(food))}catch{return false}};
   window.malixGetKitchenStock=()=>{try{return load().stock.map(x=>({...x}))}catch{return []}};
   window.malixAddKitchenItem=(item,place='Kyl',amount='1 portion',metadata={})=>{const st=load();addStock(st,item,place,amount,metadata);save(st);renderData();return true};
