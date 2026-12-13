@@ -64,3 +64,7 @@ Receptförslagens äldre `recipeScore`/`matches` i smart-kitchen.js och övriga 
 ## 3B – Godkänd utvecklingsetapp
 
 Granskaren godkände fe1635b35414a660568ef0705e6481a468b5a3d6 efter körningarna 48941774174 och 48942164293 (fem grundgrupper och fyra kompletterande kontroller). Receptförslag i Rädda maten/Vad finns hemma kvarstår i 3D. 3A:s publiceringsvillkor och krav på oberoende produktionsbackup kvarstår. 3C avser förråd, påfyllning, förflyttning och medveten korrigering. GRATIS-listan är fortsatt separat från PLUS-lagret; avprickning ensam är inte ett bekräftat lagerinköp.
+
+## 3C – Godkänd utvecklingsetapp
+
+Granskaren godkände b9755b1ed9117c12626895d52d90abe21a3070f1 efter körningarna 48943443797 och 48944725072. Fem grundgrupper och tre kompletterande formulärgrupper godkända. 3D påbörjas på food-kitchen-review. Inga publiceringsbeslut. Tidigare säkerhetskontroller och oberoende produktionsbackup kvarstår.
