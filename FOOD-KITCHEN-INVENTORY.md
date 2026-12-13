@@ -68,3 +68,7 @@ Granskaren godkände fe1635b35414a660568ef0705e6481a468b5a3d6 efter körningarna
 ## 3C – Godkänd utvecklingsetapp
 
 Granskaren godkände b9755b1ed9117c12626895d52d90abe21a3070f1 efter körningarna 48943443797 och 48944725072. Fem grundgrupper och tre kompletterande formulärgrupper godkända. 3D påbörjas på food-kitchen-review. Inga publiceringsbeslut. Tidigare säkerhetskontroller och oberoende produktionsbackup kvarstår.
+
+## 3D – Godkänd utvecklingsetapp
+
+Granskaren godkände 756f0811d0f718af87c94e296e03850ad198124c efter körningarna 49073703130, 49084822505 och 49086114383. Godkännandet gäller verifierade funktioner, inte allergisäkerhet eller publicering. Tidigare publiceringskontroller och oberoende produktionsbackup kvarstår. 3E påbörjas på food-kitchen-review med receptkvalitet och frivillig matinspiration utan kalorimål, viktmål eller matbetyg. Ingen betald AI.
