@@ -56,9 +56,11 @@
     const rows=read(),token=store.token(rows),dates=weekDates(),stock=store.read(KITCHEN),stockToken=store.token(stock);
     const selected=rows.filter(x=>dates.includes(x.date)&&x.kind==='recipe'),plans=[],unresolved=[];
     for(const x of selected){const recipe=resolve(x.recipeId);if(!recipe||!Number.isSafeInteger(x.servings)||x.servings<=0||!Number.isSafeInteger(recipe.servings)||recipe.servings<=0){unresolved.push(x.name);continue}plans.push({recipe,servings:x.servings})}
+    const recipeToken=store.capture('malix-user-recipes-v1'),prefToken=store.capture('malix-food-preferences-v1');
+    const recipeSignature=JSON.stringify(selected.map(x=>resolve(x.recipeId)||null));
     const result=window.malixAssessPlannedRecipes(plans,stock.stock);
     preview.innerHTML='<h3>Beräknat behov för veckans planerade recept</h3><p>Inga mängder reserveras eller dras från förrådet.</p>'+result.map(x=>'<p>'+esc(x.food+' · '+(x.missingQuantity?'Saknas '+x.missingQuantity:x.status==='enough'?'Finns hemma':'Mängd eller identitet okänd'))+'</p>').join('')+(unresolved.length?'<p>Kan inte beräknas: '+esc(unresolved.join(', '))+'</p>':'')+'<p>Egna maträttsnamn och rester beräknas inte som råvaror.</p>';
-    if(result.some(x=>x.missingQuantity)){const b=document.createElement('button');b.type='button';b.className='primary';b.textContent='Lägg beräknat behov på PLUS-listan';b.dataset.weekTransfer='1';b.onclick=()=>{try{const guard=()=>{store.requireCurrent(token);store.requireCurrent(stockToken)};const n=window.malixAddPlannedMissingToPlusShopping(plans,guard);setStatus(n?'Inköpslistan är uppdaterad.':'Inga nya inköpsposter.');calculate()}catch(e){setStatus(e.message)}};preview.append(b)}
+    if(result.some(x=>x.missingQuantity)){const b=document.createElement('button');b.type='button';b.className='primary';b.textContent='Lägg beräknat behov på PLUS-listan';b.dataset.weekTransfer='1';b.onclick=()=>{try{const guard=()=>{if(!b.isConnected||!plus()||JSON.stringify(weekDates())!==JSON.stringify(dates))throw Error('Beräkningen är inte längre aktuell. Beräkna igen.');store.requireCurrent(token);store.requireCurrent(stockToken);store.requireCurrent(recipeToken);store.requireCurrent(prefToken);if(JSON.stringify(selected.map(x=>resolve(x.recipeId)||null))!==recipeSignature)throw Error('Receptet har ändrats. Beräkna igen.');};const n=window.malixAddPlannedMissingToPlusShopping(plans,guard);setStatus(n?'Inköpslistan är uppdaterad.':'Inga nya inköpsposter.');calculate()}catch(e){setStatus(e.message)}};preview.append(b)}
   }
   function init(){
     view=document.querySelector('#weekPlan');if(!view||view.dataset.smartWeek==='1')return;panel=view.querySelector('.panel');if(!panel)return;view.dataset.smartWeek='1';view.querySelector('h2').textContent='Min veckomat';view.querySelector('p').textContent='Planera en måltid, flera dagar eller ingenting alls. Du får ändra dig.';
@@ -70,7 +72,7 @@
       if(b.dataset.weekAdd){edit(b.dataset.weekAdd);return}
       if(b.dataset.weekEdit||b.dataset.weekDelete||b.dataset.weekOpen){store.requireCurrent(renderToken);const rows=read(),x=rows.find(x=>x.id===(b.dataset.weekEdit||b.dataset.weekDelete||b.dataset.weekOpen));if(!x)throw Error('Planeringen har ändrats.');if(b.dataset.weekEdit)edit(x.date,x.id);else if(b.dataset.weekOpen)window.openRecipe?.(x.recipeId);else if(confirm('Ta bort den planerade måltiden?')){store.requireCurrent(renderToken);save(rows.filter(r=>r.id!==x.id),renderToken);render();setStatus('Planeringen är ändrad.')} }
     }catch(e){setStatus(e.message)}});
-    for(const event of ['malix-account-data-ready','malix-cloud-updated','malix-entitlement-changed','malix-week-plan-changed','malix-smart-kitchen-updated','malix-food-preferences-changed'])document.addEventListener(event,()=>{if(!ready())editor.replaceChildren();render()});
+    for(const event of ['malix-account-data-ready','malix-cloud-updated','malix-entitlement-changed','malix-week-plan-changed','malix-smart-kitchen-updated','malix-food-preferences-changed','malix-user-recipes-updated'])document.addEventListener(event,()=>{if(!ready())editor.replaceChildren();render()});
     render();
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
