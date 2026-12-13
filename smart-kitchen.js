@@ -213,15 +213,25 @@
   function combinedRecipeNeeds(recipe,servings){return combineRecipeRows(recipeNeeds(recipe,servings))}
   function combineRecipeRows(needs){
     const groups=new Map(),unknown=[];
+    // Exact names and compatible dimensions only. A missing catalog ID can
+    // join a single explicit identity, never choose between conflicting IDs.
     for(const need of needs){
       if(need.ticks===null){unknown.push(need);continue}
-      const key=JSON.stringify([identityName(need.food),need.ingredientId||'',need.group]);
-      const old=groups.get(key);
-      if(!old){groups.set(key,{...need});continue}
-      if(old.ticks===null||!Number.isSafeInteger(old.ticks+need.ticks)){old.ticks=null;old.quantity=null;continue}
-      old.ticks+=need.ticks;old.quantity=decimal(old.ticks)+' '+baseUnit[old.group];
+      const key=JSON.stringify([identityName(need.food),need.group]);
+      if(!groups.has(key))groups.set(key,[]);
+      groups.get(key).push(need);
     }
-    return [...groups.values(),...unknown];
+    const combined=[];
+    for(const list of groups.values()){
+      const ids=new Set(list.map(x=>x.ingredientId).filter(Boolean));
+      if(ids.size>1){combined.push({...list[0],ticks:null,quantity:null,ingredientId:'',raw:list.map(x=>x.raw).join(' / ')});continue}
+      const row={...list[0],ingredientId:[...ids][0]||''};
+      const total=list.reduce((n,x)=>n+BigInt(x.ticks),0n);
+      row.ticks=total<=BigInt(Number.MAX_SAFE_INTEGER)?Number(total):null;
+      row.quantity=row.ticks===null?null:decimal(row.ticks)+' '+baseUnit[row.group];
+      combined.push(row);
+    }
+    return [...combined,...unknown];
   }
   function assessRecipe(recipe,stock,servings=recipe?.servings){return assessNeeds(combinedRecipeNeeds(recipe,servings),stock)}
   function assessNeeds(needs,stock){
