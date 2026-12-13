@@ -50,38 +50,44 @@
     return value;
   }
 
-  function card(recipe){
-    const budget=recipe.budget==='low'?'💰 Billigt':'💰💰 Mellan';
-    return `<article class="recipe-card"><div class="meta"><span class="badge">${recipe.emoji||'🍲'}</span><span class="badge">⏱️ ${recipe.time} min</span><span class="badge">${budget}</span></div><h3>${recipe.name}</h3><p>${recipe.tip||''}</p><button type="button" class="primary" data-finder-open="${recipe.id}">Öppna recept</button></article>`;
+  const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  let mode='alla',lastMode=null;
+  const options=[['alla','Alla måltider'],['frukost','Frukost'],['lunch','Lunch'],['middag','Middag'],['mellanmål','Mellanmål'],['favorites','Mina favoriter'],['appreciated','Tidigare uppskattat'],['home','Det jag har hemma'],['easy','Något enkelt'],['new','Prova något nytt']];
+  const choices=document.createElement('section');choices.className='panel calm';choices.innerHTML='<h3>Vad skulle passa idag?</h3><p>Välj om du vill. Du behöver inte ha sparat något tidigare.</p><div class="chips">'+options.map(([id,label])=>'<button type="button" class="secondary" data-inspiration-mode="'+id+'">'+label+'</button>').join('')+'</div>';
+  finder.querySelector('.panel.filters')?.before(choices);
+  function card(recipe,availability=''){
+    const minutes=window.malixRecipeMinutes(recipe),issues=window.malixRecipeQuality(recipe);
+    return '<article class="recipe-card"><h3>'+escape(recipe.name)+'</h3>'+(minutes!==null?'<p>'+minutes+' min</p>':'')+(availability?'<p>'+escape(availability)+'</p>':'')+(issues.length?'<p class="note">'+escape(issues.join(' · '))+'</p>':'')+'<button type="button" class="primary" data-finder-open="'+escape(recipe.id)+'">Öppna recept</button></article>';
   }
-
   function showSuggestions(){
-    const list=allRecipes(),root=finder.querySelector('#suggestions'),message=finder.querySelector('#suggestionMessage');
-    if(!root)return;
-    if(!list.length){root.innerHTML='<div class="empty">Receptbanken är inte laddad ännu.</div>';return;}
-
-    let result=[],relaxed=false;
-    if(state.tag==='överraska'){
-      result=[...list].sort(()=>Math.random()-.5).slice(0,3);
-    }else{
-      const exact=list.filter(exactMatch);
-      if(exact.length>=3){
-        result=[...exact].sort((a,b)=>score(b)-score(a)).slice(0,3);
-      }else{
-        relaxed=true;
-        const pool=new Map(exact.map(r=>[r.id,r]));
-        [...list].sort((a,b)=>score(b)-score(a)).forEach(r=>{if(pool.size<3)pool.set(r.id,r)});
-        result=[...pool.values()].slice(0,3);
-      }
-    }
-
-    root.innerHTML=result.length?result.map(card).join(''):'<div class="empty">Jag hittar inga recept ännu.</div>';
-    root.querySelectorAll('[data-finder-open]').forEach(b=>b.addEventListener('click',()=>window.openRecipe?.(b.dataset.finderOpen)));
-    if(message)message.textContent=relaxed?'Det fanns inte tre exakta träffar. Här är de närmaste alternativen utifrån dina val.':'Här är tre förslag utifrån dina val.';
+    const root=finder.querySelector('#suggestions'),message=finder.querySelector('#suggestionMessage');if(!root)return;
+    lastMode=mode;
+    try{
+      let list=window.malixInspirationRecipes(),result=[],extra='';
+      if(mode==='favorites'){const ids=new Set(window.malixRecipeFavorites().map(x=>String(x.recipeId)));list=list.filter(r=>ids.has(String(r.id)))}
+      else if(mode==='appreciated'){
+        const meals=window.malixAppreciatedMeals(),ids=new Set(meals.map(m=>String(m.recipeId||'')));
+        list=list.filter(r=>ids.has(String(r.id)));
+        const names=[...new Set(meals.filter(m=>!m.recipeId).map(m=>String(m.food||'').trim()).filter(Boolean))].slice(0,8);
+        extra=names.map(n=>'<article class="recipe-card"><h3>'+escape(n)+'</h3><p>Du har tidigare beskrivit detta som väldigt gott.</p></article>').join('');
+      }else if(mode==='home'){
+        const stock=window.malixFoodStorage.read('malix-smart-kitchen-v1').stock;
+        result=list.map(r=>({r,rows:window.malixAssessRecipeSnapshot(r,stock)})).filter(x=>x.rows.some(y=>y.status==='enough'||y.status==='short')).sort((a,b)=>Number(b.rows.every(y=>y.status==='enough'))-Number(a.rows.every(y=>y.status==='enough'))).slice(0,6);
+        extra=stock.filter(x=>['prepared','leftover'].includes(x.kind)).map(x=>'<article class="recipe-card"><h3>'+escape(x.item)+'</h3><p>'+escape(x.place+' · '+x.amount+' · '+window.malixKitchenKindLabel(x))+'</p><p>Kontrollera själv om maten kan användas.</p></article>').join('');
+      }else if(mode==='easy')list=list.filter(r=>window.malixRecipeMinutes(r)!==null&&window.malixRecipeMinutes(r)<=20).sort((a,b)=>window.malixRecipeMinutes(a)-window.malixRecipeMinutes(b));
+      else if(mode==='new'){const known=new Set(window.malixAppreciatedMeals().map(m=>String(m.recipeId||'')));list=list.filter(r=>!known.has(String(r.id)));list=[...list].sort(()=>Math.random()-.5)}
+      else if(mode!=='alla')list=list.filter(r=>window.malixRecipeMealCategory(r,mode));
+      else {const exact=list.filter(r=>exactMatch({...r,time:window.malixRecipeMinutes(r)??Infinity}));list=exact.length?exact:list}
+      if(mode!=='home')result=list.slice(0,6).map(r=>({r,rows:null}));
+      root.innerHTML=extra+result.map(x=>card(x.r,x.rows?window.malixRecipeAvailabilityText(x.rows):'')).join('')||'<p class="note">Inga förslag här ännu. Du kan välja en annan kategori eller bläddra i receptbanken.</p>';
+      root.querySelectorAll('[data-finder-open]').forEach(b=>b.onclick=()=>window.openRecipe?.(b.dataset.finderOpen));
+      if(message)message.textContent='Förslag att välja bland – inget du måste göra.';
+    }catch(e){root.textContent='Förslagen kan inte hämtas just nu.'}
   }
-
+  choices.querySelectorAll('[data-inspiration-mode]').forEach(b=>b.onclick=()=>{mode=b.dataset.inspirationMode;choices.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));showSuggestions()});
+  for(const event of ['malix-smart-kitchen-updated','malix-food-preferences-changed','malix-recipe-favorites-changed','malix-user-recipes-updated','malix-cloud-updated','malix-account-data-ready'])document.addEventListener(event,()=>{if(lastMode&&finder.classList.contains('active-view'))showSuggestions()});
   function reset(){
-    state.time=null;state.budget='any';state.tag=null;state.energy='any';
+    mode='alla';lastMode=null;state.time=null;state.budget='any';state.tag=null;state.energy='any';
     finder.querySelectorAll('[data-finder]').forEach(b=>b.classList.remove('active'));
     const root=finder.querySelector('#suggestions'),message=finder.querySelector('#suggestionMessage');
     if(root)root.innerHTML='';
