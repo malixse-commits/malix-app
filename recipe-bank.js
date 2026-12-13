@@ -158,3 +158,11 @@ addRecipe({id:'brodpudding-radda-brodet',name:'Enkel brödpudding – rädda br�
 // Kataloginformation används av inventering och kommande städning.
 window.malixRecipeCatalog=recipes;
 window.malixRecipeCatalogInfo={totalLoaded:recipes.length,uniqueRecipes:new Set(recipes.map(r=>r.id)).size,duplicateIds:[]};
+
+// Capture the original records before any downstream recipe processing.
+(() => {
+  const originals=new Map(recipes.map(r=>[String(r.id),JSON.stringify(r)]));
+  window.malixOriginalRecipeRecord=id=>{
+    const raw=originals.get(String(id));return raw===undefined?null:JSON.parse(raw);
+  };
+})();
