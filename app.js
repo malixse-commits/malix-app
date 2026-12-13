@@ -81,12 +81,13 @@ function structuralRecipeIssues(r){
 window.malixRecipeQualityReport=r=>{
  const source=window.malixOriginalRecipeRecord?.(r.id),effectiveIssues=structuralRecipeIssues(r);
  const sourceIssues=source?structuralRecipeIssues(source):null;
- const changedFields=source?['servings','ingredients','steps','prepTime','cookTime','time','activeTime','activeMinutes'].filter(k=>JSON.stringify(source[k])!==JSON.stringify(r[k])):[];
+ const changedFields=source?[...new Set([...Object.keys(source),...Object.keys(r)])].filter(k=>JSON.stringify(source[k])!==JSON.stringify(r[k])).sort():[];
  return {id:r.id,name:r.name,effectiveIssues,sourceIssues,changedFields,activeKnown:window.malixRecipeActiveMinutes(r)!==null};
 };
 window.malixRecipeQuality=r=>{
  const q=window.malixRecipeQualityReport(r),issues=[...q.effectiveIssues];
  if(q.sourceIssues?.length&&q.changedFields.length)issues.push('Ursprungsreceptet har oklara uppgifter; receptspecifika kompletteringar finns. Kontrollera mängder och portionsantal.');
+ else if(q.changedFields.some(k=>['servings','ingredients','steps','prepTime','cookTime','time','activeTime','activeMinutes','oven'].includes(k)))issues.push('Receptspecifika kompletteringar finns. Kontrollera uppgifterna innan tillagning.');
  return issues;
 };
 window.malixRecipeMealCategory=(r,meal)=>{
