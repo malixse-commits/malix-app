@@ -60,6 +60,16 @@ window.malixInspirationRecipes=()=>{
  return [...map.values()];
 };
 window.malixRecipeMinutes=r=>typeof r.time==='number'?r.time:Number.isFinite(r.time?.total)?r.time.total:null;
+// Only explicitly recorded active time is evidence of active time; preparation is not total effort.
+window.malixRecipeActiveMinutes=r=>{
+ const n=r.activeTime??r.activeMinutes??r.time?.active;
+ return typeof n==='number'&&Number.isFinite(n)&&n>=0?n:null;
+};
+window.malixPreviouslyCookedIds=()=>{
+ if(window.malixAccountDataReady?.()!==true)return new Set();
+ const store=window.malixFoodStorage;
+ return new Set([...store.read('malix-cooked-recipes'),...store.read('malix-meals')].map(m=>String(m.recipeId||'')).filter(Boolean));
+};
 window.malixRecipeQuality=r=>{
  const issues=[];
  if(!Number.isSafeInteger(r.servings)||r.servings<=0)issues.push('Portionsantal saknas eller är oklart');
