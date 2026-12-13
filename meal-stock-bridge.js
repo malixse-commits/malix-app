@@ -118,7 +118,7 @@
 
   installOpenRecipeBridge();
   const refreshOpenRecipe=()=>document.querySelector('#recipeDetail [data-recipe-cooked-actions]')?.refreshKitchenAvailability?.();
-  for(const name of ['malix-smart-kitchen-updated','malix-cloud-updated','malix-account-data-ready','malix-recipe-cooked','malix-meals-updated'])document.addEventListener(name,refreshOpenRecipe);
+  for(const name of ['malix-smart-kitchen-updated','malix-cloud-updated','malix-account-data-ready','malix-recipe-cooked','malix-meals-updated','malix-food-preferences-changed'])document.addEventListener(name,refreshOpenRecipe);
   window.addEventListener('storage',e=>{if(e.key==='malix-smart-kitchen-v1')refreshOpenRecipe()});
 
   function mealTypeNow(){const h=new Date().getHours();if(h<10)return'Frukost';if(h<14)return'Lunch';if(h<17)return'Mellanmål';if(h<21)return'Middag';return'Kvällsmål'}
