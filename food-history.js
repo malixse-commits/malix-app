@@ -1,15 +1,64 @@
 (() => {
-  const localKey=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-  const mealKey=m=>window.malixMealDateKey?.(m)||(m?.date?localKey(new Date(m.date)):localKey(new Date()));
-  const esc=s=>String(s||'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
-  let cursor=new Date();cursor.setDate(1);
-  const months=['januari','februari','mars','april','maj','juni','juli','augusti','september','oktober','november','december'];
-  function meals(){try{const a=JSON.parse(localStorage.getItem('malix-meals')||'[]');return Array.isArray(a)?a:[]}catch{return[]}}
-  function dayMeals(key){return meals().filter(m=>mealKey(m)===key)}
-  function renderDay(key){const root=document.querySelector('#calendarDayDetail');if(!root)return;const list=dayMeals(key),d=new Date(key+'T12:00:00'),label=d.toLocaleDateString('sv-SE',{weekday:'long',day:'numeric',month:'long',year:'numeric'});if(!list.length){root.innerHTML=`<div class="panel calm"><h4>${label}</h4><p class="note">Ingen mat registrerad den här dagen.</p></div>`;return}const s=window.malixNutritionSummaryForMeals?.(list);root.innerHTML=`<div class="panel calm"><h4>${label}</h4><h4>🍽️ Det här åt du</h4>${list.map(m=>`<article class="recipe-card"><strong>${esc(m.meal||'Måltid')}</strong><p>${esc(m.food||'')}</p>${m.portion?`<small>${esc(m.portion)}</small>`:''}</article>`).join('')}<h4 style="margin-top:16px">🌿 Näringsöversikt</h4><div class="dashboard-grid"><article class="summary-card"><span>⚡ Energi</span><strong>${s?.matched?`≈ ${s.kcal} kcal`:'Kan inte beräknas ännu'}</strong></article><article class="summary-card"><span>💊 Vitaminer & mineraler</span><strong>${s?.micros?.length?esc(s.micros.slice(0,8).join(' · ')):'Ingen tydlig källa kunde beräknas'}</strong></article></div><p class="note">Översikten är ungefärlig och bygger på det du själv har loggat och de mängder som kunnat tolkas.</p></div>`}
-  function selectFoodDay(key){window.malixSelectedDateKey=key;document.dispatchEvent(new CustomEvent('malix-log-date-changed'));renderDay(key)}
-  function renderCalendar(){const grid=document.querySelector('#calendarGrid'),title=document.querySelector('#calendarMonth');if(!grid||!title)return;const all=meals(),counts={};all.forEach(m=>{const k=mealKey(m);counts[k]=(counts[k]||0)+1});const y=cursor.getFullYear(),m=cursor.getMonth(),first=new Date(y,m,1),last=new Date(y,m+1,0),offset=(first.getDay()+6)%7;title.textContent=`${months[m]} ${y}`;let html='<div class="calendar-weekday">Mån</div><div class="calendar-weekday">Tis</div><div class="calendar-weekday">Ons</div><div class="calendar-weekday">Tor</div><div class="calendar-weekday">Fre</div><div class="calendar-weekday">Lör</div><div class="calendar-weekday">Sön</div>';for(let i=0;i<offset;i++)html+='<span></span>';for(let day=1;day<=last.getDate();day++){const key=`${y}-${String(m+1).padStart(2,'0')}-${String(day).padStart(2,'0')}`,n=counts[key]||0;html+=`<button type="button" class="calendar-day${n?' has-data':''}" data-food-day="${key}"><strong>${day}</strong>${n?`<small>${n} måltid${n===1?'':'er'}</small>`:''}</button>`}grid.innerHTML=html;grid.querySelectorAll('[data-food-day]').forEach(b=>b.addEventListener('click',()=>selectFoodDay(b.dataset.foodDay)))}
-  document.querySelector('#calendarPrev')?.addEventListener('click',()=>{cursor.setMonth(cursor.getMonth()-1);renderCalendar()});
-  document.querySelector('#calendarNext')?.addEventListener('click',()=>{cursor.setMonth(cursor.getMonth()+1);renderCalendar()});
-  document.addEventListener('malix-meals-updated',renderCalendar);document.addEventListener('malix-day-changed',renderCalendar);window.addEventListener('storage',renderCalendar);renderCalendar();
+  'use strict';
+  const store=window.malixFoodStorage,DAY='malix-my-day-v1',MEALS='malix-meals',LEGACY='malix-reflection-diary-v2';
+  const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const key=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
+  const valid=k=>typeof k==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(k)&&key(new Date(k+'T12:00:00'))===k;
+  const mealKey=m=>{if(!m.date)return null;const k=window.malixMealDateKey?.(m)||key(new Date(m.date));return valid(k)?k:null};
+  const label=k=>new Date(k+'T12:00:00').toLocaleDateString('sv-SE',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
+  const shift=(k,n)=>{const d=new Date(k+'T12:00:00');d.setDate(d.getDate()+n);return key(d)};
+  const monday=k=>shift(k,-(new Date(k+'T12:00:00').getDay()+6)%7);
+  const fields={liked:'Vad tyckte jag om idag?',pleasant:'Var det något som gjorde matstunden trevlig?',again:'Finns det något jag gärna skulle vilja laga igen?',easier:'Vad skulle kunna göra nästa matstund enklare?'};
+  const oldFields={good:'Vad blev bra idag?',different:'Vad ville jag göra annorlunda?',keep:'Vad ville jag behålla?'};
+  const ready=()=>window.malixAccountDataReady?.(true)===true;
+  const locked=k=>{try{const raw=localStorage.getItem('malix-time-day-locks-v1'),v=raw===null?{}:JSON.parse(raw);return !v||typeof v!=='object'||Array.isArray(v)||!!v[k]||window.malixFoodDayLocked?.(k)!==false}catch{return true}};
+  const plain=v=>!!v&&typeof v==='object'&&!Array.isArray(v);
+  let selected=key(new Date()),cursor=selected,mode='week',appPage=0,grid,title,detail,controls,appreciated,reflectionHost;
+  function legacy(){const raw=localStorage.getItem(LEGACY);if(raw===null)return{};const v=JSON.parse(raw);if(!plain(v))throw Error('Äldre reflektioner kunde inte läsas säkert.');return v}
+  function state(){const meals=store.read(MEALS),days=store.read(DAY);return{meals,days,old:legacy(),token:store.token(meals),dayToken:store.token(days)}}
+  const textFields=(v,labels)=>Object.entries(labels).filter(([k])=>typeof v?.[k]==='string'&&v[k].trim()).map(([k,l])=>'<p><strong>'+esc(l)+'</strong><br>'+esc(v[k])+'</p>').join('');
+  function choose(k){if(!valid(k))return;selected=k;cursor=k;window.malixSelectedDateKey=k;document.dispatchEvent(new CustomEvent('malix-log-date-changed'));render()}
+  function mealCard(m,i,token,k){const el=document.createElement('article');el.className='recipe-card';el.innerHTML='<strong>'+esc(m.meal||'Måltid')+'</strong><p>'+esc(m.food||'')+'</p>'+([m.portion,m.taste].filter(Boolean).length?'<small>'+esc([m.portion,m.taste].filter(Boolean).join(' · '))+'</small>':'');
+    if(k&& !locked(k)){for(const [action,caption] of [['edit','Rätta måltiden'],['delete','Ta bort måltiden']]){const b=document.createElement('button');b.type='button';b.className='secondary';b.dataset['history'+(action==='edit'?'Edit':'Delete')]=String(i);b.textContent=caption;b.onclick=()=>{try{store.requireCurrent(token);if(!b.isConnected)throw Error('Öppna historiken igen.');if(action==='edit'){choose(k);window.editMeal(i,token)}else{window.deleteMeal(i,token);render()}}catch(e){store.report(e,controls.querySelector('[data-history-status]'))}};el.append(b)}}return el}
+  function renderReflection(st){
+    const k=selected,entry=st.days[k]||{},food=entry.foodReflection;
+    if(food!==undefined&&!plain(food))throw Error('Matreflektionen kunde inte läsas säkert.');
+    reflectionHost.innerHTML='<h3>Min matstund</h3><p>Du kan skriva om du vill, även om ingen måltid är registrerad.</p>';
+    const earlier=textFields(entry,oldFields),old=textFields(st.old[k],oldFields);
+    if(earlier||old){const d=document.createElement('details');d.innerHTML='<summary>Tidigare reflektioner</summary>'+earlier+(old?'<h4>Äldre sparad reflektion</h4>'+old:'');reflectionHost.append(d)}
+    if(locked(k)){reflectionHost.insertAdjacentHTML('beforeend',textFields(food,fields)+'<p>Dagen är låst. Du kan läsa sparade reflektioner.</p>');return}
+    const form=document.createElement('form');form.className='record-form';form.dataset.foodReflectionForm='1';
+    form.innerHTML=Object.entries(fields).map(([name,q])=>'<label>'+esc(q)+'<textarea name="'+name+'" rows="2"></textarea></label>').join('')+'<button type="submit">Spara reflektion</button><button type="button" class="secondary" data-reflection-delete>Ta bort matreflektionen</button><p role="status" data-food-reflection-status></p>';
+    for(const name of Object.keys(fields))form.elements[name].value=typeof food?.[name]==='string'?food[name]:'';
+    const msg=form.querySelector('[data-food-reflection-status]'),guard=()=>{if(!form.isConnected||selected!==k||locked(k))throw Error('Dagen har ändrats eller är låst. Öppna den igen.');store.requireCurrent(st.dayToken)};
+    const save=(remove=false)=>{try{guard();const values=Object.fromEntries(Object.keys(fields).map(n=>[n,form.elements[n].value.trim()]));if(!remove&&!food&&!Object.values(values).some(Boolean)){msg.textContent='Inget behöver sparas.';return}const next={...st.days},day={...entry};if(remove)delete day.foodReflection;else day.foodReflection={...food,...values};next[k]=day;guard();store.write(DAY,next,st.dayToken);document.dispatchEvent(new CustomEvent('malix-food-reflection-changed',{detail:{date:k}}));render();reflectionHost.querySelector('[data-food-reflection-status]')?.append(document.createTextNode(remove?'Matreflektionen är borttagen.':'Matreflektionen är sparad.'))}catch(e){msg.textContent=e.message}};
+    form.onsubmit=e=>{e.preventDefault();save()};const del=form.querySelector('[data-reflection-delete]');del.hidden=!food;del.onclick=()=>{try{guard();if(confirm('Ta bort endast matreflektionen för den här dagen?'))save(true)}catch(e){msg.textContent=e.message}};reflectionHost.append(form)
+  }
+  function render(){
+    if(!grid)return;
+    if(!ready()){grid.replaceChildren();detail.textContent='Historiken visas när kontot är redo.';appreciated.replaceChildren();reflectionHost.replaceChildren();return}
+    try{const st=state();controls.querySelector('[data-history-date]').value=selected;
+      const days=mode==='week'?Array.from({length:7},(_,i)=>shift(monday(cursor),i)):Array.from({length:new Date(new Date(cursor+'T12:00:00').getFullYear(),new Date(cursor+'T12:00:00').getMonth()+1,0).getDate()},(_,i)=>cursor.slice(0,7)+'-'+String(i+1).padStart(2,'0'));
+      title.textContent=mode==='week'?label(days[0])+' – '+label(days[6]):new Date(cursor+'T12:00:00').toLocaleDateString('sv-SE',{month:'long',year:'numeric'});
+      grid.replaceChildren();for(const k of days){const b=document.createElement('button');b.type='button';b.className='calendar-day';b.dataset.foodDay=k;b.setAttribute('aria-pressed',String(k===selected));b.setAttribute('aria-label',label(k));b.textContent=new Date(k+'T12:00:00').toLocaleDateString('sv-SE',{weekday:'short',day:'numeric'});b.onclick=()=>choose(k);grid.append(b)}
+      detail.innerHTML='<h4>'+esc(label(selected))+'</h4>';let any=false;st.meals.forEach((m,i)=>{if(mealKey(m)===selected){any=true;detail.append(mealCard(m,i,st.token,selected))}});if(!any)detail.insertAdjacentHTML('beforeend','<p>Här finns inga sparade måltider för dagen.</p>');
+      renderReflection(st);
+      const liked=st.meals.map((m,i)=>({m,i,k:mealKey(m)})).filter(x=>x.m.taste==='😋 Väldigt gott').sort((a,b)=>String(b.k||'').localeCompare(String(a.k||''))||b.i-a.i);
+      const count=Math.ceil(liked.length/14);appPage=Math.max(0,Math.min(appPage,count-1));appreciated.replaceChildren();for(const x of liked.slice(appPage*14,appPage*14+14)){const card=mealCard(x.m,x.i,st.token,x.k);if(x.k){const b=document.createElement('button');b.type='button';b.textContent=label(x.k);b.onclick=()=>choose(x.k);card.prepend(b)}appreciated.append(card)}if(!liked.length)appreciated.textContent='Här visas måltider som du själv beskrivit som väldigt goda.';
+      const nav=controls.querySelector('[data-liked-nav]');nav.hidden=count<2;nav.querySelector('[data-liked-prev]').disabled=appPage===0;nav.querySelector('[data-liked-next]').disabled=appPage+1>=count;
+      const unknown=st.meals.filter(m=>!mealKey(m));const undated=controls.querySelector('[data-undated]');undated.hidden=!unknown.length;undated.querySelector('div').replaceChildren();st.meals.forEach((m,i)=>{if(!mealKey(m))undated.querySelector('div').append(mealCard(m,i,st.token,null))});
+    }catch(e){grid.replaceChildren();detail.textContent=e.message;reflectionHost.replaceChildren();appreciated.replaceChildren()}
+  }
+  function init(){grid=document.querySelector('#calendarGrid');title=document.querySelector('#calendarMonth');detail=document.querySelector('#calendarDayDetail');if(!grid||!title||!detail)return;
+    controls=document.createElement('section');controls.className='panel calm';controls.innerHTML='<label>Visa datum<input type="date" data-history-date></label><div class="chips"><button type="button" data-history-mode="week">Vecka</button><button type="button" data-history-mode="month">Månad</button><button type="button" data-history-today>Idag</button></div><p role="status" data-history-status></p><details><summary>Tidigare uppskattade måltider</summary><div data-liked></div><div class="chips" data-liked-nav><button type="button" data-liked-prev>Nyare</button><button type="button" data-liked-next>Äldre</button></div></details><details data-undated hidden><summary>Måltider utan tydligt datum</summary><div></div></details>';title.before(controls);
+    appreciated=controls.querySelector('[data-liked]');reflectionHost=document.createElement('section');reflectionHost.className='panel calm';reflectionHost.id='foodMomentReflection';detail.after(reflectionHost);
+    controls.querySelector('[data-history-date]').onchange=e=>choose(e.target.value);controls.querySelector('[data-history-today]').onclick=()=>choose(key(new Date()));controls.querySelectorAll('[data-history-mode]').forEach(b=>b.onclick=()=>{mode=b.dataset.historyMode;render()});
+    const step=n=>{if(mode==='week')cursor=shift(cursor,n*7);else{const d=new Date(cursor.slice(0,7)+'-01T12:00:00');d.setMonth(d.getMonth()+n);cursor=key(d)}render()};
+    document.querySelector('#calendarPrev').onclick=()=>step(-1);document.querySelector('#calendarNext').onclick=()=>step(1);
+    controls.querySelector('[data-liked-prev]').onclick=()=>{appPage--;render()};controls.querySelector('[data-liked-next]').onclick=()=>{appPage++;render()};
+    for(const e of ['malix-meals-updated','malix-day-changed','malix-cloud-updated','malix-account-data-ready','malix-day-lock-changed'])document.addEventListener(e,render);
+    window.addEventListener('storage',render);render();
+  }
+  window.malixOpenFoodHistoryDate=k=>{document.querySelectorAll('main>.view').forEach(v=>v.classList.toggle('active-view',v.id==='foodLog'));choose(k);detail?.scrollIntoView({block:'start'})};
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
 })();
