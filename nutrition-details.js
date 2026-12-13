@@ -551,69 +551,6 @@
     'farmors-appelmos':{servings:4,prepTime:2,cookTime:0,equipment:['4 portionsskålar'],ingredients:['4 dl äppelmos','2 dl ovispad grädde','0,5 tsk kanel'],doneness:'Efterrätten är klar när den är upplagd. Grädden ska vara rinnande, inte vispad.'}
   };
 
-  const hasAmount=s=>/^\s*(?:ca\s*)?\d+(?:[.,]\d+)?\s*(?:kg|g|l|dl|ml|tsk|msk|st|styck|stycken|skiva|skivor|bit|bitar|portion|portioner)?\b/i.test(String(s));
-  const lower=s=>String(s||'').toLocaleLowerCase('sv-SE');
-  function qty(text,r){
-    const s=lower(text),name=lower(r.name),tags=(r.tags||[]).map(lower);
-    if(hasAmount(text))return text;
-    if(/valfri|valfritt|efter smak|på en höft/.test(s))return `valfri mängd ${text}`;
-    if(
-      s==='bostongurka' ||
-      s==='kryddpeppar' ||
-      s==='pikant- eller vitlöksfärskost/flødeost' ||
-      (r.id==='kycklingmalix' && s==='majsstärkelse') ||
-      (r.id==='malix-appelpaj-pa-en-hoft' && s.startsWith('lite potatismjöl till saftig fyllning'))
-    )return `efter behov: ${text}`;
-    if(/salt/.test(s))return `0,5 tsk ${text}`;
-    if(/svartpeppar|vitpeppar|peppar/.test(s))return `0,25 tsk ${text}`;
-    if(/saffran/.test(s))return `0,5 g ${text}`;
-    if(/kanel|oregano|timjan|rosmarin|basilika|curry|spiskummin|paprikapulver|chiliflakes|kryddpeppar/.test(s))return `1 tsk ${text}`;
-    if(/dill|persilja|örter/.test(s))return `2 msk ${text}`;
-    if(/vitlök/.test(s))return `2 st vitlöksklyftor`;
-    if(/gul lök|rödlök|\blök\b/.test(s))return `1 st ${text}`;
-    if(/citron|lime/.test(s))return `1 st ${text}`;
-    if(/olja/.test(s))return `1 msk ${text}`;
-    if(/smör/.test(s))return `1 msk ${text}`;
-    if(/tomatpuré/.test(s))return `2 msk ${text}`;
-    if(/senap/.test(s))return `1 msk ${text}`;
-    if(/majonnäs/.test(s))return `2 msk ${text}`;
-    if(/buljongtärning/.test(s))return `1 st ${text}`;
-    if(/^buljong$/.test(s)||/\bbuljong\b/.test(s))return `5 dl ${text}`;
-    if(/vatten/.test(s))return `5 dl ${text}`;
-    if(/grädde|crème fraîche|creme fraiche/.test(s))return `3 dl ${text}`;
-    if(/yoghurt|filmjölk|kvarg/.test(s))return `2 dl ${text}`;
-    if(/mjölk/.test(s))return `3 dl ${text}`;
-    if(/ost|fetaost|halloumi|mozzarella|parmesan|gorgonzola|färskost/.test(s))return `150 g ${text}`;
-    if(/ägg/.test(s))return `4 st ${text}`;
-    if(/ströbröd|havregryn|müsli|mjölmix|vetemjöl|\bmjöl\b/.test(s))return `1 dl ${text}`;
-    if(/ris/.test(s)){if(/kokt|kallt/.test(s))return `6 dl ${text}`;return `3 dl ${text}`}
-    if(/pasta|makaron|nudlar|lasagneplattor/.test(s)){if(/kokt|kall/.test(s))return `6 dl ${text}`;return `320 g ${text}`}
-    if(/potatismos/.test(s))return `8 dl ${text}`;
-    if(/potatis|rotfrukt|kålrot/.test(s))return `800 g ${text}`;
-    if(/morot/.test(s))return `300 g ${text}`;
-    if(/broccoli|blomkål|spenat|vitkål|grönkål|svartkål|wokgrönsaker|grönsaker/.test(s))return `300 g ${text}`;
-    if(/paprika/.test(s))return `2 st ${text}`;
-    if(/tomat/.test(s))return `400 g ${text}`;
-    if(/gurka/.test(s))return `1 st ${text}`;
-    if(/ärtor|majs|bönor|linser|kikärtor/.test(s))return `250 g ${text}`;
-    if(/frukt|bär/.test(s))return `300 g ${text}`;
-    if(/banan|äpple|päron/.test(s))return `2 st ${text}`;
-    if(/kyckling/.test(s))return `600 g ${text}`;
-    if(/lax|torsk|sej|vit fisk|fiskfilé|\bfisk\b/.test(s))return `600 g ${text}`;
-    if(/räkor|musslor|skaldjur/.test(s))return `400 g ${text}`;
-    if(/köttfärs|blandfärs|nötfärs/.test(s))return `500 g ${text}`;
-    if(/nötkött|grytbitar|grytkött|fläskkött|kotlett|kassler|kebabkött/.test(s))return `600 g ${text}`;
-    if(/falukorv|korv|prinskorv/.test(s))return `500 g ${text}`;
-    if(/bröd|tortilla|tacoskal/.test(s))return `4 st ${text}`;
-    if(/dressing|sås|tacosås|jordnötssås/.test(s))return `2 dl ${text}`;
-    if(/socker/.test(s))return `2 msk ${text}`;
-    if(/kakao|majsstärkelse|potatismjöl/.test(s))return `2 msk ${text}`;
-    if(/vaniljsocker/.test(s))return `1 tsk ${text}`;
-    if(tags.includes('efterrätt'))return `efter smak: ${text}`;
-    if(/krydda|smaksättning/.test(s))return `efter smak: ${text}`;
-    return `efter behov: ${text}`;
-  }
-
   function equipmentFor(r){
     const n=lower(r.name),t=(r.tags||[]).map(lower);
     if(/slowcooker/.test(n)||t.includes('slowcooker'))return ['slowcooker','skärbräda','kniv','mått'];
@@ -648,20 +585,22 @@
     return undefined;
   }
 
+  // Keep the explicit, existing recipe-specific edits, but never invent missing quantities or times.
+  const sourceRecords=new Map();
   recipes.forEach(r=>{
+    const source=JSON.parse(JSON.stringify(r));
+    sourceRecords.set(String(r.id),source);
     if(r.recipeStandard===2)return;
     const o=exactOverrides[r.id];
     if(o)Object.assign(r,o);
-    if(!r.servings)r.servings=(r.tags||[]).includes('efterrätt')?4:4;
-    if(r.prepTime==null){r.prepTime=r.time<=15?r.time:Math.max(5,Math.min(20,Math.round((r.time*0.3)/5)*5));}
-    if(r.cookTime==null)r.cookTime=Math.max(0,(r.time||r.prepTime)-r.prepTime);
-    if(!r.equipment?.length)r.equipment=equipmentFor(r);
-    if(!o?.ingredients)r.ingredients=(r.ingredients||[]).map(x=>qty(x,r));
-    if(!r.doneness)r.doneness=donenessFor(r);
-    if(!r.oven){const oven=ovenFor(r);if(oven)r.oven=oven;}
-    r.recipeStandard=2;
+    // No generic portion, ingredient, time or temperature defaults.
+    // Do not mark an incomplete recipe as standardized.
   });
-
+  window.malixOriginalRecipeRecord=id=>{
+    const r=sourceRecords.get(String(id));
+    return r?JSON.parse(JSON.stringify(r)):null;
+  };
+  window.malixRecipeSpecificOverrideFields=id=>Object.keys(exactOverrides[id]||{});
   window.malixRecipeStandardInfo={total:recipes.length,standardized:recipes.filter(r=>r.recipeStandard===2).length};
 })();
 
