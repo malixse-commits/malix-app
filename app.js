@@ -2,12 +2,12 @@
 /* Food storage: exact read version and verified owner; never replace unreadable data. */
 window.malixFoodStorage=(()=>{
  const versions=new WeakMap(),obj=x=>!!x&&typeof x==='object'&&!Array.isArray(x),rows=x=>Array.isArray(x)&&x.every(obj);
- const shapes={'malix-meals':rows,'malix-cooked-recipes':rows,'malix-user-recipes-v1':rows,'malix-recipe-favorites-v1':rows,'malix-week-plan-v1':rows,'malix-shopping-list-v1':rows,'malix-inventory-v1':rows,'malix-smart-kitchen-v1':x=>obj(x)&&(!Object.hasOwn(x,'stock')||rows(x.stock))&&(!Object.hasOwn(x,'shopping')||rows(x.shopping)),'malix-food-day-locks-v1':obj};
+ const shapes={'malix-meals':rows,'malix-cooked-recipes':rows,'malix-user-recipes-v1':rows,'malix-recipe-favorites-v1':rows,'malix-week-plan-v1':rows,'malix-shopping-list-v1':rows,'malix-inventory-v1':rows,'malix-smart-kitchen-v1':x=>obj(x)&&(!Object.hasOwn(x,'stock')||rows(x.stock))&&(!Object.hasOwn(x,'shopping')||rows(x.shopping)),'malix-food-day-locks-v1':obj,'malix-my-day-v1':x=>obj(x)&&Object.values(x).every(obj)};
  const message='Sparade matuppgifter kunde inte läsas säkert. Inga uppgifter har ändrats.';
  const stale='Uppgifterna har ändrats eller kontot är inte redo. Öppna vyn igen.';
  const capture=k=>({key:k,raw:localStorage.getItem(k),owner:localStorage.getItem('malixLocalOwnerV1')});
  const current=t=>!!t?.owner&&window.malixAccountDataReady?.(true)===true&&t.owner===localStorage.getItem('malixLocalOwnerV1')&&t.raw===localStorage.getItem(t.key);
- function read(k){const t=capture(k),shape=shapes[k];let v;try{v=t.raw===null?(k==='malix-smart-kitchen-v1'?{stock:[],shopping:[]}:k==='malix-food-day-locks-v1'?{}:[]):JSON.parse(t.raw);if(!shape||!shape(v))throw Error();}catch{throw Error(message)}
+ function read(k){const t=capture(k),shape=shapes[k];let v;try{v=t.raw===null?(k==='malix-smart-kitchen-v1'?{stock:[],shopping:[]}:['malix-food-day-locks-v1','malix-my-day-v1'].includes(k)?{}:[]):JSON.parse(t.raw);if(!shape||!shape(v))throw Error();}catch{throw Error(message)}
  if(k==='malix-smart-kitchen-v1'){if(!Object.hasOwn(v,'stock'))v.stock=[];if(!Object.hasOwn(v,'shopping'))v.shopping=[]}
  versions.set(v,t);return v}
  function write(k,v,t=versions.get(v)){if(t?.key!==k||!current(t))throw Error(stale);if(!shapes[k]?.(v))throw Error(message);const encoded=JSON.stringify(v);if(!current(t))throw Error(stale);try{localStorage.setItem(k,encoded)}catch{throw Error('Uppgifterna kunde inte sparas. Försök igen.')}return true}
