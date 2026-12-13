@@ -2,7 +2,7 @@
 /* Food storage: exact read version and verified owner; never replace unreadable data. */
 window.malixFoodStorage=(()=>{
  const versions=new WeakMap(),obj=x=>!!x&&typeof x==='object'&&!Array.isArray(x),rows=x=>Array.isArray(x)&&x.every(obj);
- const shapes={'malix-meals':rows,'malix-cooked-recipes':rows,'malix-user-recipes-v1':rows,'malix-recipe-favorites-v1':rows,'malix-shopping-list-v1':rows,'malix-inventory-v1':rows,'malix-smart-kitchen-v1':x=>obj(x)&&(!Object.hasOwn(x,'stock')||rows(x.stock))&&(!Object.hasOwn(x,'shopping')||rows(x.shopping)),'malix-food-day-locks-v1':obj};
+ const shapes={'malix-meals':rows,'malix-cooked-recipes':rows,'malix-user-recipes-v1':rows,'malix-recipe-favorites-v1':rows,'malix-week-plan-v1':rows,'malix-shopping-list-v1':rows,'malix-inventory-v1':rows,'malix-smart-kitchen-v1':x=>obj(x)&&(!Object.hasOwn(x,'stock')||rows(x.stock))&&(!Object.hasOwn(x,'shopping')||rows(x.shopping)),'malix-food-day-locks-v1':obj};
  const message='Sparade matuppgifter kunde inte läsas säkert. Inga uppgifter har ändrats.';
  const stale='Uppgifterna har ändrats eller kontot är inte redo. Öppna vyn igen.';
  const capture=k=>({key:k,raw:localStorage.getItem(k),owner:localStorage.getItem('malixLocalOwnerV1')});
