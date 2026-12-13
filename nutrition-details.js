@@ -586,20 +586,13 @@
   }
 
   // Keep the explicit, existing recipe-specific edits, but never invent missing quantities or times.
-  const sourceRecords=new Map();
   recipes.forEach(r=>{
-    const source=JSON.parse(JSON.stringify(r));
-    sourceRecords.set(String(r.id),source);
     if(r.recipeStandard===2)return;
     const o=exactOverrides[r.id];
     if(o)Object.assign(r,o);
     // No generic portion, ingredient, time or temperature defaults.
     // Do not mark an incomplete recipe as standardized.
   });
-  window.malixOriginalRecipeRecord=id=>{
-    const r=sourceRecords.get(String(id));
-    return r?JSON.parse(JSON.stringify(r)):null;
-  };
   window.malixRecipeSpecificOverrideFields=id=>Object.keys(exactOverrides[id]||{});
   window.malixRecipeStandardInfo={total:recipes.length,standardized:recipes.filter(r=>r.recipeStandard===2).length};
 })();
