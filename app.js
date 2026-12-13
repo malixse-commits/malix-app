@@ -2,7 +2,7 @@
 /* Food storage: exact read version and verified owner; never replace unreadable data. */
 window.malixFoodStorage=(()=>{
  const versions=new WeakMap(),obj=x=>!!x&&typeof x==='object'&&!Array.isArray(x),rows=x=>Array.isArray(x)&&x.every(obj);
- const shapes={'malix-meals':rows,'malix-cooked-recipes':rows,'malix-user-recipes-v1':rows,'malix-shopping-list-v1':rows,'malix-inventory-v1':rows,'malix-smart-kitchen-v1':x=>obj(x)&&(!Object.hasOwn(x,'stock')||rows(x.stock))&&(!Object.hasOwn(x,'shopping')||rows(x.shopping)),'malix-food-day-locks-v1':obj};
+ const shapes={'malix-meals':rows,'malix-cooked-recipes':rows,'malix-user-recipes-v1':rows,'malix-recipe-favorites-v1':rows,'malix-shopping-list-v1':rows,'malix-inventory-v1':rows,'malix-smart-kitchen-v1':x=>obj(x)&&(!Object.hasOwn(x,'stock')||rows(x.stock))&&(!Object.hasOwn(x,'shopping')||rows(x.shopping)),'malix-food-day-locks-v1':obj};
  const message='Sparade matuppgifter kunde inte läsas säkert. Inga uppgifter har ändrats.';
  const stale='Uppgifterna har ändrats eller kontot är inte redo. Öppna vyn igen.';
  const capture=k=>({key:k,raw:localStorage.getItem(k),owner:localStorage.getItem('malixLocalOwnerV1')});
@@ -52,9 +52,47 @@ injectInventoryUI();
 function show(id){$$('.view').forEach(v=>v.classList.toggle('active-view',v.id===id));if(id==='recipeBank')renderBank();if(id==='foodLog')renderMeals();if(id==='inventory')renderInventory();window.scrollTo({top:0,behavior:'smooth'})}
 $$('[data-open]').forEach(b=>b.addEventListener('click',()=>show(b.dataset.open))); $('#homeButton').addEventListener('click',()=>show('home'));
 $$('[data-filter]').forEach(b=>b.addEventListener('click',()=>{state[b.dataset.filter]=b.dataset.value;$$(`[data-filter="${b.dataset.filter}"]`).forEach(x=>x.classList.toggle('active',x===b))}));
-function card(r){return `<article class="recipe-card"><div class="meta"><span class="badge">${r.emoji}</span><span class="badge">⏱️ ${r.time} min</span><span class="badge">${r.budget==='low'?'💰':'💰💰'}</span></div><h3>${r.name}</h3><p>${r.tip||''}</p><button class="primary" onclick="openRecipe('${r.id}')">Öppna recept</button></article>`}
-function renderCards(target,list,empty='Inga träffar ännu.'){const e=$(target);if(e)e.innerHTML=list.length?list.map(card).join(''):`<div class="empty">${empty}</div>`}
+// Read-only unified recipe index; legacy records retain their original source.
+window.malixInspirationRecipes=()=>{
+ const map=new Map(recipes.map(r=>[String(r.id),r]));
+ for(const entry of window.MalixCombinedCanonicalRecipeCatalog?.entries||[])if(entry.recipe&&!map.has(String(entry.recipe.id)))map.set(String(entry.recipe.id),entry.recipe);
+ if(window.malixAccountDataReady?.()===true)for(const r of window.MalixUserRecipes?.list?.()||[])if(!map.has(String(r.id)))map.set(String(r.id),r);
+ return [...map.values()];
+};
+window.malixRecipeMinutes=r=>typeof r.time==='number'?r.time:Number.isFinite(r.time?.total)?r.time.total:null;
+window.malixRecipeQuality=r=>{
+ const issues=[];
+ if(!Number.isSafeInteger(r.servings)||r.servings<=0)issues.push('Portionsantal saknas eller är oklart');
+ if(!Array.isArray(r.ingredients)||!r.ingredients.length)issues.push('Ingredienser saknas');
+ else if(!window.malixRecipeNeeds||window.malixRecipeNeeds(r).some(x=>x.ticks===null))issues.push('En eller flera ingrediensmängder är oklara');
+ if(!Array.isArray(r.steps)||!r.steps.length||r.steps.some(x=>typeof x!=='string'||!x.trim()))issues.push('Tillagningssteg saknas eller är oklara');
+ return issues;
+};
+window.malixRecipeMealCategory=(r,meal)=>{
+ const tags=(r.tags||[]).map(x=>String(x).toLocaleLowerCase('sv-SE'));
+ if(meal==='alla')return true;
+ if(tags.includes(meal))return true;
+ if(['lunch','middag'].includes(meal))return tags.some(t=>['familj','gryta','soppa','fisk','kyckling','köttfärs','korv','pasta','vegetariskt','slowcooker'].includes(t))&&!tags.some(t=>['frukost','dessert','bakning','tillbehör'].includes(t));
+ return false;
+};
+window.malixRecipeFavorites=()=>{
+ if(window.malixAccountDataReady?.()!==true)return [];
+ return window.malixFoodStorage.read('malix-recipe-favorites-v1');
+};
+window.malixToggleRecipeFavorite=(id,token)=>{
+ const store=window.malixFoodStorage;store.requireCurrent(token);
+ const list=window.malixRecipeFavorites(),key=String(id),existing=list.some(x=>String(x.recipeId)===key);
+ const next=existing?list.filter(x=>String(x.recipeId)!==key):[...list,{recipeId:key,createdAt:new Date().toISOString()}];
+ store.write('malix-recipe-favorites-v1',next,token);document.dispatchEvent(new CustomEvent('malix-recipe-favorites-changed'));return !existing;
+};
+window.malixAppreciatedMeals=()=>{
+ if(window.malixAccountDataReady?.()!==true)return [];
+ return window.malixFoodStorage.read('malix-meals').filter(m=>m.taste==='😋 Väldigt gott');
+};
+function card(r){const minutes=window.malixRecipeMinutes(r),issues=window.malixRecipeQuality(r);return `<article class="recipe-card"><h3>${foodEscape(r.name)}</h3>${minutes!==null?`<p>${foodEscape(minutes)} min</p>`:''}<p>${foodEscape(r.tip||'')}</p>${issues.length?`<p class="note">${foodEscape(issues.join(' · '))}</p>`:''}<button class="primary" type="button" data-inspiration-recipe="${foodEscape(r.id)}">Öppna recept</button></article>`}
+function renderCards(target,list,empty='Inga träffar ännu.'){const e=$(target);if(e)e.innerHTML=list.length?list.filter(Boolean).map(card).join(''):`<div class="empty">${empty}</div>`}
 function renderBank(list=recipes){renderCards('#recipeBankResults',list)}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-inspiration-recipe]');if(b)window.openRecipe?.(b.dataset.inspirationRecipe)});
 $('#recipeSearch')?.addEventListener('input',e=>{const q=e.target.value.toLowerCase();renderBank(recipes.filter(r=>(r.name+' '+r.ingredients.join(' ')+' '+r.tags.join(' ')).toLowerCase().includes(q)))});
 $$('[data-recipe-tag]').forEach(b=>b.addEventListener('click',()=>{const t=b.dataset.recipeTag;renderBank(t==='alla'?recipes:recipes.filter(r=>r.tags.includes(t)))}));
 function budgetOk(r){return state.budget==='any'||!state.budget||r.budget===state.budget} function timeOk(r){return !state.time||r.time<=Number(state.time)} function tagOk(r){return !state.tag||state.tag==='överraska'||r.tags.includes(state.tag)}
