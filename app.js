@@ -70,12 +70,23 @@ window.malixPreviouslyCookedIds=()=>{
  const store=window.malixFoodStorage;
  return new Set([...store.read('malix-cooked-recipes'),...store.read('malix-meals')].map(m=>String(m.recipeId||'')).filter(Boolean));
 };
-window.malixRecipeQuality=r=>{
+function structuralRecipeIssues(r){
  const issues=[];
  if(!Number.isSafeInteger(r.servings)||r.servings<=0)issues.push('Portionsantal saknas eller är oklart');
  if(!Array.isArray(r.ingredients)||!r.ingredients.length)issues.push('Ingredienser saknas');
  else if(!window.malixRecipeNeeds||window.malixRecipeNeeds(r).some(x=>x.ticks===null))issues.push('En eller flera ingrediensmängder är oklara');
  if(!Array.isArray(r.steps)||!r.steps.length||r.steps.some(x=>typeof x!=='string'||!x.trim()))issues.push('Tillagningssteg saknas eller är oklara');
+ return issues;
+}
+window.malixRecipeQualityReport=r=>{
+ const source=window.malixOriginalRecipeRecord?.(r.id),effectiveIssues=structuralRecipeIssues(r);
+ const sourceIssues=source?structuralRecipeIssues(source):null;
+ const changedFields=source?['servings','ingredients','steps','prepTime','cookTime','time','activeTime','activeMinutes'].filter(k=>JSON.stringify(source[k])!==JSON.stringify(r[k])):[];
+ return {id:r.id,name:r.name,effectiveIssues,sourceIssues,changedFields,activeKnown:window.malixRecipeActiveMinutes(r)!==null};
+};
+window.malixRecipeQuality=r=>{
+ const q=window.malixRecipeQualityReport(r),issues=[...q.effectiveIssues];
+ if(q.sourceIssues?.length&&q.changedFields.length)issues.push('Ursprungsreceptet har oklara uppgifter; receptspecifika kompletteringar finns. Kontrollera mängder och portionsantal.');
  return issues;
 };
 window.malixRecipeMealCategory=(r,meal)=>{
