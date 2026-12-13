@@ -51,7 +51,11 @@
     label.textContent='Antal portioner';servings.type='number';servings.min='1';servings.step='1';servings.value=Number.isSafeInteger(recipe?.servings)&&recipe.servings>0?String(recipe.servings):'';servings.id='recipeKitchenServings';label.append(servings);
     availability.setAttribute('role','status');availability.dataset.recipeAvailability='1';shopping.type='button';shopping.className='secondary';shopping.textContent='Lägg saknade ingredienser på PLUS-listan';
     const chosen=()=>servings.value===''?recipe.servings:Number(servings.value);
-    const refresh=()=>{try{const rows=window.malixAssessRecipe(recipe,chosen());availability.textContent=window.malixRecipeAvailabilityText(rows);shopping.hidden=!rows.some(x=>x.missingQuantity)}catch(e){availability.textContent='Lagret kan inte bedömas just nu.';shopping.hidden=true}};
+    const refresh=()=>{try{
+      const selected=chosen(),root=document.querySelector('#recipeDetail .recipe-detail');
+      const list=root?.querySelector('.ingredient-list');
+      if(list){const rows=window.malixRecipeNeeds(recipe,selected,{includeOptional:true});list.replaceChildren(...rows.map(row=>{const li=document.createElement('li');li.textContent=(row.quantity?row.quantity+' '+row.food:row.raw+' (mängden kan inte räknas om säkert)')+(row.optional?' · valfritt':'');return li}))}
+      const rows=window.malixAssessRecipe(recipe,selected);availability.textContent=window.malixRecipeAvailabilityText(rows);shopping.hidden=!rows.some(x=>x.missingQuantity)}catch(e){availability.textContent='Lagret kan inte bedömas just nu.';shopping.hidden=true}};
     servings.addEventListener('input',refresh);shopping.addEventListener('click',()=>{try{const n=window.malixAddRecipeMissingToPlusShopping(recipe,chosen());status.textContent=n?n+' ingredienser lades på PLUS-listan.':'Inga nya inköpsposter.';refresh()}catch(e){window.malixFoodStorage.report(e,'#recipeCookStatus')}});
     panel.append(heading,note,label,availability,shopping,button,status);refresh();
     return panel;
@@ -232,8 +236,8 @@
       if(isImmediateDuplicate(id,mealType))return;
       const raw=window.prompt('Hur många portioner blev över? Skriv 0 om inga rester ska sparas.','0');
       if(raw===null)return;
-      if(!/^\d+(?:[.,]\d+)?$/.test(raw.trim()))throw Error('Ange antal portioner som blev över.');
-      const portions=Number(raw.replace(',','.'));if(!Number.isFinite(portions)||portions<0)throw Error('Mängden kan inte användas säkert.');
+      if(!/^\d+(?:[.,]\d{1,6})?$/.test(raw.trim()))throw Error('Ange antal portioner som blev över.');
+      const portions=Number(raw.replace(',','.'));if(!Number.isFinite(portions)||portions<0||(portions>0&&!window.malixParseStrictKitchenAmount(raw.trim()+' portion'))||(servings!=null&&portions>Math.max(0,servings-1)))throw Error('Restmängden måste vara giltig och rymmas inom antalet tillagade portioner efter den registrerade måltiden.');
       let place='Kyl';
       if(portions>0){const chosen=window.prompt('Var sparar du resterna? Kyl eller Frys.','Kyl');if(chosen===null)return;place=({kyl:'Kyl',frys:'Frys'})[norm(chosen)];if(!place)throw Error('Välj Kyl eller Frys.')}
       const result=kitchenEnvelope(),now=new Date(),operationId=crypto.randomUUID();
@@ -243,7 +247,7 @@
         if(!window.confirm('Dra av följande mängder?\n'+plan.map(p=>p.quantity+' '+p.item+' · '+p.place).join('\n'))){pushKitchenResult(result,entry.food,'user_left_unchanged');continue}
         for(const part of plan){const item=stock.stock.find(x=>x.id===part.id);if(!item)throw Error('Lagerposten har ändrats.');mergeKitchenResult(result,window.malixStageKitchenDeduction(stock,item.id,part.quantity,item.amount))}
       }
-      if(portions>0)stock.stock.push({id:'leftover-'+operationId,item:recipe.name,place,amount:portions+' portion',kind:'leftover',recipeId:recipe.id,cookedOperationId:operationId});
+      if(portions>0)stock.stock.push({id:'leftover-'+operationId,item:recipe.name,place,amount:raw.trim()+' portion',kind:'leftover',recipeId:recipe.id,cookedOperationId:operationId});
       cooked.unshift({recipeId:recipe.id,name:recipe.name,date:now.toISOString(),operationId,leftoverPortions:portions,servings:servings??null});
       meals.unshift({meal:mealType,food:recipe.name,portion:'1 portion',taste:'',satiety:'',recipeId:recipe.id,source:'receptbank',date:now.toISOString(),operationId,stockEffects:result.results});
       if(window.malixFoodDayLocked?.(day))throw Error('Dagen är låst.');
