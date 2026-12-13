@@ -25,9 +25,9 @@ function migrate(d){
  let current={};
  try{
   const {raw,all}=dayMapForWrite();current=all[d]||{};
-  if(all[d]||!accountReady(true))return current;
+  if(Object.hasOwn(current,'diary')||current.migrated||!accountReady(true))return current;
   const tr=oldTimeRefs(d);if(!tr.length)return current;
-  const entry={good:'',different:'',need:'',keep:'',diary:tr[0]?.text||'',saved:new Date().toISOString(),migrated:true};
+  const entry={...current,diary:tr[0]?.text||'',saved:current.saved||new Date().toISOString(),migrated:true};
   all[d]=entry;writeDayMap(raw,all,true);return entry;
  }catch{migrationWarning='Äldre tidsreflektion kunde inte föras över just nu. Tidigare uppgifter har inte tagits bort.';return current}
 }
@@ -36,7 +36,7 @@ function saveReflection(d,fields){
  if(locked(d))throw new Error('Dagen är låst. Lås upp den om du vill ändra reflektionen.');
  const {raw,all}=dayMapForWrite(),previous=all[d]||{};
  // Behåll även äldre kontoägda tidsanteckningar om matformuläret sparas före dagsmigreringen.
- if(!all[d]&&!Object.prototype.hasOwnProperty.call(fields,'diary')){const tr=oldTimeRefs(d);if(tr.length)previous.diary=tr[0]?.text||''}
+ if(!Object.hasOwn(previous,'diary')&&!previous.migrated&&!Object.prototype.hasOwnProperty.call(fields,'diary')){const tr=oldTimeRefs(d);if(tr.length)previous.diary=tr[0]?.text||''}
  all[d]={...previous,...fields,saved:new Date().toISOString()};
  writeDayMap(raw,all);return all[d]
 }
