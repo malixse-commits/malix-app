@@ -21,7 +21,7 @@
     'salsiccia':['salsiccia','korv'],'kycklingkorv':['kycklingkorv','korv'],'vegetarisk korv':['vegetarisk korv','korv']
   };
   const sausageVariants=new Set(['grillkorv','kokkorv','kottkorv','flaskkorv','falukorv','wienerkorv','prinskorv','chorizo','salsiccia','kycklingkorv','vegetarisk korv']);
-  const recipesList=()=>typeof recipes!=='undefined'?recipes:[];
+  const recipesList=()=>window.malixInspirationRecipes?.()||(typeof recipes!=='undefined'?recipes:[]);
   const namesFor=value=>{const n=norm(value),set=new Set([n,...(aliases[n]||[]).map(norm)]);return [...set].filter(Boolean)};
   const matches=(stockItem,ingredient)=>{
     const stock=norm(stockItem),food=norm(ingredient);if(!stock||!food)return false;
