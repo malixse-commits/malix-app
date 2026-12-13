@@ -66,6 +66,14 @@
     for(const e of ['malix-meals-updated','malix-day-changed','malix-cloud-updated','malix-account-data-ready','malix-day-lock-changed'])document.addEventListener(e,render);
     window.addEventListener('storage',render);render();
   }
-  window.malixOpenFoodHistoryDate=k=>{document.querySelectorAll('main>.view').forEach(v=>v.classList.toggle('active-view',v.id==='foodLog'));choose(k);detail?.scrollIntoView({block:'start'})};
+  window.malixOpenFoodHistoryDate=k=>{
+    if(!valid(k)||!ready())return;
+    if(typeof window.malixShowFoodHistoryView==='function')window.malixShowFoodHistoryView();
+    else document.querySelectorAll('main>.view').forEach(v=>v.classList.toggle('active-view',v.id==='foodLog'));
+    choose(k);
+    // Explicit history navigation opens every enclosing disclosure, not inner optional sections.
+    for(let node=detail?.parentElement;node;node=node.parentElement){if(node.tagName==='DETAILS')node.open=true}
+    detail?.scrollIntoView({block:'start'});
+  };
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
 })();
