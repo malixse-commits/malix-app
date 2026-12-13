@@ -14,6 +14,8 @@
   const locked=k=>{try{const raw=localStorage.getItem('malix-time-day-locks-v1'),v=raw===null?{}:JSON.parse(raw);return !v||typeof v!=='object'||Array.isArray(v)||!!v[k]||window.malixFoodDayLocked?.(k)!==false}catch{return true}};
   const plain=v=>!!v&&typeof v==='object'&&!Array.isArray(v);
   let selected=key(new Date()),cursor=selected,mode='week',appPage=0,grid,title,detail,controls,appreciated,reflectionHost;
+  const drafts=new Map();let draftOwner=null;
+  function syncDraftOwner(){const owner=localStorage.getItem('malixLocalOwnerV1');if(owner!==draftOwner){drafts.clear();draftOwner=owner}return owner}
   function legacy(){const raw=localStorage.getItem(LEGACY);if(raw===null)return{};const v=JSON.parse(raw);if(!plain(v))throw Error('Äldre reflektioner kunde inte läsas säkert.');return v}
   function state(){const meals=store.read(MEALS),days=store.read(DAY);return{meals,days,old:legacy(),token:store.token(meals),dayToken:store.token(days)}}
   const textFields=(v,labels)=>Object.entries(labels).filter(([k])=>typeof v?.[k]==='string'&&v[k].trim()).map(([k,l])=>'<p><strong>'+esc(l)+'</strong><br>'+esc(v[k])+'</p>').join('');
@@ -22,6 +24,7 @@
     if(k&& !locked(k)){for(const [action,caption] of [['edit','Rätta måltiden'],['delete','Ta bort måltiden']]){const b=document.createElement('button');b.type='button';b.className='secondary';b.dataset['history'+(action==='edit'?'Edit':'Delete')]=String(i);b.textContent=caption;b.onclick=()=>{try{store.requireCurrent(token);if(!b.isConnected)throw Error('Öppna historiken igen.');if(action==='edit'){choose(k);window.editMeal(i,token)}else{window.deleteMeal(i,token);render()}}catch(e){store.report(e,controls.querySelector('[data-history-status]'))}};el.append(b)}}return el}
   function renderReflection(st){
     const k=selected,entry=st.days[k]||{},food=entry.foodReflection;
+    const owner=syncDraftOwner(),savedRaw=JSON.stringify(food??null),draft=drafts.get(k);
     if(food!==undefined&&!plain(food))throw Error('Matreflektionen kunde inte läsas säkert.');
     reflectionHost.innerHTML='<h3>Min matstund</h3><p>Du kan skriva om du vill, även om ingen måltid är registrerad.</p>';
     const earlier=textFields(entry,oldFields),old=textFields(st.old[k],oldFields);
@@ -29,14 +32,18 @@
     if(locked(k)){reflectionHost.insertAdjacentHTML('beforeend',textFields(food,fields)+'<p>Dagen är låst. Du kan läsa sparade reflektioner.</p>');return}
     const form=document.createElement('form');form.className='record-form';form.dataset.foodReflectionForm='1';
     form.innerHTML=Object.entries(fields).map(([name,q])=>'<label>'+esc(q)+'<textarea name="'+name+'" rows="2"></textarea></label>').join('')+'<button type="submit">Spara reflektion</button><button type="button" class="secondary" data-reflection-delete>Ta bort matreflektionen</button><p role="status" data-food-reflection-status></p>';
-    for(const name of Object.keys(fields))form.elements[name].value=typeof food?.[name]==='string'?food[name]:'';
-    const msg=form.querySelector('[data-food-reflection-status]'),guard=()=>{if(!form.isConnected||selected!==k||locked(k))throw Error('Dagen har ändrats eller är låst. Öppna den igen.');store.requireCurrent(st.dayToken)};
-    const save=(remove=false)=>{try{guard();const values=Object.fromEntries(Object.keys(fields).map(n=>[n,form.elements[n].value.trim()]));if(!remove&&!food&&!Object.values(values).some(Boolean)){msg.textContent='Inget behöver sparas.';return}const next={...st.days},day={...entry};if(remove)delete day.foodReflection;else day.foodReflection={...food,...values};next[k]=day;guard();store.write(DAY,next,st.dayToken);document.dispatchEvent(new CustomEvent('malix-food-reflection-changed',{detail:{date:k}}));render();reflectionHost.querySelector('[data-food-reflection-status]')?.append(document.createTextNode(remove?'Matreflektionen är borttagen.':'Matreflektionen är sparad.'))}catch(e){msg.textContent=e.message}};
+    for(const name of Object.keys(fields))form.elements[name].value=draft?draft.values[name]:typeof food?.[name]==='string'?food[name]:'';
+    const valuesOf=()=>Object.fromEntries(Object.keys(fields).map(n=>[n,form.elements[n].value]));
+    form.oninput=()=>{if(owner&&owner===syncDraftOwner())drafts.set(k,{values:valuesOf(),base:draft?.base??savedRaw})};
+    const msg=form.querySelector('[data-food-reflection-status]'),guard=()=>{if(!form.isConnected||selected!==k||!owner||owner!==syncDraftOwner()||locked(k))throw Error('Dagen har ändrats eller är låst. Öppna den igen.');store.requireCurrent(st.dayToken)};
+    if(draft&&draft.base!==savedRaw){msg.textContent='En sparad matreflektion har ändrats. Din osparade text finns kvar. Kontrollera båda versionerna innan du sparar.';const d=document.createElement('details');d.innerHTML='<summary>Visa senast sparad matreflektion</summary>'+textFields(food,fields);form.prepend(d);const b=document.createElement('button');b.type='button';b.textContent='Använd min text efter kontroll';b.onclick=()=>{try{guard();drafts.set(k,{values:valuesOf(),base:savedRaw});render()}catch(e){msg.textContent=e.message}};form.append(b)}
+    const save=(remove=false)=>{try{guard();if(drafts.get(k)&&drafts.get(k).base!==savedRaw)throw Error('Kontrollera den ändrade matreflektionen först.');const values=Object.fromEntries(Object.keys(fields).map(n=>[n,form.elements[n].value.trim()]));if(!remove&&!food&&!Object.values(values).some(Boolean)){msg.textContent='Inget behöver sparas.';return}const next={...st.days},day={...entry};if(remove)delete day.foodReflection;else day.foodReflection={...food,...values};next[k]=day;guard();store.write(DAY,next,st.dayToken);drafts.delete(k);document.dispatchEvent(new CustomEvent('malix-food-reflection-changed',{detail:{date:k}}));render();reflectionHost.querySelector('[data-food-reflection-status]')?.append(document.createTextNode(remove?'Matreflektionen är borttagen.':'Matreflektionen är sparad.'))}catch(e){msg.textContent=e.message}};
     form.onsubmit=e=>{e.preventDefault();save()};const del=form.querySelector('[data-reflection-delete]');del.hidden=!food;del.onclick=()=>{try{guard();if(confirm('Ta bort endast matreflektionen för den här dagen?'))save(true)}catch(e){msg.textContent=e.message}};reflectionHost.append(form)
   }
   function render(){
     if(!grid)return;
-    if(!ready()){grid.replaceChildren();detail.textContent='Historiken visas när kontot är redo.';appreciated.replaceChildren();reflectionHost.replaceChildren();return}
+    syncDraftOwner();
+    if(!ready()){grid.replaceChildren();detail.textContent='Historiken visas när kontot är redo.';appreciated.replaceChildren();reflectionHost.replaceChildren();controls.querySelector('[data-undated]').hidden=true;controls.querySelector('[data-undated] div').replaceChildren();return}
     try{const st=state();controls.querySelector('[data-history-date]').value=selected;
       const days=mode==='week'?Array.from({length:7},(_,i)=>shift(monday(cursor),i)):Array.from({length:new Date(new Date(cursor+'T12:00:00').getFullYear(),new Date(cursor+'T12:00:00').getMonth()+1,0).getDate()},(_,i)=>cursor.slice(0,7)+'-'+String(i+1).padStart(2,'0'));
       title.textContent=mode==='week'?label(days[0])+' – '+label(days[6]):new Date(cursor+'T12:00:00').toLocaleDateString('sv-SE',{month:'long',year:'numeric'});
