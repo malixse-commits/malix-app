@@ -166,7 +166,19 @@ async function grant(t){assert.ok((await req('/rest/v1/user_plus_entitlements',{
 async function textPlan(t,name){await week(t);await t.p.locator('[data-week-add]').first().click();await t.p.locator('[data-week-form] [name=name]').fill(name);await t.p.locator('[data-week-form] button[type=submit]').click();await t.ready()}
 async function recipePlan(t,id,day){await week(t);await t.p.locator('[data-week-add]').nth(day).click();await t.p.locator('[data-week-form] [name=kind]').selectOption('recipe');await t.p.locator('[data-week-form] [name=recipeId]').selectOption(id);await t.p.locator('[data-week-form] button[type=submit]').click();await t.ready()}
 
-async function history(t,date){await t.p.evaluate(k=>window.malixOpenFoodHistoryDate(k),date);await expect(t.p.locator('#foodMomentReflection')).toBeVisible()}
+async function history(t,date){
+ const {p}=t;
+ await p.locator('#homeButton').click();
+ await p.locator('#home [data-calm-open="foodHub"]').click();
+ await p.locator('#foodHub [data-calm-open="foodToday"]').click();
+ await p.locator('#foodToday [data-food-history-open]').click();
+ await expect(p.locator('#foodMomentReflection')).toBeVisible();
+ await expect(p.locator('[data-food-history-disclosure]')).toHaveJSProperty('open',true);
+ await p.locator('[data-history-date]').fill(date);
+ await p.locator('[data-history-date]').dispatchEvent('change');
+ await expect(p.locator('#foodMomentReflection')).toBeVisible();
+ await expect(p.locator('[data-history-date]')).toHaveValue(date);
+}
 const form=t=>t.p.locator('[data-food-reflection-form]');
 async function fill(t,field,value){await form(t).locator('[name='+field+']').fill(value)}
 async function saveRef(t){await form(t).locator('button[type=submit]').click();await t.ready()}
