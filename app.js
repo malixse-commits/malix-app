@@ -94,7 +94,7 @@ function renderCards(target,list,empty='Inga träffar ännu.'){const e=$(target)
 function renderBank(list=recipes){renderCards('#recipeBankResults',list)}
 document.addEventListener('click',e=>{const b=e.target.closest('[data-inspiration-recipe]');if(b)window.openRecipe?.(b.dataset.inspirationRecipe)});
 $('#recipeSearch')?.addEventListener('input',e=>{const q=e.target.value.toLowerCase();renderBank(recipes.filter(r=>(r.name+' '+r.ingredients.join(' ')+' '+r.tags.join(' ')).toLowerCase().includes(q)))});
-$$('[data-recipe-tag]').forEach(b=>b.addEventListener('click',()=>{const t=b.dataset.recipeTag;renderBank(t==='alla'?recipes:recipes.filter(r=>r.tags.includes(t)))}));
+$$('[data-recipe-tag]').forEach(b=>b.addEventListener('click',()=>{const t=b.dataset.recipeTag;renderBank(t==='alla'?recipes:recipes.filter(r=>['frukost','lunch','middag','mellanmål'].includes(t)?window.malixRecipeMealCategory(r,t):r.tags.includes(t)))}));
 function budgetOk(r){return state.budget==='any'||!state.budget||r.budget===state.budget} function timeOk(r){return !state.time||r.time<=Number(state.time)} function tagOk(r){return !state.tag||state.tag==='överraska'||r.tags.includes(state.tag)}
 $('#showSuggestions')?.addEventListener('click',()=>renderCards('#suggestions',recipes.filter(r=>budgetOk(r)&&timeOk(r)&&tagOk(r)).sort(()=>Math.random()-.5).slice(0,3)));
 function textMatch(r,q){q=q.toLowerCase().trim();return (r.name+' '+r.ingredients.join(' ')+' '+r.leftovers.join(' ')).toLowerCase().includes(q)}
