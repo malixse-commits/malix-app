@@ -79,7 +79,7 @@
   function resetDraft(form){ensureDraft(form).entries=[];renderDraft(form)}
   function upsertManualEntry(form,text){
     const clean=String(text||'').trim(),draft=ensureDraft(form);if(!clean)return null;
-    let row=draft.entries.find(x=>x.kind==='manual');
+    let row=draft.entries.find(x=>x.kind==='manual'&&x.source!=='reused-meal-text');
     if(row)row.text=clean;
     else{row={id:itemId(),kind:'manual',source:'manual',originalFood:null,displayFood:null,amount:null,unit:null,rawQuantity:null,text:clean};draft.entries.push(row)}
     renderDraft(form);return row.id;
@@ -141,9 +141,10 @@
     setTimeout(()=>amountInput.select(),0);
   }
 
-  function openManualEditor(form){
+  function openManualEditor(form,id=null){
     const panel=form.querySelector('#manualMealEntry'),input=form.querySelector('#manualMealText');if(!panel||!input)return;
-    const manual=ensureDraft(form).entries.find(x=>x.kind==='manual');
+    const manual=ensureDraft(form).entries.find(x=>x.kind==='manual'&&(id!==null?String(x.id)===String(id):x.source!=='reused-meal-text'));
+    input.dataset.editManualId=manual?String(manual.id):'';
     input.value=manual?.text||'';
     form.dataset.simpleStep='other';panel.hidden=false;
     form.querySelector('input[name="portion"]')?.closest('label')?.removeAttribute('hidden');
@@ -155,7 +156,7 @@
     const entries=ensureDraft(form).entries;
     box.innerHTML=entries.length?`<strong>Det här har du valt:</strong><div class="selected-food-list">${entries.map(entry=>`<div class="selected-food-row"><span>${esc(entryText(entry))}</span><div class="chips">${entry.kind==='manual'?`<button type="button" class="secondary" data-edit-manual="${esc(entry.id)}">Ändra</button>`:entry.source==='food-bank'&&entry.id?`<button type="button" class="secondary" data-change-amount="${esc(entry.id)}">Ändra mängd</button>`:''}<button type="button" class="secondary" data-remove-meal-item="${esc(entry.id)}">Ta bort</button></div></div>`).join('')}</div><button type="button" class="secondary" id="clearSimpleMeal">Börja om</button>`:'<p class="note">Inget valt ännu.</p>';
     box.querySelectorAll('[data-remove-meal-item]').forEach(b=>b.addEventListener('click',()=>removeDraftEntry(form,b.dataset.removeMealItem)));
-    box.querySelectorAll('[data-edit-manual]').forEach(b=>b.addEventListener('click',()=>openManualEditor(form)));
+    box.querySelectorAll('[data-edit-manual]').forEach(b=>b.addEventListener('click',()=>openManualEditor(form,b.dataset.editManual)));
     box.querySelector('#clearSimpleMeal')?.addEventListener('click',()=>resetDraft(form));
     box.querySelectorAll('[data-change-amount]').forEach(b=>b.onclick=()=>{
       const row=entries.find(x=>x.id===b.dataset.changeAmount);
@@ -189,14 +190,13 @@
       const label=form.querySelector('select[name="'+name+'"]')?.closest('label');
       if(label)notes.append(label);
     }
-    form.addEventListener('submit',e=>{
-      if(!manualPanel.hidden){
-        if(!manualInput.value.trim()){
-          e.preventDefault();e.stopImmediatePropagation();manualInput.focus();return;
-        }
-        upsertManualEntry(form,manualInput.value);
-      }
-    },true);
+    // The diary is the sole submit owner; it calls this before reading the draft.
+    window.malixPrepareMealDraftForSave=target=>{
+      if(target!==form||manualPanel.hidden)return true;
+      if(!manualInput.value.trim()){manualInput.focus();return false}
+      if(manualInput.dataset.editManualId)updateDraftEntry(form,manualInput.dataset.editManualId,{text:manualInput.value.trim()});else upsertManualEntry(form,manualInput.value);
+      return true;
+    };
     function searchFoods(query,type){if(window.MalixFoodBank?.search)return window.MalixFoodBank.search(query,type,18);const q=query.toLocaleLowerCase('sv-SE');return fallbackFoods.filter(food=>food.toLocaleLowerCase('sv-SE').includes(q)).slice(0,12)}
     const store=window.malixFoodStorage;
     function renderFoodChoice(type){
@@ -238,8 +238,7 @@
             }
             const reuse=name=>{
               if(!store.current(token)){clear();return}
-              const manual=ensureDraft(form).entries.find(x=>x.kind==='manual');
-              upsertManualEntry(form,[manual?.text,name].filter(Boolean).join(', '));
+              addDraftEntry(form,{kind:'manual',source:'reused-meal-text',text:name,originalFood:null,displayFood:null,amount:null,unit:null,rawQuantity:null});
               clear();
             };
             if(q)for(const row of stockSearch(q)){
@@ -248,7 +247,7 @@
                 if(store.current(token)&&addKitchenStockCandidate(form,row))clear();
               }).dataset.kitchenStockId=row.id;
             }
-            if(previous.size||recipes.length)note('Kopiera som text. Lagret ändras inte.');
+            if(previous.size||recipes.length)note('Tidigare måltider och recept kopieras som text utan lagerändring. Andra val kan påverka lagret när du sparar.');
             const names=[...previous.keys()];
             if(!q)names.sort((a,b)=>previous.get(b)-previous.get(a));
             for(const name of names.slice(0,3))button('Tidigare · '+name,()=>reuse(name));
@@ -277,11 +276,11 @@
       const next=localStorage.getItem('malixLocalOwnerV1');
       if(next===owner){choiceRoot.querySelector('input')?.oninput();return}
       owner=next;
-      choiceRoot.replaceChildren();resetDraft(form);manualInput.value='';manualPanel.hidden=true;form.reset();
+      choiceRoot.replaceChildren();resetDraft(form);manualInput.value='';manualInput.dataset.editManualId='';manualPanel.hidden=true;form.reset();
       document.querySelector('#foodQuantityDialog[open]')?.close();
     });
     function chooseMeal(type){
-      if(!manualPanel.hidden&&manualInput.value.trim())upsertManualEntry(form,manualInput.value);
+      if(!manualPanel.hidden&&manualInput.value.trim())window.malixPrepareMealDraftForSave(form);
       mealSelect.value=type;mealSelect.dispatchEvent(new Event('change',{bubbles:true}));sessionStorage.setItem('malix-selected-meal-type',type);form.dataset.simpleStep='food';mealFor.textContent=`Du loggar: ${type}`;flow.querySelectorAll('[data-simple-meal]').forEach(b=>b.setAttribute('aria-pressed',String(b.classList.toggle('active',b.dataset.simpleMeal===type))));renderFoodChoice(type);const recipeAllowed=mealTypes.some(([name])=>name===type),readyAllowed=['Lunch','Middag'].includes(type);extraRoot.innerHTML=`${recipeAllowed?'<button type="button" class="secondary" data-simple-action="recipe">📖 Välj recept</button>':''}${readyAllowed?'<button type="button" class="secondary" data-simple-action="ready">⚡ Färdigt & enkelt</button>':''}<button type="button" class="secondary" data-simple-action="other">➕ Skriv själv</button>`;step2.hidden=false;manualPanel.hidden=true;renderSelected(form)}
     flow.querySelectorAll('[data-simple-meal]').forEach(b=>b.addEventListener('click',()=>chooseMeal(b.dataset.simpleMeal)));
     form.addEventListener('malix-meal-draft-changed',()=>{
@@ -292,8 +291,8 @@
       }
     });
     flow.addEventListener('click',e=>{const b=e.target.closest('[data-simple-action]');if(!b)return;const action=b.dataset.simpleAction;if(action==='recipe'){sessionStorage.setItem('malix-selected-meal-type',mealSelect.value);const trigger=document.querySelector('[data-calm-open="recipeBank"]')||document.querySelector('[data-open="recipeBank"]');if(trigger)trigger.click();return}if(action==='other'){openManualEditor(form);if(portionLabel)portionLabel.hidden=false;manualPanel.scrollIntoView({behavior:'smooth',block:'center'});return}form.dataset.simpleStep=action;manualPanel.hidden=true;setTimeout(()=>document.querySelector('[data-ready-foods]')?.scrollIntoView({behavior:'smooth',block:'start'}),0)});
-    flow.querySelector('#saveManualMeal')?.addEventListener('click',()=>{const text=manualInput.value.trim();if(!text){manualInput.focus();return}upsertManualEntry(form,text);manualPanel.hidden=true;form.dataset.simpleStep='food';if(portionLabel)portionLabel.hidden=true});
-    flow.querySelector('#cancelManualMeal')?.addEventListener('click',()=>{manualPanel.hidden=true;manualInput.value='';form.dataset.simpleStep='food';if(portionLabel)portionLabel.hidden=true});
+    flow.querySelector('#saveManualMeal')?.addEventListener('click',()=>{const text=manualInput.value.trim();if(!text){manualInput.focus();return}if(manualInput.dataset.editManualId)updateDraftEntry(form,manualInput.dataset.editManualId,{text});else upsertManualEntry(form,text);manualInput.dataset.editManualId='';manualPanel.hidden=true;form.dataset.simpleStep='food';if(portionLabel)portionLabel.hidden=true});
+    flow.querySelector('#cancelManualMeal')?.addEventListener('click',()=>{manualPanel.hidden=true;manualInput.value='';manualInput.dataset.editManualId='';form.dataset.simpleStep='food';if(portionLabel)portionLabel.hidden=true});
     // Diary owns coordinated saving; do not deduct from a separate submit listener.
     form.addEventListener('reset',()=>setTimeout(()=>{notes.open=false;choiceRoot.replaceChildren();resetDraft(form);form.removeAttribute('data-simple-step');sessionStorage.removeItem('malix-selected-meal-type');step2.hidden=true;manualPanel.hidden=true;manualInput.value='';foodLabel.hidden=true;if(portionLabel)portionLabel.hidden=true;flow.querySelectorAll('[data-simple-meal]').forEach(b=>{b.classList.remove('active');b.setAttribute('aria-pressed','false')})},0));
     renderSelected(form);collapseHistory()}
