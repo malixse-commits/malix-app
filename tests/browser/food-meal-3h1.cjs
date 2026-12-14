@@ -121,8 +121,9 @@ const originalFixture=()=>({[mk]:JSON.stringify([{meal:'Lunch',food:'Syntetisk t
 const dk='malix-my-day-v1',tk='malix-my-time-v1',oldk='malix-reflection-diary-v2',day='2025-01-03',otherDay='2025-01-04',lockedDay='2025-01-05';
 const fixture=()=>({...originalFixture(),'malix-recipe-favorites-v1':JSON.stringify([{recipeId:'stroganoff'}]),[dk]:JSON.stringify({[otherDay]:{good:'Bevara dag',diary:'Bevara anteckning',unknown:{x:1},foodReflection:{liked:'Tidigare mat',custom:17}}}),[tk]:JSON.stringify([{type:'reflection',localDate:day,date:day+'T12:00:00',text:'Syntetisk äldre tidsreflektion'}]),[oldk]:JSON.stringify({[day]:{good:'Äldre matreflektion',unknown:4}}),'malix-food-day-locks-v1':JSON.stringify({[lockedDay]:{locked:true}}),[mk]:JSON.stringify(Array.from({length:40},(_,i)=>({meal:'Lunch',food:'Syntetisk historisk måltid '+i,date:new Date(Date.UTC(2024,0,i+1,12)).toISOString(),taste:'😋 Väldigt gott',extra:i})))});
 let serial=0;
-async function setup(){
+async function setup(group){
  const email='test-'+tag+'-'+(++serial)+'@example.invalid',id=await create(email),access=await token(email),seed=fixture();
+ if(group==='kitchenAndShopping'){const state=JSON.parse(seed[kk]);state.stock.push({id:'oats-test',item:'Havregryn',place:'Skafferi',amount:'1 kg',kind:'raw',extra:42},{id:'prepared-test',item:'Syntetisk färdig mat',place:'Frys',amount:'2 portion',kind:'prepared'});state.shopping.push({id:'auto-test',item:'Ris',source:'Tog slut efter måltid',category:'Skafferi',done:false,kind:'raw',preferredPlace:'Skafferi',requestedAmount:'500 g'});seed[kk]=JSON.stringify(state)}
  assert.ok((await req('/rest/v1/user_app_state',{token:access,method:'POST',body:{user_id:id,state:seed}})).ok);
  const c=await context(),p=await c.newPage(),answers=[],dialogs=[];
  p.on('dialog',async d=>{dialogs.push({type:d.type(),message:d.message()});const a=answers.shift();if(d.type()==='confirm'&&a===true)await d.accept();else if(d.type()==='prompt'&&typeof a==='string')await d.accept(a);else await d.dismiss()});
@@ -202,6 +203,53 @@ async function manual(t,text){await t.p.locator('[data-simple-action=other]').cl
 async function saved(t){await submit(t).click();await t.ready()}
 async function sameStock(t,before){assert.equal(await t.raw(kk),before[kk]);assert.equal(await t.raw(ck),before[ck]);}
 const groups={
+ async kitchenAndShopping(t){
+  const {p}=t,hub=p.locator('#kitchenHub'),k=p.locator('#smartKitchen'),free=p.locator('#freeShoppingList');
+  const menu=async()=>{await p.locator('#homeButton').click();await p.locator('#home [data-calm-open=foodHub]').click()};
+  const openKitchen=async()=>{await menu();await p.locator('#foodHub [data-calm-open=kitchenHub]').click();await expect(hub).toBeVisible();await hub.locator('[data-calm-open=smartKitchen]').click();await expect(k).toBeVisible()};
+  const openFree=async()=>{await menu();await p.locator('#foodHub [data-calm-open=freeShoppingList]').click();await expect(free).toBeVisible()};
+  const shot=async(name)=>{await p.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));await p.waitForTimeout(300);assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'overflow '+name);await p.screenshot({path:path.join(artifacts,name+'.png'),fullPage:true})};
+  const before=await t.snapshot();
+  await openFree();await expect(free.getByRole('button',{name:/Automatisk PLUS-lista/})).toBeVisible();
+  await free.locator('#freeShoppingInput').fill('Syntetisk manuell vara');await free.locator('#freeShoppingInput').press('Enter');
+  const manual=free.locator('article').filter({hasText:'Syntetisk manuell vara'});
+  await manual.getByRole('checkbox').check();await expect(manual.getByRole('checkbox')).toBeChecked();
+  assert.equal(await t.raw(kk),before[kk]);await manual.getByRole('button',{name:'Ta bort'}).click();await expect(manual).toHaveCount(0);
+  await free.getByRole('button',{name:/Automatisk PLUS-lista/}).click();await expect(k.locator('[data-kitchen-access]')).toBeVisible();await expect(k).not.toContainText('Syntetisk soppa');await expect(k.locator('#plusShoppingList')).toBeHidden();await k.locator('[data-kitchen-back]').click();await expect(free).toBeVisible();
+  await openKitchen();await expect(k.locator('[data-kitchen-access]')).toBeVisible();await expect(k.locator('#plusStockList')).toBeHidden();assert.equal(await t.raw(kk),before[kk]);assert.equal(await t.raw(mk),before[mk]);
+  passed('3H.3 FREE manual check/delete without inventory change; both PLUS entrances protected');
+  await grant(t);
+  const select=async key=>{await k.locator('[data-kitchen-filter="'+key+'"]').click();await expect(k.locator('[data-kitchen-filter="'+key+'"]')).toHaveAttribute('aria-pressed','true')};
+  for(const [name,width,height] of [['desktop',1280,920],['mobile',390,844],['narrow',320,780]]){
+   await p.setViewportSize({width,height});await openKitchen();await expect(k.locator('#plusStockList')).toBeVisible();await shot(name+'-kitchen-overview');
+   await select('ready');await expect(k.locator('#plusStockList')).toContainText('Syntetisk soppa');await expect(k.locator('#plusStockList')).toContainText('Syntetisk färdig mat');await expect(k.locator('#plusStockList')).not.toContainText('Havregryn');await shot(name+'-ready-food');
+   await select('Frys');await expect(k.locator('#plusStockList')).toContainText('Syntetisk färdig mat');await expect(k.locator('#plusStockList')).not.toContainText('Syntetisk soppa');
+   await select('Skafferi');await expect(k.locator('#plusStockList')).toContainText('Havregryn');await expect(k.locator('#plusStockList')).not.toContainText('Vatten');
+   await select('Kyl');await expect(k.locator('#plusStockList')).toContainText('Vatten');
+   await openFree();await shot(name+'-manual-shopping');
+   await free.getByRole('button',{name:/Automatisk PLUS-lista/}).press('Enter');await expect(k.locator('h2')).toBeFocused();await expect(k.locator('#plusShoppingList')).toContainText('Ris');await expect(k.locator('#plusStockList')).toBeHidden();await shot(name+'-plus-shopping');
+   await k.locator('[data-kitchen-back]').click();await expect(free.locator('h2')).toBeFocused();
+  }
+  assert.equal(await t.raw(kk),before[kk]);assert.equal(await t.raw(mk),before[mk]);
+  passed('3H.3 grouped stock, ready food filter, both shopping lists, keyboard and 320px screenshots without writes');
+  await openKitchen();await select('Skafferi');
+  const row=async()=> (await t.read(kk)).stock.find(x=>x.id==='oats-test');
+  t.answers.push('500 g');await k.locator('[data-plus-stock-add=oats-test]').click();assert.match((await row()).amount,/1[,.]5\s*kg|1500\s*g/);assert.equal((await row()).extra,42);
+  t.answers.push('Frys','hela mängden');await k.locator('[data-plus-stock-move=oats-test]').click();assert.equal((await row()).place,'Frys');await select('Frys');
+  const prior=await t.raw(kk);t.answers.push('750 g',false);await k.locator('[data-plus-stock-correct=oats-test]').click();assert.equal(await t.raw(kk),prior);
+  t.answers.push('750 g',true);await k.locator('[data-plus-stock-correct=oats-test]').click();assert.equal((await row()).amount,'750 g');assert.equal((await row()).extra,42);
+  await select('Kyl');await k.locator('[data-plus-stock-form-toggle]').click();await expect(k.locator('#plusStockForm [name=place]')).toHaveValue('Kyl');
+  await k.locator('#plusStockForm [name=item]').fill('Syntetisk ny råvara');await k.locator('#plusStockForm [name=kind]').selectOption('raw');await k.locator('#plusStockForm [name=amount]').fill('2 st');await k.locator('#plusStockForm button.primary').click();await expect(k.locator('#plusStockList')).toContainText('Syntetisk ny råvara');
+  await t.ready();assert.deepEqual((await t.read(kk)).shopping,JSON.parse(before[kk]).shopping);assert.equal(await t.raw(mk),before[mk]);
+  passed('3H.3 replenish, move, cancel and confirm correction, metadata preserved, add with selected place');
+  await openFree();const freeBefore=await t.raw('malix-shopping-list-v1');
+  await free.getByRole('button',{name:/Automatisk PLUS-lista/}).click();await expect(k.locator('#plusShoppingList')).toContainText('500 g');
+  t.answers.push('250 g','Skafferi');await k.locator('[data-plus-shop-bought=auto-test]').click();const partial=await t.read(kk);assert.match(partial.shopping.find(x=>x.id==='auto-test').requestedAmount,/250\s*g/);assert.equal(partial.stock.filter(x=>x.item==='Ris').length,1);
+  t.answers.push('250 g','Skafferi');await k.locator('[data-plus-shop-bought=auto-test]').click();const final=await t.read(kk);assert.ok(!final.shopping.some(x=>x.id==='auto-test'));assert.equal(final.stock.filter(x=>x.item==='Ris').length,1);assert.match(final.stock.find(x=>x.item==='Ris').amount,/500\s*g/);
+  assert.equal(await t.raw('malix-shopping-list-v1'),freeBefore);assert.equal(await t.raw(mk),before[mk]);assert.equal(await t.raw(ck),before[ck]);
+  await t.flush();await logout(p);const other='kitchen-'+randomUUID()+'@example.invalid';await create(other);await login(p,other);await openFree();await expect(free).not.toContainText('Syntetisk manuell vara');await free.getByRole('button',{name:/Automatisk PLUS-lista/}).click();await expect(k.locator('[data-kitchen-access]')).toBeVisible();await expect(k).not.toContainText('Ris');
+  passed('3H.3 partial and full PLUS purchase updates stock once, manual list unchanged, synced state and account switch');
+ },
  async inspiration(t){
   const {p}=t,hub=p.locator('#foodHelpHub');
   const open=async()=>{
@@ -339,7 +387,7 @@ const groups={
 async function run(){
  await new Promise((resolve,reject)=>server.listen(0,'127.0.0.1',resolve).once('error',reject));origin='http://127.0.0.1:'+server.address().port;browser=await chromium.launch();
  const failures=[];
- for(const [name,fn] of Object.entries(groups)){let t;try{t=await setup();await fn(t)}catch(e){failures.push(name);console.error('FAIL '+name,e)}finally{if(t)await t.c.close()}}
+ for(const [name,fn] of Object.entries(groups)){let t;try{t=await setup(name);await fn(t)}catch(e){failures.push(name);console.error('FAIL '+name,e)}finally{if(t)await t.c.close()}}
  if(failures.length)throw Error('Failed groups: '+failures.join(', '));
 }
 run().catch(e=>{console.error(e);process.exitCode=1}).finally(async()=>{if(browser)await browser.close();server.close()});

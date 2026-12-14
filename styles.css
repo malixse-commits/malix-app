@@ -134,3 +134,36 @@
 #finder #suggestions{grid-template-columns:repeat(3,minmax(0,1fr))}
 #finder #suggestions:focus-visible{outline:3px solid #23593e}
 @media(max-width:740px){#finder #suggestions{grid-template-columns:minmax(0,1fr)}}
+
+/* 3H.3: one kitchen owner, two distinct shopping paths */
+:is(#kitchenHub,#smartKitchen,#freeShoppingList) h2{font-family:Georgia,serif;color:#493629;font-size:clamp(1.8rem,5vw,2.7rem);line-height:1.15;overflow-wrap:anywhere}
+:is(#smartKitchen,#freeShoppingList) [hidden]{display:none!important}
+#kitchenHub .kitchen-entry-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:20px 0}
+#kitchenHub .food-entry{display:flex;flex-direction:column;align-items:stretch;min-width:0;padding:0;overflow:hidden;text-align:left;background:#fffdf8;color:#47392e;border:1px solid #a68e75;border-radius:20px;cursor:pointer}
+#kitchenHub .food-art{display:block;width:100%;height:auto;background:#ede2cb}
+#kitchenHub .food-entry-copy{display:grid;gap:6px;padding:14px}
+#kitchenHub .food-entry-copy strong{font-size:1.2rem;line-height:1.3}
+#kitchenHub .food-entry-copy small{color:#655547;line-height:1.45}
+.kitchen-place-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:20px 0}
+#smartKitchen [data-kitchen-filter]{display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:4px;padding:12px;background:#fffdf8;border:1px solid #c9bcaa;color:#403329}
+#smartKitchen [data-kitchen-filter] span{font-size:1.35rem}
+#smartKitchen [data-kitchen-filter][aria-pressed=true]{background:#e2eadd;border:2px solid #45624f;padding:11px}
+#smartKitchen [data-kitchen-filter] small{font-size:.875rem}
+.kitchen-list-links{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:16px 0}
+.kitchen-list-links>*{display:grid;align-content:center;gap:5px;text-align:left;padding:14px;min-width:0;border-radius:16px;overflow-wrap:anywhere}
+.kitchen-list-links small{font-size:.9rem;line-height:1.4}
+.kitchen-current{background:#e4ecdf;border:1px solid #afbea8;color:#354b3a}
+#smartKitchen .kitchen-place-group{margin-top:20px}
+#smartKitchen .kitchen-place-group h4{font-size:1.1rem;color:#493629;margin:12px 0}
+#smartKitchen .kitchen-stock-row{padding:14px;background:#fffdf8;border:1px solid #dcd7c9;border-radius:16px;margin:10px 0;display:grid;gap:10px}
+#smartKitchen .kitchen-stock-row small{display:block;color:#655346}
+#smartKitchen .kitchen-stock-row .chips{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+#smartKitchen .kitchen-stock-row .chips button{font-size:.9rem;padding:8px;min-width:0;text-align:center}
+#smartKitchen #plusShoppingList .history-meal{background:#fffdf8;border:1px solid #dcd7c9;border-radius:16px;padding:14px;margin:10px 0}
+#smartKitchen #plusShoppingList .history-meal small{display:block}
+#smartKitchen summary{cursor:pointer;min-height:44px;padding:8px 0}
+#freeShoppingList #freeShoppingItems article{flex-wrap:wrap}
+#freeShoppingList #freeShoppingItems label{min-width:0}
+#freeShoppingList #freeShoppingItems input[type=checkbox]{width:24px;height:24px;min-height:24px;flex:none}
+@media(max-width:740px){#kitchenHub .kitchen-entry-grid,.kitchen-list-links{grid-template-columns:minmax(0,1fr)}#kitchenHub .food-entry{flex-direction:row;align-items:center}#kitchenHub .food-art{width:34%;flex:none;align-self:stretch;object-fit:contain} .kitchen-place-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:355px){#smartKitchen .kitchen-stock-row .chips{grid-template-columns:minmax(0,1fr)}}

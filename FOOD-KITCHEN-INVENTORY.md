@@ -87,3 +87,9 @@ Granskaren godkände de testade funktionerna på food-kitchen-review i 1becb4fdc
 
 ## 3H.2 – Under utveckling
 Inspirera mig visar högst tre förslag i taget. calm-navigation.js äger ingångarna, finder-v2.js väljer förslag från befintlig receptbank. Råvarusökning är fri. Förslag från sparat förråd kräver PLUS. Ingen måltidsregistrering krävs.
+
+## 3H.2 – Godkänd utvecklingsetapp
+Granskaren godkände 286fb8ee869d680d370ff6ba47b52432b7756c1e för fortsatt utveckling efter åtta PASS-kontroller i [körning 49256464792](https://github.com/malixse-commits/malix-app/actions/runs/49256464792/job/151539283583) och visuell granskning av [bildpaket 16736141971](https://github.com/malixse-commits/malix-app/actions/runs/49256464792/artifacts/16736141971). Receptkort, förrådsmatchning, PLUS/FREE, 320 px och förstorad text godkända i testade flöden. Inför slutgranskning 3H: sidhuvudet täcker delvis rubriken i narrow-stock-improved.png; kontrollera återgång från receptdetalj, tangentbordsfokus och tillgänglighet. Fysisk mobil och faktisk skärmläsare ej verifierade. Samlad regression och oberoende produktionsbackup kvarstår; ingen publicering.
+
+## 3H.3 – Under utveckling
+Mitt kök och Jag ska handla: tydligare platsgrupper, färdiglagat och rester, separata manuella och PLUS-listor. Samma lagringsnycklar, lagerberäkning och bekräftade skrivvägar. Smart-kitchen äger förråd och PLUS-lista; calm-navigation äger den manuella listan och navigeringen. Ingen ny betalmodell, ingen databasändring eller publicering.
