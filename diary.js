@@ -48,9 +48,9 @@
         const otherButton=simpleFlow.querySelector('[data-simple-action="other"]');
         otherButton?.click();
         const legacyText=String(meal.food||'').trim();
-        if(legacyText)window.malixMealDraftUpsertManual(form,legacyText);
+        const manualId=legacyText?window.malixMealDraftUpsertManual(form,legacyText):null;
         const manualInput=form.querySelector('#manualMealText');
-        if(manualInput)manualInput.value=legacyText;
+        if(manualInput){manualInput.value=legacyText;manualInput.dataset.editManualId=manualId?String(manualId):'';}
       }
     }else{
       const parts=String(meal.food||'').split(/,\s*/).filter(Boolean),known=knownFoodsForMeal(mealSelect.value),unknown=[];
