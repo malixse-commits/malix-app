@@ -173,14 +173,15 @@
     #simpleMealFlow .chips{flex-wrap:wrap}
     #simpleMealFlow [hidden]{display:none!important}
     #simpleMealFlow button[aria-pressed=true]{outline:3px solid currentColor}
-    #mealForm > #activeLogDateTop{display:block!important}
+    #mealForm > #activeLogDateTop{display:grid!important;gap:4px}
+    #mealForm:has(#manualMealEntry:not([hidden])) #simpleMealFlow #simpleMealSelected{display:none!important}
     #mealForm:has(#manualMealEntry:not([hidden])) #simpleFoodChoices,
     #mealForm:has(#manualMealEntry:not([hidden])) #simpleMealFlow #simpleExtraChoices{display:none!important}
     #mealForm[data-simple-step] > #mealNotes{display:block!important}
     #mealNotes summary{cursor:pointer;padding:12px 0}
     #simpleMealFlow .simple-food-search{box-sizing:border-box;font-size:1rem}
     `;document.head.appendChild(style);
-    const flow=document.createElement('section');flow.id='simpleMealFlow';flow.className='panel calm';flow.innerHTML=`<div id="simpleMealStep1" class="simple-step"><h3>1. Vilken måltid?</h3><div class="meal-choice-grid">${mealTypes.map(([name,emoji])=>`<button type="button" class="secondary" data-simple-meal="${name}">${emoji} ${name}</button>`).join('')}</div></div><div id="simpleMealStep2" class="simple-step" hidden><h3>2. Vad åt du?</h3><p id="simpleMealFor" class="note"></p><div id="simpleFoodChoices"></div><div id="simpleMealSelected" aria-live="polite"></div><div id="simpleExtraChoices" class="meal-choice-grid"></div><div id="manualMealEntry" class="simple-step" hidden><label>Skriv själv<textarea id="manualMealText" rows="3" placeholder="Skriv det du åt eller drack"></textarea></label><div class="manual-meal-actions"><button type="button" class="secondary" id="cancelManualMeal">Avbryt</button><button type="button" class="primary" id="saveManualMeal">Klar</button></div></div></div>`;form.insertBefore(flow,form.firstChild);if(mealLabel)mealLabel.hidden=true;if(foodLabel)foodLabel.hidden=true;foodArea.readOnly=true;if(portionLabel)portionLabel.hidden=true;
+    const flow=document.createElement('section');flow.id='simpleMealFlow';flow.className='panel calm';flow.innerHTML=`<div id="simpleMealStep1" class="simple-step"><h3>1. Vilken måltid?</h3><div class="meal-choice-grid">${mealTypes.map(([name,emoji])=>`<button type="button" class="secondary" data-simple-meal="${name}">${emoji} ${name}</button>`).join('')}</div></div><div id="simpleMealStep2" class="simple-step" hidden><h3>2. Vad åt du?</h3><p id="simpleMealFor" class="note"></p><div id="simpleFoodChoices"></div><div id="simpleMealSelected" aria-live="polite"></div><div id="simpleExtraChoices" class="meal-choice-grid"></div><div id="manualMealEntry" class="simple-step" hidden><label>Skriv själv<textarea id="manualMealText" rows="3" placeholder="Skriv det du åt eller drack"></textarea></label><div class="manual-meal-actions"><button type="button" class="secondary" id="cancelManualMeal">Avbryt</button><button type="button" class="primary" id="saveManualMeal">Klar</button></div></div></div>`;form.insertBefore(flow,form.querySelector("#activeLogDateTop")?.nextSibling||form.firstChild);if(mealLabel)mealLabel.hidden=true;if(foodLabel)foodLabel.hidden=true;foodArea.readOnly=true;if(portionLabel)portionLabel.hidden=true;
     const step2=flow.querySelector('#simpleMealStep2'),choiceRoot=flow.querySelector('#simpleFoodChoices'),extraRoot=flow.querySelector('#simpleExtraChoices'),mealFor=flow.querySelector('#simpleMealFor'),manualPanel=flow.querySelector('#manualMealEntry'),manualInput=flow.querySelector('#manualMealText');
     const notes=document.createElement('details');
     notes.id='mealNotes';notes.innerHTML='<summary>Smak och mättnad (frivilligt)</summary>';
@@ -192,9 +193,20 @@
     }
     // The diary is the sole submit owner; it calls this before reading the draft.
     window.malixPrepareMealDraftForSave=target=>{
-      if(target!==form||manualPanel.hidden)return true;
+      if(target!==form)return false;
+      if(!owner||owner!==localStorage.getItem('malixLocalOwnerV1')){
+        window.alert('Kontot har ändrats. Öppna matloggen igen.');
+        return false;
+      }
+      if(manualPanel.hidden)return true;
       if(!manualInput.value.trim()){manualInput.focus();return false}
-      if(manualInput.dataset.editManualId)updateDraftEntry(form,manualInput.dataset.editManualId,{text:manualInput.value.trim()});else upsertManualEntry(form,manualInput.value);
+      const id=manualInput.dataset.editManualId;
+      const saved=id?updateDraftEntry(form,id,{text:manualInput.value.trim()}):upsertManualEntry(form,manualInput.value);
+      if(!saved){
+        window.alert('Valet har ändrats. Kopiera din text och öppna måltiden igen.');
+        return false;
+      }
+      if(!id)manualInput.dataset.editManualId=String(saved);
       return true;
     };
     function searchFoods(query,type){if(window.MalixFoodBank?.search)return window.MalixFoodBank.search(query,type,18);const q=query.toLocaleLowerCase('sv-SE');return fallbackFoods.filter(food=>food.toLocaleLowerCase('sv-SE').includes(q)).slice(0,12)}
@@ -280,7 +292,7 @@
       document.querySelector('#foodQuantityDialog[open]')?.close();
     });
     function chooseMeal(type){
-      if(!manualPanel.hidden&&manualInput.value.trim())window.malixPrepareMealDraftForSave(form);
+      if(!manualPanel.hidden&&manualInput.value.trim()&&!window.malixPrepareMealDraftForSave(form))return;
       mealSelect.value=type;mealSelect.dispatchEvent(new Event('change',{bubbles:true}));sessionStorage.setItem('malix-selected-meal-type',type);form.dataset.simpleStep='food';mealFor.textContent=`Du loggar: ${type}`;flow.querySelectorAll('[data-simple-meal]').forEach(b=>b.setAttribute('aria-pressed',String(b.classList.toggle('active',b.dataset.simpleMeal===type))));renderFoodChoice(type);const recipeAllowed=mealTypes.some(([name])=>name===type),readyAllowed=['Lunch','Middag'].includes(type);extraRoot.innerHTML=`${recipeAllowed?'<button type="button" class="secondary" data-simple-action="recipe">📖 Välj recept</button>':''}${readyAllowed?'<button type="button" class="secondary" data-simple-action="ready">⚡ Färdigt & enkelt</button>':''}<button type="button" class="secondary" data-simple-action="other">➕ Skriv själv</button>`;step2.hidden=false;manualPanel.hidden=true;renderSelected(form)}
     flow.querySelectorAll('[data-simple-meal]').forEach(b=>b.addEventListener('click',()=>chooseMeal(b.dataset.simpleMeal)));
     form.addEventListener('malix-meal-draft-changed',()=>{
@@ -291,7 +303,7 @@
       }
     });
     flow.addEventListener('click',e=>{const b=e.target.closest('[data-simple-action]');if(!b)return;const action=b.dataset.simpleAction;if(action==='recipe'){sessionStorage.setItem('malix-selected-meal-type',mealSelect.value);const trigger=document.querySelector('[data-calm-open="recipeBank"]')||document.querySelector('[data-open="recipeBank"]');if(trigger)trigger.click();return}if(action==='other'){openManualEditor(form);if(portionLabel)portionLabel.hidden=false;manualPanel.scrollIntoView({behavior:'smooth',block:'center'});return}form.dataset.simpleStep=action;manualPanel.hidden=true;setTimeout(()=>document.querySelector('[data-ready-foods]')?.scrollIntoView({behavior:'smooth',block:'start'}),0)});
-    flow.querySelector('#saveManualMeal')?.addEventListener('click',()=>{const text=manualInput.value.trim();if(!text){manualInput.focus();return}if(manualInput.dataset.editManualId)updateDraftEntry(form,manualInput.dataset.editManualId,{text});else upsertManualEntry(form,text);manualInput.dataset.editManualId='';manualPanel.hidden=true;form.dataset.simpleStep='food';if(portionLabel)portionLabel.hidden=true});
+    flow.querySelector('#saveManualMeal')?.addEventListener('click',()=>{if(!window.malixPrepareMealDraftForSave(form))return;manualInput.dataset.editManualId='';manualPanel.hidden=true;form.dataset.simpleStep='food';if(portionLabel)portionLabel.hidden=true});
     flow.querySelector('#cancelManualMeal')?.addEventListener('click',()=>{manualPanel.hidden=true;manualInput.value='';manualInput.dataset.editManualId='';form.dataset.simpleStep='food';if(portionLabel)portionLabel.hidden=true});
     // Diary owns coordinated saving; do not deduct from a separate submit listener.
     form.addEventListener('reset',()=>setTimeout(()=>{notes.open=false;choiceRoot.replaceChildren();resetDraft(form);form.removeAttribute('data-simple-step');sessionStorage.removeItem('malix-selected-meal-type');step2.hidden=true;manualPanel.hidden=true;manualInput.value='';foodLabel.hidden=true;if(portionLabel)portionLabel.hidden=true;flow.querySelectorAll('[data-simple-meal]').forEach(b=>{b.classList.remove('active');b.setAttribute('aria-pressed','false')})},0));
