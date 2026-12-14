@@ -93,3 +93,6 @@ Granskaren godkände 286fb8ee869d680d370ff6ba47b52432b7756c1e för fortsatt utve
 
 ## 3H.3 – Under utveckling
 Mitt kök och Jag ska handla: tydligare platsgrupper, färdiglagat och rester, separata manuella och PLUS-listor. Samma lagringsnycklar, lagerberäkning och bekräftade skrivvägar. Smart-kitchen äger förråd och PLUS-lista; calm-navigation äger den manuella listan och navigeringen. Ingen ny betalmodell, ingen databasändring eller publicering.
+
+### 3H.3 – Komplettering efter granskning
+Granskaren godkände visuell inriktning och verifierade tolv PASS-kontroller för 0446e46af3358a7f31d56528255c345646244a1a i [körning 49259624008](https://github.com/malixse-commits/malix-app/actions/runs/49259624008/job/151550014019), [bildpaket 16735829702](https://github.com/malixse-commits/malix-app/actions/runs/49259624008/artifacts/16735829702). Slutgodkännande inväntas. Två riktade kompletteringar: behåll vald plats vid upprepade registreringar; ersätt separat förrådsrankning i PLUS-köket med direkt ingång till befintlig 3H.2-sida Det jag har hemma. Ingen ny lagringsnyckel eller skrivväg. 3H.4 påbörjas först efter godkännande. Tillgänglighetskontroller och produktionsbackup kvarstår.

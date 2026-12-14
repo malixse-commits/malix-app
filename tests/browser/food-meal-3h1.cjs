@@ -203,6 +203,55 @@ async function manual(t,text){await t.p.locator('[data-simple-action=other]').cl
 async function saved(t){await submit(t).click();await t.ready()}
 async function sameStock(t,before){assert.equal(await t.raw(kk),before[kk]);assert.equal(await t.raw(ck),before[ck]);}
 const groups={
+ async kitchenFollowup(t){
+  const {p}=t,k=p.locator('#smartKitchen'),book=p.locator('#foodHelpHub'),results=book.locator('.book-results');
+  await grant(t);
+  const openKitchen=async()=>{await p.locator('#homeButton').click();await p.locator('#home [data-calm-open=foodHub]').click();await p.locator('#foodHub [data-calm-open=kitchenHub]').click();await p.locator('#kitchenHub [data-calm-open=smartKitchen]').click();await expect(k.locator('#plusStockList')).toBeVisible()};
+  const shot=async(name)=>{await p.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));await p.waitForTimeout(300);assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'overflow '+name);await p.screenshot({path:path.join(artifacts,name+'.png'),fullPage:true})};
+  const link=k.locator('[data-kitchen-inspiration=home]');
+  await p.setViewportSize({width:390,height:844});await openKitchen();
+  const original=await t.snapshot(),dialogCount=t.dialogs.length;
+  assert.equal(await k.locator('#plusCookFromHome').count(),0);
+  await link.press('Enter');await expect(book.locator('.book-page')).toBeVisible();
+  await expect(results.locator('article')).toHaveCount(1);await expect(results).toContainText('Syntetisk soppa');await expect(results.locator('[data-finder-open]')).toHaveCount(0);
+  await expect(book.locator('[data-more]')).toBeHidden();await expect(book.locator('[data-choose]')).toHaveText('← Mitt förråd');
+  await book.locator('[data-choose]').press('Enter');await expect(link).toBeFocused();
+  assert.deepEqual(await t.snapshot(),original);assert.equal(t.dialogs.length,dialogCount);
+  // Add only common spices; no recipes may appear. Then add meaningful stock.
+  await add(t,'Salt','1 kg');await add(t,'Svartpeppar','1 kg');await openKitchen();
+  const spices=await t.snapshot();await link.click();await expect(results.locator('article')).toHaveCount(1);await expect(results.locator('[data-finder-open]')).toHaveCount(0);
+  await book.locator('[data-choose]').click();assert.deepEqual(await t.snapshot(),spices);
+  await add(t,'Potatis','5 kg');await openKitchen();const withPotato=await t.snapshot();
+  await link.click();await expect(results.locator('article').first()).toContainText('Syntetisk soppa');
+  await expect(results.locator('.idea-stock').first()).toContainText(/potatis/i);
+  assert.ok(await results.locator('article').count()<=3);await expect(results.locator('details').first()).toHaveJSProperty('open',false);
+  const first=await results.innerText();await shot('mobile-kitchen-shared-inspiration');
+  await expect(book.locator('[data-more]')).toBeVisible();await book.locator('[data-more]').click();
+  assert.notEqual(await results.innerText(),first);assert.ok(await results.locator('article').count()<=3);
+  await book.locator('[data-choose]').click();await expect(link).toBeFocused();
+  await p.locator('#homeButton').click();await p.locator('#home [data-calm-open=foodHub]').click();await p.locator('#foodHub [data-calm-open=foodHelpHub]').click();await book.locator('[data-book=home]').click();
+  assert.equal(await results.innerText(),first,'same stock page and same first results');
+  assert.deepEqual(await t.snapshot(),withPotato);
+  passed('3H.3 shared stock inspiration: water/spices excluded, leftovers first, same cards and paging, keyboard return and no writes');
+  await openKitchen();const form=k.locator('#plusStockForm'),toggle=k.locator('[data-plus-stock-form-toggle]');
+  for(const place of ['Skafferi','Frys']){
+   await k.locator('[data-kitchen-filter="'+place+'"]').click();await toggle.click();
+   for(let i=1;i<=3;i++){
+    await expect(form).toBeVisible();await expect(form.locator('[name=place]')).toHaveValue(place);
+    const name='Syntetisk '+place+' '+i;
+    await form.locator('[name=item]').fill(name);await form.locator('[name=kind]').selectOption('raw');await form.locator('[name=amount]').fill('2 st');
+    await form.locator('button.primary').click();await expect(form).toBeVisible();await expect(form.locator('[name=place]')).toHaveValue(place);await expect(form.locator('[name=item]')).toBeFocused();
+    const rows=(await t.read(kk)).stock.filter(x=>x.item===name);assert.equal(rows.length,1);assert.equal(rows[0].place,place);assert.equal(rows[0].amount,'2 st');
+   }
+   await shot('mobile-three-entries-'+place.toLowerCase());await toggle.click();
+  }
+  // Also honor an explicitly overridden place, rather than silently reverting to the filter.
+  await k.locator('[data-kitchen-filter=Skafferi]').click();await toggle.click();await form.locator('[name=place]').selectOption('Frys');await form.locator('[name=item]').fill('Syntetisk ändrad plats');await form.locator('[name=amount]').fill('1 st');await form.locator('button.primary').click();await expect(form.locator('[name=place]')).toHaveValue('Frys');
+  assert.equal((await t.read(kk)).stock.find(x=>x.item==='Syntetisk ändrad plats').place,'Frys');await toggle.click();
+  const final=await t.snapshot();assert.equal(final[mk],withPotato[mk]);assert.equal(final[ck],withPotato[ck]);assert.equal(final['malix-shopping-list-v1'],withPotato['malix-shopping-list-v1']);assert.deepEqual(JSON.parse(final[kk]).shopping,JSON.parse(withPotato[kk]).shopping);
+  await t.flush();
+  passed('3H.3 three consecutive entries each in pantry and freezer, explicit place retained, no duplicate or unrelated writes');
+ },
  async kitchenAndShopping(t){
   const {p}=t,hub=p.locator('#kitchenHub'),k=p.locator('#smartKitchen'),free=p.locator('#freeShoppingList');
   const menu=async()=>{await p.locator('#homeButton').click();await p.locator('#home [data-calm-open=foodHub]').click()};

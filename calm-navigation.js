@@ -56,11 +56,21 @@
  function closeBook(){
    page.replaceChildren();page.hidden=true;cover.hidden=false;
  }
- foodHelpHub.querySelectorAll('[data-book]').forEach(button=>button.onclick=()=>{
-   const [key,title]=bookEntries.find(([id])=>id===button.dataset.book);
+ function openBook(button,returnToKitchen=false){
+   const entry=bookEntries.find(([id])=>id===button.dataset.book);
+   if(!entry)return;
+   const [key,title]=entry;
    cover.hidden=true;page.hidden=false;
-   window.malixShowBookPage(page,key,title,()=>{closeBook();button.focus()});
- });
+   window.malixShowBookPage(page,key,title,()=>{
+     closeBook();
+     if(returnToKitchen){
+       show('smartKitchen');
+       document.querySelector('#smartKitchen [data-kitchen-inspiration="home"]')?.focus();
+     }else button.focus();
+   });
+   if(returnToKitchen){const back=page.querySelector('[data-choose]');if(back)back.textContent='← Mitt förråd'}
+ }
+ foodHelpHub.querySelectorAll('[data-book]').forEach(button=>button.onclick=()=>openBook(button));
  for(const event of ['malix-account-data-ready','malix-cloud-updated','malix-recipe-favorites-changed','malix-user-recipes-updated','malix-smart-kitchen-updated','malix-food-preferences-changed','malix-entitlement-changed']){
    document.addEventListener(event,closeBook);
  }
@@ -107,7 +117,7 @@
  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')renderHomePlannedRoom()});
  setInterval(()=>{if(home.classList.contains('active-view'))renderHomePlannedRoom()},30000);
  window.malixShowFoodHistoryView=()=>show('foodLog');
- document.addEventListener('click',e=>{if(e.target.closest('[data-food-history-open]')){e.preventDefault();window.malixOpenFoodHistoryDate?.(localDate());return}const open=e.target.closest('[data-calm-open]');if(open){e.preventDefault();const id=open.dataset.calmOpen;if(id==='careHub'&&window.malixOpenCare){window.malixOpenCare();return}if(['cleaningToday','cleaningStep','cleaningStructure','cleaningFinish'].includes(id)&&window.malixOpenCleaning){window.malixOpenCleaning(id);return}show(id,open.dataset.kitchenMode||'stock');return}if(e.target.closest('#freeShoppingAdd')){e.preventDefault();addManualShopping();return}const navBack=e.target.closest('[data-nav-back]');if(navBack){e.preventDefault();show(navBack.dataset.navBack);return}const del=e.target.closest('[data-free-shop-delete]');if(del){const token=shopTokens.get(del);if(!shopStore.current(token)){renderShoppingView('Listan har ändrats.');return}try{const a=shopping().filter(i=>String(i.id)!==String(del.dataset.freeShopDelete));shopStore.write(SHOP,a,token)}catch(e){renderShoppingView(e.message);return}renderShoppingView('Borttaget.');document.querySelector('#freeShoppingInput')?.focus();return}const check=e.target.closest('[data-free-shop-check]');if(check){const token=shopTokens.get(check);if(!shopStore.current(token)){renderShoppingView('Listan har ändrats.');return}try{const a=shopping().map(i=>String(i.id)===String(check.dataset.freeShopCheck)?{...i,done:check.checked}:i);shopStore.write(SHOP,a,token)}catch(e){renderShoppingView(e.message);return}const checkId=check.dataset.freeShopCheck;renderShoppingView();Array.from(document.querySelectorAll('[data-free-shop-check]')).find(b=>b.dataset.freeShopCheck===checkId)?.focus();return}const oldBack=e.target.closest('.back[data-open="home"]');if(oldBack){const view=oldBack.closest('.view');if(view){e.preventDefault();e.stopImmediatePropagation();show(backTarget(view.id))}}},true);
+ document.addEventListener('click',e=>{if(e.target.closest('[data-food-history-open]')){e.preventDefault();window.malixOpenFoodHistoryDate?.(localDate());return}const open=e.target.closest('[data-calm-open]');if(open){e.preventDefault();const id=open.dataset.calmOpen;if(id==='careHub'&&window.malixOpenCare){window.malixOpenCare();return}if(['cleaningToday','cleaningStep','cleaningStructure','cleaningFinish'].includes(id)&&window.malixOpenCleaning){window.malixOpenCleaning(id);return}if(id==='foodHelpHub'&&open.dataset.kitchenInspiration==='home'){if(window.malixAccountDataReady?.(true)!==true||window.malixEntitlement?.status!=='plus'||window.malixEntitlement.isPlus!==true)return;show(id);const entry=cover.querySelector('[data-book="home"]');if(entry)openBook(entry,true);return}show(id,open.dataset.kitchenMode||'stock');return}if(e.target.closest('#freeShoppingAdd')){e.preventDefault();addManualShopping();return}const navBack=e.target.closest('[data-nav-back]');if(navBack){e.preventDefault();show(navBack.dataset.navBack);return}const del=e.target.closest('[data-free-shop-delete]');if(del){const token=shopTokens.get(del);if(!shopStore.current(token)){renderShoppingView('Listan har ändrats.');return}try{const a=shopping().filter(i=>String(i.id)!==String(del.dataset.freeShopDelete));shopStore.write(SHOP,a,token)}catch(e){renderShoppingView(e.message);return}renderShoppingView('Borttaget.');document.querySelector('#freeShoppingInput')?.focus();return}const check=e.target.closest('[data-free-shop-check]');if(check){const token=shopTokens.get(check);if(!shopStore.current(token)){renderShoppingView('Listan har ändrats.');return}try{const a=shopping().map(i=>String(i.id)===String(check.dataset.freeShopCheck)?{...i,done:check.checked}:i);shopStore.write(SHOP,a,token)}catch(e){renderShoppingView(e.message);return}const checkId=check.dataset.freeShopCheck;renderShoppingView();Array.from(document.querySelectorAll('[data-free-shop-check]')).find(b=>b.dataset.freeShopCheck===checkId)?.focus();return}const oldBack=e.target.closest('.back[data-open="home"]');if(oldBack){const view=oldBack.closest('.view');if(view){e.preventDefault();e.stopImmediatePropagation();show(backTarget(view.id))}}},true);
  document.addEventListener('keydown',e=>{if(e.target?.id==='freeShoppingInput'&&e.key==='Enter'){e.preventDefault();addManualShopping()}},true);
  const hb=document.querySelector('#homeButton');if(hb)hb.onclick=e=>{e.preventDefault();show('home')};
  const obs=new MutationObserver(keepCompassOffHome);obs.observe(main,{childList:true,subtree:true});setTimeout(keepCompassOffHome,300);setTimeout(keepCompassOffHome,900);
