@@ -210,6 +210,8 @@
     event.preventDefault();event.stopImmediatePropagation();
     if(editingStorageIndex!==null&&!validToken(editingToken)){staleMeal();return}
     const key=editingStorageIndex!==null?mealDateKey(JSON.parse(editingToken.raw)[editingStorageIndex]):activeKey();if(isLocked(key)){alert('Den här dagen är låst och kan inte ändras.');return}
+    if(window.malixAccountDataReady?.(true)!==true){staleMeal();return}
+    if(window.malixPrepareMealDraftForSave?.(form)===false)return;
     const textarea=form.querySelector('textarea[name="food"]'),ownText=textarea.value.trim(),pickedText=selected.map(item=>`${item.food} (${item.quantity})`).join(', '),foodText=[pickedText,ownText].filter(Boolean).join(', ');
     if(!foodText){alert('Välj minst ett livsmedel eller skriv vad du åt.');return}
     const values=Object.fromEntries(new FormData(form).entries());values.food=foodText;
