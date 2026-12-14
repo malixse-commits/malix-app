@@ -115,20 +115,23 @@
     return dialog;
   }
 
-  function addFood(form,food){
+  function addFood(form,food,editing=null){
     const shown=adapt(food),q=quantityFor(food),units=[...(q.units||[q.unit||'g'])],dialog=ensureQuantityDialog();
     const amountInput=dialog.querySelector('#foodQuantityAmount'),unitSelect=dialog.querySelector('#foodQuantityUnit'),title=dialog.querySelector('#foodQuantityTitle'),help=dialog.querySelector('#foodQuantityHelp'),quantityForm=dialog.querySelector('#foodQuantityForm');
     title.textContent=`Hur mycket ${shown.toLowerCase()}?`;
     help.textContent=units.length>1?'Välj den enhet som stämmer bäst med hur du mätte maten.':'Enheten är vald utifrån livsmedlet.';
-    amountInput.value=q.defaultAmount||'1';
-    unitSelect.innerHTML=units.map(unit=>`<option value="${esc(unit)}"${unit===(q.unit||units[0])?' selected':''}>${esc(unit)}</option>`).join('');
+    amountInput.value=editing?.amount||q.defaultAmount||'1';
+    quantityForm.querySelector('[type="submit"]').textContent=editing?'Uppdatera':'Lägg till';
+    if(editing?.unit&&!units.includes(editing.unit))units.push(editing.unit);
+    unitSelect.innerHTML=units.map(unit=>`<option value="${esc(unit)}"${unit===(editing?.unit||q.unit||units[0])?' selected':''}>${esc(unit)}</option>`).join('');
     unitSelect.disabled=units.length===1;
     const onSubmit=e=>{
       e.preventDefault();
       const amount=String(amountInput.value).trim();
       const unit=unitSelect.value||q.unit||units[0];
       if(!amount){amountInput.focus();return}
-      addDraftEntry(form,{kind:'structured',source:'food-bank',originalFood:food,displayFood:shown,amount,unit,rawQuantity:null,text:null});
+      if(editing)updateDraftEntry(form,editing.id,{amount,unit});
+      else addDraftEntry(form,{kind:'structured',source:'food-bank',originalFood:food,displayFood:shown,amount,unit,rawQuantity:null,text:null});
       quantityForm.removeEventListener('submit',onSubmit);
       dialog.close('save');
     };
@@ -143,34 +146,156 @@
     const manual=ensureDraft(form).entries.find(x=>x.kind==='manual');
     input.value=manual?.text||'';
     form.dataset.simpleStep='other';panel.hidden=false;
+    form.querySelector('input[name="portion"]')?.closest('label')?.removeAttribute('hidden');
     setTimeout(()=>{input.focus();input.select()},0);
   }
 
   function renderSelected(form){
     const box=form.querySelector('#simpleMealSelected');if(!box)return;
     const entries=ensureDraft(form).entries;
-    box.innerHTML=entries.length?`<strong>Det här har du valt:</strong><div class="selected-food-list">${entries.map(entry=>`<div class="selected-food-row"><span>${esc(entryText(entry))}</span><div class="chips">${entry.kind==='manual'?`<button type="button" class="secondary" data-edit-manual="${esc(entry.id)}">Ändra</button>`:''}<button type="button" class="secondary" data-remove-meal-item="${esc(entry.id)}">Ta bort</button></div></div>`).join('')}</div><button type="button" class="secondary" id="clearSimpleMeal">Börja om</button>`:'<p class="note">Inget valt ännu.</p>';
+    box.innerHTML=entries.length?`<strong>Det här har du valt:</strong><div class="selected-food-list">${entries.map(entry=>`<div class="selected-food-row"><span>${esc(entryText(entry))}</span><div class="chips">${entry.kind==='manual'?`<button type="button" class="secondary" data-edit-manual="${esc(entry.id)}">Ändra</button>`:entry.source==='food-bank'&&entry.id?`<button type="button" class="secondary" data-change-amount="${esc(entry.id)}">Ändra mängd</button>`:''}<button type="button" class="secondary" data-remove-meal-item="${esc(entry.id)}">Ta bort</button></div></div>`).join('')}</div><button type="button" class="secondary" id="clearSimpleMeal">Börja om</button>`:'<p class="note">Inget valt ännu.</p>';
     box.querySelectorAll('[data-remove-meal-item]').forEach(b=>b.addEventListener('click',()=>removeDraftEntry(form,b.dataset.removeMealItem)));
     box.querySelectorAll('[data-edit-manual]').forEach(b=>b.addEventListener('click',()=>openManualEditor(form)));
     box.querySelector('#clearSimpleMeal')?.addEventListener('click',()=>resetDraft(form));
+    box.querySelectorAll('[data-change-amount]').forEach(b=>b.onclick=()=>{
+      const row=entries.find(x=>x.id===b.dataset.changeAmount);
+      if(row)addFood(form,row.originalFood,row);
+    });
   }
 
   function collapseHistory(){const view=document.querySelector('#foodLog');if(!view||view.dataset.calmHistory==='1')return;view.dataset.calmHistory='1';const history=document.querySelector('#mealHistory'),heading=history?.previousElementSibling;if(history&&heading){const details=document.createElement('details');details.className='panel';details.style.marginTop='18px';const summary=document.createElement('summary');summary.innerHTML='<strong>✓ Dagens måltider</strong>';heading.replaceWith(details);details.append(summary,history)}const calendar=document.querySelector('#calendarGrid')?.closest('.panel');if(calendar){const details=document.createElement('details');details.dataset.foodHistoryDisclosure='1';details.className='panel';details.style.marginTop='14px';const summary=document.createElement('summary');summary.innerHTML='<strong>📅 Matkalender</strong>';calendar.replaceWith(details);details.append(summary,calendar)}}
 
   function init(){const form=document.querySelector('#mealForm');if(!form||form.dataset.simpleMealLog==='1')return;form.dataset.simpleMealLog='1';ensureDraft(form);const mealSelect=form.querySelector('select[name="meal"]'),mealLabel=mealSelect?.closest('label'),foodArea=form.querySelector('textarea[name="food"]'),foodLabel=foodArea?.closest('label'),portionLabel=form.querySelector('input[name="portion"]')?.closest('label');if(!mealSelect||!foodArea)return;
-    const style=document.createElement('style');style.textContent=`#mealForm > *{display:none !important}#mealForm > #simpleMealFlow{display:block !important}#mealForm [data-ready-foods],#mealForm [data-takeaway-box]{display:none !important}#mealForm #simpleMealFlow .simple-step:not([hidden]){display:block !important}#mealForm #simpleMealFlow .meal-choice-grid{display:grid !important;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:10px}#mealForm #simpleMealFlow .meal-choice-grid button{display:block !important;min-height:52px;text-align:left}#mealForm #simpleMealFlow .simple-food-search{display:block !important;width:100%;padding:12px;margin:8px 0}#mealForm #simpleMealFlow .simple-search-results{display:grid !important;grid-template-columns:1fr;gap:8px;margin-top:8px}#mealForm #simpleMealFlow .simple-search-results button{display:block !important;width:100%;text-align:left;min-height:46px}#mealForm #simpleMealFlow #simpleMealSelected{display:block !important;margin:14px 0}#mealForm #simpleMealFlow h3,#mealForm #simpleMealFlow p,#mealForm #simpleMealFlow strong,#mealForm #simpleMealFlow label{display:block !important}#mealForm[data-simple-step="food"] > button[type="submit"],#mealForm[data-simple-step="food"] > label:has(select[name="taste"]),#mealForm[data-simple-step="food"] > label:has(select[name="satiety"]){display:block !important}#mealForm[data-simple-step="other"] > label:has(input[name="portion"]),#mealForm[data-simple-step="other"] > button[type="submit"],#mealForm[data-simple-step="other"] > label:has(select[name="taste"]),#mealForm[data-simple-step="other"] > label:has(select[name="satiety"]){display:block !important}#mealForm[data-simple-step="ready"] [data-ready-foods],#mealForm[data-simple-step="ready"] > button[type="submit"],#mealForm[data-simple-step="ready"] > label:has(select[name="taste"]),#mealForm[data-simple-step="ready"] > label:has(select[name="satiety"]){display:block !important}#simpleMealFlow .simple-step{margin-top:14px}.selected-food-list{display:grid;gap:8px;margin:10px 0}.selected-food-row{display:flex!important;align-items:center;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px solid rgba(0,0,0,.08)}.selected-food-row span{display:block!important;flex:1}.selected-food-row .chips{display:flex!important;gap:6px}.selected-food-row button{display:block!important;width:auto!important;min-height:38px!important;white-space:nowrap}.manual-meal-actions{display:flex!important;gap:10px;margin-top:10px}.food-quantity-dialog{border:0;border-radius:18px;padding:0;max-width:min(92vw,440px);width:100%;box-shadow:0 20px 60px rgba(0,0,0,.24)}.food-quantity-dialog::backdrop{background:rgba(0,0,0,.35)}.food-quantity-dialog form{margin:0}.food-quantity-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:14px 0}.food-quantity-grid input,.food-quantity-grid select{width:100%;box-sizing:border-box}.food-quantity-actions{display:flex!important;justify-content:flex-end;gap:10px;margin-top:14px}@media(max-width:520px){.food-quantity-grid{grid-template-columns:1fr}.food-quantity-actions{flex-direction:column-reverse}.selected-food-row{align-items:flex-start;flex-direction:column}.manual-meal-actions{flex-direction:column-reverse}}`;document.head.appendChild(style);
-    const flow=document.createElement('section');flow.id='simpleMealFlow';flow.className='panel calm';flow.innerHTML=`<div id="simpleMealStep1" class="simple-step"><h3>1. Vilken måltid?</h3><div class="meal-choice-grid">${mealTypes.map(([name,emoji])=>`<button type="button" class="secondary" data-simple-meal="${name}">${emoji} ${name}</button>`).join('')}</div></div><div id="simpleMealStep2" class="simple-step" hidden><h3>2. Vad åt du?</h3><p id="simpleMealFor" class="note"></p><div id="simpleFoodChoices"></div><div id="simpleMealSelected"></div><div id="simpleExtraChoices" class="meal-choice-grid"></div><div id="manualMealEntry" class="simple-step" hidden><label>Annat / skriv själv<textarea id="manualMealText" rows="3" placeholder="Skriv det du åt eller drack"></textarea></label><div class="manual-meal-actions"><button type="button" class="secondary" id="cancelManualMeal">Avbryt</button><button type="button" class="primary" id="saveManualMeal">Lägg till / uppdatera</button></div></div></div>`;form.insertBefore(flow,form.firstChild);if(mealLabel)mealLabel.hidden=true;if(foodLabel)foodLabel.hidden=true;foodArea.readOnly=true;if(portionLabel)portionLabel.hidden=true;
+    const style=document.createElement('style');style.textContent=`#mealForm > *{display:none !important}#mealForm > #simpleMealFlow{display:block !important}#mealForm [data-ready-foods],#mealForm [data-takeaway-box]{display:none !important}#mealForm #simpleMealFlow .simple-step:not([hidden]){display:block !important}#mealForm #simpleMealFlow .meal-choice-grid{display:grid !important;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:10px}#mealForm #simpleMealFlow .meal-choice-grid button{display:block !important;min-height:52px;text-align:left}#mealForm #simpleMealFlow .simple-food-search{display:block !important;width:100%;padding:12px;margin:8px 0}#mealForm #simpleMealFlow .simple-search-results{display:grid !important;grid-template-columns:1fr;gap:8px;margin-top:8px}#mealForm #simpleMealFlow .simple-search-results button{display:block !important;width:100%;text-align:left;min-height:46px}#mealForm #simpleMealFlow #simpleMealSelected{display:block !important;margin:14px 0}#mealForm #simpleMealFlow h3,#mealForm #simpleMealFlow p,#mealForm #simpleMealFlow strong,#mealForm #simpleMealFlow label{display:block !important}#mealForm[data-simple-step="food"] > button[type="submit"],#mealForm[data-simple-step="food"] > label:has(select[name="taste"]),#mealForm[data-simple-step="food"] > label:has(select[name="satiety"]){display:block !important}#mealForm[data-simple-step="other"] > label:has(input[name="portion"]),#mealForm[data-simple-step="other"] > button[type="submit"],#mealForm[data-simple-step="other"] > label:has(select[name="taste"]),#mealForm[data-simple-step="other"] > label:has(select[name="satiety"]){display:block !important}#mealForm[data-simple-step="ready"] [data-ready-foods],#mealForm[data-simple-step="ready"] > button[type="submit"],#mealForm[data-simple-step="ready"] > label:has(select[name="taste"]),#mealForm[data-simple-step="ready"] > label:has(select[name="satiety"]){display:block !important}#simpleMealFlow .simple-step{margin-top:14px}.selected-food-list{display:grid;gap:8px;margin:10px 0}.selected-food-row{display:flex!important;align-items:center;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px solid rgba(0,0,0,.08)}.selected-food-row span{display:block!important;flex:1}.selected-food-row .chips{display:flex!important;gap:6px}.selected-food-row button{display:block!important;width:auto!important;min-height:44px!important;white-space:nowrap}.manual-meal-actions{display:flex!important;gap:10px;margin-top:10px}.food-quantity-dialog{border:0;border-radius:18px;padding:0;max-width:min(92vw,440px);width:100%;box-shadow:0 20px 60px rgba(0,0,0,.24)}.food-quantity-dialog::backdrop{background:rgba(0,0,0,.35)}.food-quantity-dialog form{margin:0}.food-quantity-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:14px 0}.food-quantity-grid input,.food-quantity-grid select{width:100%;box-sizing:border-box}.food-quantity-actions{display:flex!important;justify-content:flex-end;gap:10px;margin-top:14px}@media(max-width:520px){.food-quantity-grid{grid-template-columns:1fr}.food-quantity-actions{flex-direction:column-reverse}.selected-food-row{align-items:flex-start;flex-direction:column}.manual-meal-actions{flex-direction:column-reverse}}
+    #simpleMealFlow button,#simpleMealFlow summary{min-height:44px;overflow-wrap:anywhere}
+    #simpleMealFlow .selected-food-row span{overflow-wrap:anywhere;min-width:0}
+    #simpleMealFlow .chips{flex-wrap:wrap}
+    #simpleMealFlow [hidden]{display:none!important}
+    #simpleMealFlow button[aria-pressed=true]{outline:3px solid currentColor}
+    #mealForm > #activeLogDateTop{display:block!important}
+    #mealForm:has(#manualMealEntry:not([hidden])) #simpleFoodChoices,
+    #mealForm:has(#manualMealEntry:not([hidden])) #simpleMealFlow #simpleExtraChoices{display:none!important}
+    #mealForm[data-simple-step] > #mealNotes{display:block!important}
+    #mealNotes summary{cursor:pointer;padding:12px 0}
+    #simpleMealFlow .simple-food-search{box-sizing:border-box;font-size:1rem}
+    `;document.head.appendChild(style);
+    const flow=document.createElement('section');flow.id='simpleMealFlow';flow.className='panel calm';flow.innerHTML=`<div id="simpleMealStep1" class="simple-step"><h3>1. Vilken måltid?</h3><div class="meal-choice-grid">${mealTypes.map(([name,emoji])=>`<button type="button" class="secondary" data-simple-meal="${name}">${emoji} ${name}</button>`).join('')}</div></div><div id="simpleMealStep2" class="simple-step" hidden><h3>2. Vad åt du?</h3><p id="simpleMealFor" class="note"></p><div id="simpleFoodChoices"></div><div id="simpleMealSelected" aria-live="polite"></div><div id="simpleExtraChoices" class="meal-choice-grid"></div><div id="manualMealEntry" class="simple-step" hidden><label>Skriv själv<textarea id="manualMealText" rows="3" placeholder="Skriv det du åt eller drack"></textarea></label><div class="manual-meal-actions"><button type="button" class="secondary" id="cancelManualMeal">Avbryt</button><button type="button" class="primary" id="saveManualMeal">Klar</button></div></div></div>`;form.insertBefore(flow,form.firstChild);if(mealLabel)mealLabel.hidden=true;if(foodLabel)foodLabel.hidden=true;foodArea.readOnly=true;if(portionLabel)portionLabel.hidden=true;
     const step2=flow.querySelector('#simpleMealStep2'),choiceRoot=flow.querySelector('#simpleFoodChoices'),extraRoot=flow.querySelector('#simpleExtraChoices'),mealFor=flow.querySelector('#simpleMealFor'),manualPanel=flow.querySelector('#manualMealEntry'),manualInput=flow.querySelector('#manualMealText');
+    const notes=document.createElement('details');
+    notes.id='mealNotes';notes.innerHTML='<summary>Smak och mättnad (frivilligt)</summary>';
+    const submit=form.querySelector('button[type="submit"]');
+    form.insertBefore(notes,submit);
+    for(const name of ['taste','satiety']){
+      const label=form.querySelector('select[name="'+name+'"]')?.closest('label');
+      if(label)notes.append(label);
+    }
+    form.addEventListener('submit',e=>{
+      if(!manualPanel.hidden){
+        if(!manualInput.value.trim()){
+          e.preventDefault();e.stopImmediatePropagation();manualInput.focus();return;
+        }
+        upsertManualEntry(form,manualInput.value);
+      }
+    },true);
     function searchFoods(query,type){if(window.MalixFoodBank?.search)return window.MalixFoodBank.search(query,type,18);const q=query.toLocaleLowerCase('sv-SE');return fallbackFoods.filter(food=>food.toLocaleLowerCase('sv-SE').includes(q)).slice(0,12)}
-    function renderFoodChoice(type){choiceRoot.innerHTML=`<label>Sök mat eller dryck<input id="simpleFoodSearch" class="simple-food-search" type="search" autocomplete="off" placeholder="Skriv minst två bokstäver, t.ex. gröt, brie eller kyck"></label><p class="note">Sökningen visar både vanliga matval och sådant du redan har registrerat i Mitt kök. Inget lager ändras förrän du själv väljer en lagerpost, anger mängd och sparar måltiden.</p><div id="simpleFoodResults" class="simple-search-results"></div>`;const input=choiceRoot.querySelector('#simpleFoodSearch'),results=choiceRoot.querySelector('#simpleFoodResults');const showMatches=()=>{const q=input.value.trim();if(q.length<2){results.innerHTML=q?'<p class="note">Skriv minst två bokstäver.</p>':'';return}const foods=searchFoods(q,type),stock=stockSearch(q);const stockHtml=stock.map(row=>`<article class="recipe-card"><small>Finns hemma</small><strong>${esc(row.item)}</strong><span>${esc(window.malixKitchenKindLabel(row))} · ${esc(row.place)} · ${esc(row.amount)}</span><button type="button" class="secondary" data-kitchen-stock-id="${esc(row.id)}">Använd denna</button></article>`).join('');const foodHtml=foods.map(food=>`<button type="button" class="secondary" data-search-food="${food.replace(/"/g,'&quot;')}">${adapt(food)}</button>`).join('');results.innerHTML=stockHtml+foodHtml||'<p class="note">Inget färdigt alternativ hittades. Du kan välja Annat / skriv själv nedan.</p>';results.querySelectorAll('[data-kitchen-stock-id]').forEach(b=>b.addEventListener('click',()=>{const current=typeof window.malixGetKitchenStock==='function'?window.malixGetKitchenStock().find(row=>String(row?.id)===String(b.dataset.kitchenStockId)):null;if(current&&addKitchenStockCandidate(form,current)){input.value='';results.innerHTML=''}}));results.querySelectorAll('[data-search-food]').forEach(b=>b.addEventListener('click',()=>{addFood(form,b.dataset.searchFood);input.value='';results.innerHTML=''}))};input.addEventListener('input',showMatches);document.addEventListener('malix-food-preferences-changed',showMatches);document.addEventListener('malix-smart-kitchen-updated',showMatches);setTimeout(()=>input.focus(),0)}
-    function chooseMeal(type){mealSelect.value=type;mealSelect.dispatchEvent(new Event('change',{bubbles:true}));sessionStorage.setItem('malix-selected-meal-type',type);form.dataset.simpleStep='food';mealFor.textContent=`Du loggar: ${type}`;flow.querySelectorAll('[data-simple-meal]').forEach(b=>b.classList.toggle('active',b.dataset.simpleMeal===type));renderFoodChoice(type);const recipeAllowed=mealTypes.some(([name])=>name===type),readyAllowed=['Lunch','Middag'].includes(type);extraRoot.innerHTML=`${recipeAllowed?'<button type="button" class="secondary" data-simple-action="recipe">📖 Välj recept</button>':''}${readyAllowed?'<button type="button" class="secondary" data-simple-action="ready">⚡ Färdigt & enkelt</button>':''}<button type="button" class="secondary" data-simple-action="other">➕ Annat / skriv själv</button>`;step2.hidden=false;manualPanel.hidden=true;renderSelected(form)}
+    const store=window.malixFoodStorage;
+    function renderFoodChoice(type){
+      choiceRoot.innerHTML=`
+        <label>Sök mat, recept eller rester
+          <input id="simpleFoodSearch" class="simple-food-search" type="search" autocomplete="off" placeholder="Till exempel gröt">
+        </label>
+        <div id="simpleFoodResults" class="simple-search-results"></div>`;
+      const input=choiceRoot.querySelector('input'), results=choiceRoot.querySelector('#simpleFoodResults');
+      input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)e.preventDefault()};
+      input.oninput=()=>{
+        results.replaceChildren();
+        const q=input.value.trim(),needle=stockNorm(q);
+        const note=text=>{
+          const p=document.createElement('p');
+          p.className='note';p.textContent=text;results.append(p);
+        };
+        if(q&&(!needle||q.length<2))return note('Skriv minst två bokstäver.');
+        const button=(label,action)=>{
+          const b=document.createElement('button');
+          b.type='button';b.className='secondary';b.textContent=label;
+          b.onclick=()=>{if(results.contains(b)&&input.isConnected&&!mealSelect.disabled)action()};
+          results.append(b);return b;
+        };
+        const clear=()=>{input.value='';results.replaceChildren()};
+        const matches=name=>stockNorm(name).includes(needle);
+        const ready=window.malixAccountDataReady?.(true)===true;
+        if(!q&&ensureDraft(form).entries.length)return;
+        try{
+          if(ready){
+            const meals=store.read('malix-meals'), token=store.token(meals);
+            const favorites=new Set(window.malixRecipeFavorites().map(x=>String(x.recipeId)));
+            const recipes=window.malixInspirationRecipes().filter(r=>r.name&&(q?matches(r.name):favorites.has(String(r.id))));
+            const previous=new Map();
+            for(const m of meals){
+              const name=String(m.food||'').trim();
+              if(!name||(!q&&m.meal!==type)||!matches(name))continue;
+              previous.set(name,(previous.get(name)||0)+1);
+            }
+            const reuse=name=>{
+              if(!store.current(token)){clear();return}
+              const manual=ensureDraft(form).entries.find(x=>x.kind==='manual');
+              upsertManualEntry(form,[manual?.text,name].filter(Boolean).join(', '));
+              clear();
+            };
+            if(q)for(const row of stockSearch(q)){
+              const label=[row.item,window.malixKitchenKindLabel(row),row.place,row.amount].join(' · ');
+              button('Mitt kök · '+label,()=>{
+                if(store.current(token)&&addKitchenStockCandidate(form,row))clear();
+              }).dataset.kitchenStockId=row.id;
+            }
+            if(previous.size||recipes.length)note('Kopiera som text. Lagret ändras inte.');
+            const names=[...previous.keys()];
+            if(!q)names.sort((a,b)=>previous.get(b)-previous.get(a));
+            for(const name of names.slice(0,3))button('Tidigare · '+name,()=>reuse(name));
+            for(const r of recipes.slice(0,3))button((favorites.has(String(r.id))?'Favorit · ':'Recept · ')+r.name,()=>reuse(r.name));
+          }
+        }catch(error){store.report(error,'#mealSaved')}
+        const foods=q?searchFoods(q,type):({
+          Frukost:['Ägg','Yoghurt','Havregrynsgröt'],Lunch:['Kyckling','Ris','Tomat'],
+          Middag:['Potatis','Lax','Broccoli'],Mellanmål:['Banan','Kvarg','Äpple'],
+          Kvällsmål:['Smörgås','Mjölk','Ägg']
+        }[type]||[]);
+        if(!q&&results.childElementCount)return;
+        if(!q)note('Förslag till '+type.toLowerCase());
+        for(const food of foods){
+          button(adapt(food),()=>addFood(form,food)).dataset.searchFood=food;
+        }
+        if(!results.childElementCount)note('Ingen träff. Välj Skriv själv.');
+      };
+      input.oninput();
+    }
+    for(const event of ['malix-food-preferences-changed','malix-smart-kitchen-updated','malix-recipe-favorites-changed']){
+      document.addEventListener(event,()=>choiceRoot.querySelector('input')?.oninput());
+    }
+    let owner=localStorage.getItem('malixLocalOwnerV1');
+    document.addEventListener('malix-account-data-ready',()=>{
+      const next=localStorage.getItem('malixLocalOwnerV1');
+      if(next===owner){choiceRoot.querySelector('input')?.oninput();return}
+      owner=next;
+      choiceRoot.replaceChildren();resetDraft(form);manualInput.value='';manualPanel.hidden=true;form.reset();
+      document.querySelector('#foodQuantityDialog[open]')?.close();
+    });
+    function chooseMeal(type){
+      if(!manualPanel.hidden&&manualInput.value.trim())upsertManualEntry(form,manualInput.value);
+      mealSelect.value=type;mealSelect.dispatchEvent(new Event('change',{bubbles:true}));sessionStorage.setItem('malix-selected-meal-type',type);form.dataset.simpleStep='food';mealFor.textContent=`Du loggar: ${type}`;flow.querySelectorAll('[data-simple-meal]').forEach(b=>b.setAttribute('aria-pressed',String(b.classList.toggle('active',b.dataset.simpleMeal===type))));renderFoodChoice(type);const recipeAllowed=mealTypes.some(([name])=>name===type),readyAllowed=['Lunch','Middag'].includes(type);extraRoot.innerHTML=`${recipeAllowed?'<button type="button" class="secondary" data-simple-action="recipe">📖 Välj recept</button>':''}${readyAllowed?'<button type="button" class="secondary" data-simple-action="ready">⚡ Färdigt & enkelt</button>':''}<button type="button" class="secondary" data-simple-action="other">➕ Skriv själv</button>`;step2.hidden=false;manualPanel.hidden=true;renderSelected(form)}
     flow.querySelectorAll('[data-simple-meal]').forEach(b=>b.addEventListener('click',()=>chooseMeal(b.dataset.simpleMeal)));
-    form.addEventListener('malix-meal-draft-changed',()=>renderSelected(form));
+    form.addEventListener('malix-meal-draft-changed',()=>{
+      renderSelected(form);
+      const input=choiceRoot.querySelector('input');
+      if(input&&ensureDraft(form).entries.length){
+        input.value='';choiceRoot.querySelector('#simpleFoodResults').replaceChildren();
+      }
+    });
     flow.addEventListener('click',e=>{const b=e.target.closest('[data-simple-action]');if(!b)return;const action=b.dataset.simpleAction;if(action==='recipe'){sessionStorage.setItem('malix-selected-meal-type',mealSelect.value);const trigger=document.querySelector('[data-calm-open="recipeBank"]')||document.querySelector('[data-open="recipeBank"]');if(trigger)trigger.click();return}if(action==='other'){openManualEditor(form);if(portionLabel)portionLabel.hidden=false;manualPanel.scrollIntoView({behavior:'smooth',block:'center'});return}form.dataset.simpleStep=action;manualPanel.hidden=true;setTimeout(()=>document.querySelector('[data-ready-foods]')?.scrollIntoView({behavior:'smooth',block:'start'}),0)});
     flow.querySelector('#saveManualMeal')?.addEventListener('click',()=>{const text=manualInput.value.trim();if(!text){manualInput.focus();return}upsertManualEntry(form,text);manualPanel.hidden=true;form.dataset.simpleStep='food';if(portionLabel)portionLabel.hidden=true});
     flow.querySelector('#cancelManualMeal')?.addEventListener('click',()=>{manualPanel.hidden=true;manualInput.value='';form.dataset.simpleStep='food';if(portionLabel)portionLabel.hidden=true});
     // Diary owns coordinated saving; do not deduct from a separate submit listener.
-    form.addEventListener('reset',()=>setTimeout(()=>{resetDraft(form);form.removeAttribute('data-simple-step');sessionStorage.removeItem('malix-selected-meal-type');step2.hidden=true;manualPanel.hidden=true;manualInput.value='';foodLabel.hidden=true;if(portionLabel)portionLabel.hidden=true;flow.querySelectorAll('[data-simple-meal]').forEach(b=>b.classList.remove('active'))},0));
+    form.addEventListener('reset',()=>setTimeout(()=>{notes.open=false;choiceRoot.replaceChildren();resetDraft(form);form.removeAttribute('data-simple-step');sessionStorage.removeItem('malix-selected-meal-type');step2.hidden=true;manualPanel.hidden=true;manualInput.value='';foodLabel.hidden=true;if(portionLabel)portionLabel.hidden=true;flow.querySelectorAll('[data-simple-meal]').forEach(b=>{b.classList.remove('active');b.setAttribute('aria-pressed','false')})},0));
     renderSelected(form);collapseHistory()}
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
 })();
