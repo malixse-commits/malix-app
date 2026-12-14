@@ -6,7 +6,7 @@
   const num=value=>{const n=Number(String(value??'').replace(',','.'));return Number.isFinite(n)?n:null};
   const data=()=>window.MalixNutritionDataV1;
   const calculator=()=>window.MalixNutritionPlusV1;
-  const isPlus=()=>window.malixEntitlement?.isPlus===true;
+  const isPlus=()=>window.malixAccountDataReady?.(true)===true&&window.malixEntitlement?.status==='plus'&&window.malixEntitlement.isPlus===true;
   const validServings=value=>typeof value==='number'&&Number.isFinite(value)&&value>0;
 
   function gramsForIngredient(ingredient){
@@ -180,15 +180,13 @@
     const recipe=userRecipe||(window.malixRecipeCatalog||[]).find?.(row=>String(row?.id)===String(id));
     if(!recipe)return;
 
-    const result=calculateRecipe(recipe,{user:!!userRecipe});
-    const portion=perServing(result,recipe.servings);
-    if(!userRecipe)hideLegacyPlaceholder(root);
+    if(!userRecipe)return;
 
     const section=document.createElement('section');
     section.dataset.recipeNutritionV1='true';
     section.className='panel calm';
     section.style.marginTop='18px';
-    section.innerHTML=`<p class="eyebrow">PLUS · officiell näringsdata</p><h3>Näringsinnehåll</h3><h4>Hela receptet</h4>${summaryHtml(result)}${portion?`<h4 style="margin-top:18px">Per portion</h4>${summaryHtml(portion)}`:'<p class="note">Per portion visas först när receptet har ett giltigt portionsantal.</p>'}${userRecipe?userControlsHtml(userRecipe):''}${attributionHtml()}`;
+    section.innerHTML=`<details><summary>Frivilliga ingredienskopplingar (PLUS)</summary><p>Du kan koppla ingredienser till livsmedelsdatabasen om du vill. Det påverkar inte hur receptet bedöms.</p>${userControlsHtml(userRecipe)}${attributionHtml()}</details>`;
 
     const article=root.querySelector('.recipe-detail')||root;
     const cooked=[...article.querySelectorAll('.panel')].find(node=>node.querySelector('#recipeCookStatus')||node.querySelector('[data-user-cooked]'));
@@ -212,7 +210,7 @@
 
   document.addEventListener('malix-entitlement-changed',()=>{
     if(currentRecipeId==null)return;
-    setTimeout(()=>window.openRecipe?.(currentRecipeId),0);
+    renderCurrent();
   });
 
   window.MalixRecipeNutritionV1=Object.freeze({

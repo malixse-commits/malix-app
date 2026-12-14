@@ -203,6 +203,32 @@ async function manual(t,text){await t.p.locator('[data-simple-action=other]').cl
 async function saved(t){await submit(t).click();await t.ready()}
 async function sameStock(t,before){assert.equal(await t.raw(kk),before[kk]);assert.equal(await t.raw(ck),before[ck]);}
 const groups={
+ async knowledge(t){
+  const {p}=t,view=p.locator('#everyday'),root=view.locator('#foodKnowledge');
+  const menu=async()=>{await p.locator('#homeButton').click();await p.locator('#home [data-calm-open=foodHub]').click()};
+  const open=async()=>{await menu();await p.locator('#foodHub [data-calm-open=everyday]').click();await expect(view).toBeVisible()};
+  const shot=async(name)=>{await p.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));await p.waitForTimeout(300);assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'overflow '+name);await p.screenshot({path:path.join(artifacts,name+'.png'),fullPage:true})};
+  const before=await t.snapshot(),dialogs=t.dialogs.length;
+  for(const [name,width,height] of [['desktop',1280,920],['mobile',390,844],['narrow',320,780]]){
+   await p.setViewportSize({width,height});await open();await expect(root.locator('[data-knowledge-topic]')).toHaveCount(6);await shot(name+'-knowledge-cover');
+   for(const topic of ['vitamins','protein','fiber','carbs','fat','joy']){
+    const b=root.locator('[data-knowledge-topic="'+topic+'"]');await b.press('Enter');await expect(root.locator('.knowledge-page h3')).toBeFocused();
+    await expect(root.locator('.knowledge-page')).toBeVisible();
+    assert.ok(await root.locator('.knowledge-lessons article').count()>0);await expect(root.locator('.knowledge-page details').first()).toHaveJSProperty('open',false);
+    await root.locator('.knowledge-page summary').first().press('Enter');await expect(root.locator('.knowledge-page details').first()).toHaveJSProperty('open',true);
+    if(topic==='vitamins')await shot(name+'-knowledge-vitamin');
+    await root.locator('[data-knowledge-back]').press('Enter');await expect(b).toBeFocused();
+   }
+  }
+  assert.deepEqual(await t.snapshot(),before);assert.equal(t.dialogs.length,dialogs);
+  passed('3H.4 general knowledge FREE without meal registration, all topics, optional details, keyboard and desktop/mobile/320px screenshots');
+  const noScores=async root=>{assert.doesNotMatch(await root.innerText(),/\bkcal\b|kalorier|växtslag känns igen|Inte tydligt ännu|näringsbrist|Näring för vald dag|Detaljerad näringsöversikt/i)};
+  await menu();await p.locator('#foodHub [data-calm-open=foodToday]').click();await noScores(p.locator('#foodToday'));await expect(p.locator('#foodToday [data-calm-open=everyday]')).toBeVisible();
+  await grant(t);await menu();await p.locator('#foodHub [data-calm-open=foodToday]').click();await noScores(p.locator('#foodToday'));await openMeal(t);await noScores(p.locator('#foodLog'));await expect(p.locator('#nutritionPlusDraft details')).toHaveJSProperty('open',false);
+  await menu();await p.locator('#foodHub [data-calm-open=everyday]').click();await expect(root.locator('[data-knowledge-topic]')).toHaveCount(6);
+  assert.deepEqual(await t.snapshot(),before);await t.flush();
+  passed('3H.4 neutral FREE/PLUS meal views, optional data links, knowledge independent of history and no storage changes');
+ },
  async kitchenFollowup(t){
   const {p}=t,k=p.locator('#smartKitchen'),book=p.locator('#foodHelpHub'),results=book.locator('.book-results');
   await grant(t);

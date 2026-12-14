@@ -6,7 +6,7 @@
   const localKey=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
   const mealDateKey=meal=>window.malixMealDateKey?.(meal)||(meal?.date?localKey(new Date(meal.date)):localKey(new Date()));
   const activeKey=()=>window.malixSelectedDateKey||localKey(new Date());
-  const isPlus=()=>window.malixEntitlement?.isPlus===true;
+  const isPlus=()=>window.malixAccountDataReady?.(true)===true&&window.malixEntitlement?.status==='plus'&&window.malixEntitlement.isPlus===true;
   function gramsForItem(item){
     const explicit=Number(item?.nutritionGrams);
     if(Number.isFinite(explicit)&&explicit>0)return explicit;
@@ -76,27 +76,8 @@
     if(!meals.length)return'';
     return `<h4 style="margin-top:16px">Näring per måltid</h4><div class="recipe-grid">${meals.map(meal=>{const result=calculateItems(mealItems(meal));return `<details class="recipe-card"><summary><strong>${esc(meal.meal||'Måltid')}</strong> · ${esc(statusText(result))}</summary><div style="margin-top:12px">${summaryHtml(result)}</div></details>`}).join('')}</div>`;
   }
-  function renderDay(){
-    const root=ensureDayPanel();if(!root)return;
-    if(!isPlus()){root.hidden=true;return}
-    root.hidden=false;const meals=dayMeals(),result=calculateMeals(meals);
-    root.innerHTML=`<p class="eyebrow">PLUS · officiell näringsdata</p><h3>🥗 Näring för vald dag</h3>${meals.length?`${renderMealSummaries(meals)}<h4 style="margin-top:18px">Hela dagen</h4>${summaryHtml(result)}`:'<p class="note">Ingen mat registrerad den här dagen.</p>'}${attributionHtml()}`;
-  }
-  function ensureHomePanel(){
-    const home=document.querySelector('#home .dashboard-panel');if(!home)return null;
-    let root=home.querySelector('#nutritionPlusHome');
-    if(!root){root=document.createElement('section');root.id='nutritionPlusHome';root.className='panel calm';root.style.marginTop='16px';home.appendChild(root)}
-    return root;
-  }
-  function toggleFreeCards(hide){
-    ['energySummary','vitaminSummary'].forEach(id=>{const el=document.querySelector('#'+id);const card=el?.closest('.summary-card');if(card)card.hidden=hide});
-  }
-  function renderHome(){
-    const root=ensureHomePanel();if(!root)return;
-    if(!isPlus()){root.hidden=true;toggleFreeCards(false);return}
-    root.hidden=false;toggleFreeCards(true);const meals=dayMeals(localKey(new Date())),result=calculateMeals(meals);
-    root.innerHTML=`<p class="eyebrow">PLUS · Livsmedelsverket</p><h3>Detaljerad näringsöversikt</h3>${meals.length?summaryHtml(result):'<p class="note">Ingen mat loggad ännu.</p>'}${attributionHtml()}`;
-  }
+  function renderDay(){const root=ensureDayPanel();if(!root)return;root.hidden=!isPlus();root.innerHTML=isPlus()?'<p class="note">Matregistreringen är ett minnesstöd. Den kan inte visa dina individuella näringsbehov.</p><button type="button" class="secondary" data-calm-open="everyday">Matglädje &amp; kunskap</button>':''}
+  function renderHome(){} // No personal nutrition totals.
   function ensureDraftPanel(){
     const form=document.querySelector('#mealForm'),flow=form?.querySelector('#simpleMealFlow');if(!form||!flow)return null;
     let root=flow.querySelector('#nutritionPlusDraft');
@@ -112,12 +93,10 @@
     const entries=window.malixMealDraftGet?.(form)||[],item=entries.find(x=>String(x.id)===String(id));if(!item)return;
     const grams=gramsForItem(item);
     updateDraft(form,id,{nutritionRef:{source:'livsmedelsverket',foodNumber:food.foodNumber,sourceVersion:data().datasetVersion},...(grams?{nutritionGrams:grams}:{})});
-    if(!grams){
-      const answer=window.prompt(`${food.name} är kopplat. För näringsberäkning behövs vikt i gram eftersom ${item.amount||''} ${item.unit||''} inte kan omvandlas säkert.\n\nAnge gram eller lämna tomt för att göra det senare.`,'');
-      if(answer!==null&&String(answer).trim()){const g=num(answer);if(g&&g>0)updateDraft(form,id,{nutritionGrams:g})}
-    }
+
   }
-  function searchForDraft(id){
+
+  function searchForDraft(id){if(!isPlus())return;
     const q=window.prompt('Sök i Livsmedelsverkets lokala näringsdata. Skriv minst två bokstäver.','');if(q===null)return;
     const matches=data()?.search(q,8)||[];
     if(!matches.length){window.alert('Ingen kandidat hittades i den lokala referensdatan.');return}
@@ -126,17 +105,17 @@
     const chosen=matches[Number(answer)-1];if(!chosen){window.alert('Ogiltigt val. Ingen koppling gjordes.');return}
     setFoodForDraft(id,chosen);
   }
-  function setDraftGrams(id){
+  function setDraftGrams(id){if(!isPlus())return;
     const form=document.querySelector('#mealForm'),entries=window.malixMealDraftGet?.(form)||[],item=entries.find(x=>String(x.id)===String(id));if(!item)return;
     const answer=window.prompt('Ange den faktiska vikten i gram.','');if(answer===null)return;const g=num(answer);if(!g||g<=0){window.alert('Ange en vikt större än 0 gram.');return}
     updateDraft(form,id,{nutritionGrams:g});
   }
   function renderDraft(){
     const root=ensureDraftPanel();if(!root)return;
-    if(!isPlus()){root.hidden=true;return}
-    root.hidden=false;const form=document.querySelector('#mealForm'),entries=window.malixMealDraftGet?.(form)||[];
+    if(!isPlus()){root.hidden=true;root.replaceChildren();return}
+    const wasOpen=root.querySelector('details')?.open===true;root.hidden=false;const form=document.querySelector('#mealForm'),entries=window.malixMealDraftGet?.(form)||[];
     const rows=entries.filter(item=>item?.kind==='structured'||item?.source==='smart-kitchen-stock');
-    root.innerHTML=`<p class="eyebrow">PLUS · Näringskoppling</p><h3>Koppla det du loggar</h3><p class="note">Text används bara för sökning. Du väljer själv rätt livsmedel från Livsmedelsverket.</p>${rows.length?rows.map(item=>{const status=itemStatus(item),food=item?.nutritionRef?data()?.getFood(item.nutritionRef.foodNumber):null,grams=gramsForItem(item);return `<article class="recipe-card"><strong>${esc(item.displayFood||item.originalFood||'Livsmedel')}</strong><p class="note">${food?`Kopplat: ${esc(food.name)} · SLV ${esc(food.foodNumber)}`:'Inte kopplat till Livsmedelsverket'}${grams?` · ${esc(fmt(grams,'g'))}`:status==='UNKNOWN_AMOUNT'?' · vikt i gram saknas':''}</p><div class="chips"><button type="button" class="secondary" data-nutrition-link="${esc(item.id)}">${food?'Byt koppling':'Koppla till livsmedel'}</button>${food&&!grams?`<button type="button" class="secondary" data-nutrition-grams="${esc(item.id)}">Ange gram</button>`:''}</div></article>`}).join(''):'<p class="note">Lägg till ett strukturerat livsmedel först.</p>'}`;
+    root.innerHTML=`<details ${wasOpen?'open':''}><summary>Frivillig livsmedelskoppling (PLUS)</summary><p class="note">Om du vill kan du koppla en vara till Livsmedelsverkets databas. Du behöver inte göra det för att spara en måltid.</p>${rows.length?rows.map(item=>{const status=itemStatus(item),food=item?.nutritionRef?data()?.getFood(item.nutritionRef.foodNumber):null,grams=gramsForItem(item);return `<article class="recipe-card"><strong>${esc(item.displayFood||item.originalFood||'Livsmedel')}</strong><p class="note">${food?`Kopplat: ${esc(food.name)} · SLV ${esc(food.foodNumber)}`:'Inte kopplat till Livsmedelsverket'}${grams?` · ${esc(fmt(grams,'g'))}`:status==='UNKNOWN_AMOUNT'?' · vikt i gram saknas':''}</p><div class="chips"><button type="button" class="secondary" data-nutrition-link="${esc(item.id)}">${food?'Byt koppling':'Koppla till livsmedel'}</button>${food&&!grams?`<button type="button" class="secondary" data-nutrition-grams="${esc(item.id)}">Ange gram</button>`:''}</div></article>`}).join(''):'<p class="note">Lägg till ett strukturerat livsmedel först.</p>'}</details>`;
     root.querySelectorAll('[data-nutrition-link]').forEach(b=>b.onclick=()=>searchForDraft(b.dataset.nutritionLink));
     root.querySelectorAll('[data-nutrition-grams]').forEach(b=>b.onclick=()=>setDraftGrams(b.dataset.nutritionGrams));
   }
