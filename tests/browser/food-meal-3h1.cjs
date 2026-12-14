@@ -202,6 +202,56 @@ async function manual(t,text){await t.p.locator('[data-simple-action=other]').cl
 async function saved(t){await submit(t).click();await t.ready()}
 async function sameStock(t,before){assert.equal(await t.raw(kk),before[kk]);assert.equal(await t.raw(ck),before[ck]);}
 const groups={
+ async inspiration(t){
+  const {p}=t,hub=p.locator('#foodHelpHub');
+  const open=async()=>{
+   await p.locator('#homeButton').click();
+   await p.locator('#home [data-calm-open=foodHub]').click();
+   await p.locator('#foodHub [data-calm-open=foodHelpHub]').click();
+   await expect(hub.locator('[data-book]')).toHaveCount(6);
+  };
+  const view=async name=>{
+   await p.waitForTimeout(500);
+   assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'overflow '+name);
+   await p.screenshot({path:path.join(artifacts,name+'.png'),fullPage:true});
+  };
+  const select=async key=>{
+   await hub.locator('[data-book='+key+']').press('Enter');
+   await expect(hub.locator('.book-page')).toBeVisible();
+  };
+  const before=await t.snapshot();
+  for(const [name,width,height] of [['desktop',1280,920],['mobile',390,844]]){
+   await p.setViewportSize({width,height});await open();await view(name+'-inspiration');
+   assert.ok(await hub.locator('[data-book]').evaluateAll(el=>el.every(b=>b.offsetHeight>=44)));
+   for(const key of ['frukost','dinner','easy','favorites','new','home']){
+    await select(key);
+    const results=hub.locator('.book-results');
+    if(key==='home'){
+     await expect(results).not.toContainText('Syntetisk soppa');
+     await hub.locator('input').fill('potatis');await hub.locator('form button').click();
+    }
+    await expect(results.locator('article').first()).toBeVisible({timeout:4000});
+    assert.ok(await results.locator('article').count()<=3);
+    if(key==='favorites')await expect(results).toContainText(/stroganoff/i);
+    if(key==='dinner'){
+     const first=await results.innerText();await hub.locator('[data-more]').click();
+     assert.notEqual(await results.innerText(),first);
+    }
+    if(key==='frukost')await view(name+'-breakfast');
+    await hub.locator('[data-choose]').click();
+   }
+  }
+  assert.deepEqual(await t.snapshot(),before);assert.equal(t.dialogs.length,0);
+  passed('six inspiration entries, free ingredient search, keyboard, paging and unchanged data');
+  await grant(t);await open();const plusBefore=await t.snapshot();
+  await select('home');await expect(hub).toContainText('Syntetisk soppa');await view('mobile-stock');
+  assert.deepEqual(await t.snapshot(),plusBefore);
+  await logout(p);const other='book-'+randomUUID()+'@example.invalid';await create(other);await login(p,other);await open();
+  await select('favorites');await expect(hub).not.toContainText(/stroganoff/i);
+  await hub.locator('[data-choose]').click();await select('home');await expect(hub).not.toContainText('Syntetisk soppa');
+  passed('PLUS stock read-only and no personal suggestions after switch');
+ },
+
  async reuseAndSearch(t){
   const before=await t.snapshot(),{p}=t;
   await openActualMeal(t);

@@ -10,7 +10,7 @@
  const save=(k,v)=>localStorage.setItem(k,JSON.stringify(v));
  const esc=s=>String(s||'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot',"'":'&#39;'}[m]));
  function ensureView(id){let s=document.querySelector(`#${id}`);if(!s||!s.matches('main > .view')){s=document.createElement('section');s.id=id;s.className='view';main.appendChild(s)}return s}
- function show(id){document.querySelectorAll('main > .view').forEach(v=>v.classList.remove('active-view'));if(id==='freeShoppingList')renderShoppingView();document.querySelector(`main > #${id}`)?.classList.add('active-view');if(id==='home'||id==='dailyOverview')setTimeout(renderOverview,0);if(id==='foodToday')setTimeout(()=>{renderFoodToday();window.malixRenderNutritionSummary?.()},0);if(id==='reflectionOverview')document.dispatchEvent(new CustomEvent('malix-reflection-overview-open'));if(['foodHub','foodToday','foodHelpHub','kitchenHub','freeShoppingList','foodLog','recipeBank','weekPlan','finder','everyday','smartKitchen','leftovers','ingredient','lowEnergy'].includes(id)){const h=document.querySelector('#'+id+' h2');if(h){h.tabIndex=-1;h.focus({preventScroll:true})}}window.scrollTo({top:0,behavior:'smooth'})}
+ function show(id){if(id==='foodHelpHub')closeBook();document.querySelectorAll('main > .view').forEach(v=>v.classList.remove('active-view'));if(id==='freeShoppingList')renderShoppingView();document.querySelector(`main > #${id}`)?.classList.add('active-view');if(id==='home'||id==='dailyOverview')setTimeout(renderOverview,0);if(id==='foodToday')setTimeout(()=>{renderFoodToday();window.malixRenderNutritionSummary?.()},0);if(id==='reflectionOverview')document.dispatchEvent(new CustomEvent('malix-reflection-overview-open'));if(['foodHub','foodToday','foodHelpHub','kitchenHub','freeShoppingList','foodLog','recipeBank','weekPlan','finder','everyday','smartKitchen','leftovers','ingredient','lowEnergy'].includes(id)){const h=document.querySelector('#'+id+' h2');if(h){h.tabIndex=-1;h.focus({preventScroll:true})}}window.scrollTo({top:0,behavior:'smooth'})}
  function backLabel(back){return back==='home'?'Hem':back==='foodHub'?'Mat & mitt kök':back==='dayHub'?'Min dag':'Tillbaka'}
  function makeHub(id,title,lead,items,back='home'){const s=ensureView(id);s.innerHTML=`<button type="button" class="back" data-nav-back="${back}">← ${backLabel(back)}</button><p class="eyebrow">En sak i taget</p><h2>${title}</h2><p class="subtitle">${lead}</p><div class="choice-grid">${items.map(x=>`<button type="button" class="choice-card" data-calm-open="${x[0]}"><span>${x[1]}</span><strong>${x[2]}</strong><small>${x[3]}</small></button>`).join('')}</div>`}
  const legacyFoodDashboard=home.querySelector('.dashboard-panel');
@@ -31,7 +31,40 @@
  foodHub.innerHTML=`<button type="button" class="back" data-nav-back="home">← Hem</button><p class="eyebrow">En sak i taget</p><h2>Mat & mitt kök</h2><p class="subtitle">Matglädje, inspiration och lite hjälp i vardagen.</p><div class="food-entry-grid">${foodCard('eaten','foodToday','Jag har ätit','Min måltid')}${foodCard('inspire','foodHelpHub','Inspirera mig','Vad ska jag äta?')}${foodCard('kitchen','kitchenHub','Mitt kök','Det jag har hemma')}${foodCard('shopping','freeShoppingList','Jag ska handla','Min handlingslista')}</div><nav class="food-shortcuts" aria-label="Mer om mat"><button type="button" data-calm-open="recipeBank">Recept</button><button type="button" data-calm-open="weekPlan">Veckomat</button><button type="button" data-food-history-open>Historik</button><button type="button" data-calm-open="everyday">Kunskap</button></nav>`;
 
  const foodHelpHub=ensureView('foodHelpHub');
- foodHelpHub.innerHTML=`<button type="button" class="back" data-nav-back="foodHub">← Mat & mitt kök</button><p class="eyebrow">En sak i taget</p><h2>🍲 Hjälp mig med mat</h2><p class="subtitle">Börja med det som stämmer bäst just nu.</p><section class="panel calm"><div class="stack-buttons"><button type="button" data-calm-open="finder">Jag vet inte vad jag ska äta</button><button type="button" data-calm-open="ingredient">Jag vill använda det jag har hemma</button><button type="button" data-calm-open="lowEnergy">Jag behöver något väldigt enkelt</button></div></section>`;
+ // Decorative line drawings use only fixed shapes. Personal text stays in the finder.
+ const berry='<circle r="8" fill="#b84e41"/><path d="M0 -7q-8 -13 -14 -6q4 7 14 6" fill="#638048"/>';
+ const sprig='<path d="M0 0Q15 -15 32 -17M10 -8Q5 -25 19 -28Q23 -17 10 -8M18 -12Q27 -4 36 -10Q30 -19 18 -12" fill="#638048"/>';
+ const bowl='<ellipse cx="70" cy="68" rx="43" ry="5" fill="#493127" opacity=".12"/><path d="M31 38h78Q104 63 81 66H59Q37 63 31 38" fill="#427268"/><ellipse cx="70" cy="38" rx="39" ry="9" fill="#fff7df"/>';
+ const bookEntries=[
+  ['frukost','Frukost','En god början','#f8e6c6',bowl+'<path d="M90 36l25 -23" stroke-width="5"/><g transform="translate(61 34)">'+berry+'</g><circle cx="76" cy="37" r="5" fill="#626085"/><circle cx="47" cy="37" r="4" fill="#626085"/>'],
+  ['dinner','Lunch & middag','Hitta något gott','#e2e8cf','<ellipse cx="70" cy="45" rx="49" ry="26" fill="#fffaf0"/><ellipse cx="70" cy="45" rx="36" ry="17" fill="#edb652"/><path d="M43 40q20 -14 47 5T58 51T78 37" stroke="#fff3ca" stroke-width="4" fill="none"/><g transform="translate(69 40)">'+sprig+'</g><g transform="translate(53 42)">'+berry+'</g>'],
+  ['easy','När orken är liten','Enkelt får också vara gott','#f4dacb','<path d="M99 28q24 -4 12 16l-12 3" fill="none" stroke-width="4"/><path d="M62 24h40q0 34 -12 34H74Q62 55 62 24" fill="#739790"/><ellipse cx="82" cy="24" rx="20" ry="5" fill="#995437"/><path d="M19 58l37 -25 26 25v7H19Z" fill="#c47d3e"/><path d="M19 58l37 -25 26 25Z" fill="#ffe2a0"/><path d="M75 14q-4 -4 1 -9m10 9q-4 -4 1 -9" fill="none"/>'],
+  ['home','Det jag har hemma','Ta vara på det som finns','#dce9df','<g transform="translate(85 33)">'+sprig+'</g><path d="M91 32Q84 22 75 29L45 62Q46 69 60 60L94 40Z" fill="#ed9647"/><g transform="translate(51 37) scale(1.7)">'+berry+'</g><path d="M27 42h85l-8 26H35Z" fill="#d9a762"/><path d="M32 51h76M34 59h72"/>'],
+  ['favorites','Mina favoriter','Gott en gång till','#f5dedd','<path d="M70 68C20 37 40 -1 70 26C101 -1 120 37 70 68Z" fill="#be544c"/><path d="M48 33q1 -10 10 -9" stroke="#ffdfc9" stroke-width="4" fill="none"/>'],
+  ['new','Prova något nytt','En smak att upptäcka','#f4eabe',bowl+'<path d="M69 4Q68 25 51 25Q68 26 69 42Q72 26 88 25Q72 25 69 4M99 7L102 16L111 19L102 22L99 29L96 22L87 19L96 16Z" fill="#efb044"/>']
+ ];
+ foodHelpHub.innerHTML=`<button type="button" class="back" data-nav-back="foodHub">← Mat & mitt kök</button>
+ <div class="book-cover"><h2>Inspirera mig</h2><p>Vad skulle smaka gott idag?</p>
+ <div class="book-grid">${bookEntries.map(([key,title,sub,color,drawing])=>`
+ <button type="button" data-book="${key}">
+ <svg viewBox="0 0 140 80" aria-hidden="true" focusable="false" style="background:${color}" stroke="#593f31" stroke-linecap="round" stroke-linejoin="round" stroke-width="2">${drawing}</svg>
+ <strong>${title}</strong><small>${sub}</small></button>`).join('')}</div>
+ <div class="book-links"><button class="secondary" data-calm-open="finder">Hjälp mig välja</button>
+ <button class="secondary" data-calm-open="recipeBank">Bläddra i receptbanken</button></div></div>
+ <div class="book-page" hidden></div>`;
+ const cover=foodHelpHub.querySelector('.book-cover'),page=foodHelpHub.querySelector('.book-page');
+ function closeBook(){
+   page.replaceChildren();page.hidden=true;cover.hidden=false;
+ }
+ foodHelpHub.querySelectorAll('[data-book]').forEach(button=>button.onclick=()=>{
+   const [key,title]=bookEntries.find(([id])=>id===button.dataset.book);
+   cover.hidden=true;page.hidden=false;
+   window.malixShowBookPage(page,key,title,()=>{closeBook();button.focus()});
+ });
+ for(const event of ['malix-account-data-ready','malix-cloud-updated','malix-recipe-favorites-changed','malix-user-recipes-updated','malix-smart-kitchen-updated','malix-food-preferences-changed','malix-entitlement-changed']){
+   document.addEventListener(event,closeBook);
+ }
+ window.addEventListener('storage',closeBook);
  const foodPlanRecipeHub=ensureView('foodPlanRecipeHub');
  foodPlanRecipeHub.innerHTML=`<button type="button" class="back" data-nav-back="foodHub">← Mat & mitt kök</button><p class="eyebrow">En sak i taget</p><h2>📅 Planera & recept</h2><p class="subtitle">Välj om du vill planera framåt eller leta efter något att laga.</p><section class="panel"><div class="stack-buttons"><button type="button" data-calm-open="weekPlan">📅 Min veckomat</button><button type="button" data-calm-open="recipeBank">📖 Receptbank</button></div></section>`;
  makeHub('kitchenHub','Mitt kök','Ta hand om det du redan har hemma.',[['smartKitchen','🧺','Kyl, frys & skafferi · PLUS','Se och uppdatera det du har hemma.'],['leftovers','♻️','Rädda maten','Använd det som behöver tas om hand.'],['freeShoppingList','🛒','Handlingslista · GRATIS','Skriv själv det du behöver handla.']],'foodHub');

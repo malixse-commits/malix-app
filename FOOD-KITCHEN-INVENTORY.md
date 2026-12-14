@@ -81,3 +81,9 @@ Granskaren godkände d3e39018ee4c89415dff1b856d6bb421754cb545 efter körningarna
 
 ## 3G – Godkänd utvecklingsetapp
 Granskaren godkände 3e28480cadc78be43f80e143b3dc9b4d55fecf93 efter körning 49151947744 (tre grupper) och 49217353056 (historik och rättelse). Min matstund, äldre data, osparad text, kontoskydd, lås och historiska rättelser verifierade i testade scenarier. 3H påbörjas enligt FOOD-KITCHEN-DESIGN.md: fyra bildingångar, mindre genvägar, mobil och tillgänglighet. Samlad regressionstestning och säkerhetskopieringskrav kvarstår. Ingen publicering.
+
+## 3H.1 – Slutgodkänd utvecklingsetapp
+Granskaren godkände de testade funktionerna på food-kitchen-review i 1becb4fdc035ea5db91642a186b32f864ba84d27. Chromium och lokal Supabase, 5 av 5 grupper godkända i [körning 49227605128](https://github.com/malixse-commits/malix-app/actions/runs/49227605128/job/151443619323). [Bildpaket 16723297528](https://github.com/malixse-commits/malix-app/actions/runs/49227605128/artifacts/16723297528). Övergripande visuell granskning, samlad regressionstestning och oberoende verifierad säkerhetskopia återstår före publicering.
+
+## 3H.2 – Under utveckling
+Inspirera mig visar högst tre förslag i taget. calm-navigation.js äger ingångarna, finder-v2.js väljer förslag från befintlig receptbank. Råvarusökning är fri. Förslag från sparat förråd kräver PLUS. Ingen måltidsregistrering krävs.
