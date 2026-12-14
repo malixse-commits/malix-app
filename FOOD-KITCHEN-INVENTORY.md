@@ -78,3 +78,6 @@ Granskaren godkände ad78a635f76e560eaa13561c547a660a087d4819 efter körningarna
 
 ## 3F – Godkänd utvecklingsetapp
 Granskaren godkände d3e39018ee4c89415dff1b856d6bb421754cb545 efter körningarna 49140535825, 49142656925 (två grupper) och 49143206819. Verifierat i testade format: 775 ml mjölk och 150 ml laktosfri mjölk, planering utan lager- eller historikpåverkan, kontoskydd. Inte alla tänkbara motstridiga receptuppgifter. 3G påbörjas: historik och frivillig reflektion. Samlad regressionstestning och säkerhetskopieringskrav kvarstår; ingen publicering.
+
+## 3G – Godkänd utvecklingsetapp
+Granskaren godkände 3e28480cadc78be43f80e143b3dc9b4d55fecf93 efter körning 49151947744 (tre grupper) och 49217353056 (historik och rättelse). Min matstund, äldre data, osparad text, kontoskydd, lås och historiska rättelser verifierade i testade scenarier. 3H påbörjas enligt FOOD-KITCHEN-DESIGN.md: fyra bildingångar, mindre genvägar, mobil och tillgänglighet. Samlad regressionstestning och säkerhetskopieringskrav kvarstår. Ingen publicering.
