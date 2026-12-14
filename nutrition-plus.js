@@ -57,25 +57,14 @@
     try{const rows=JSON.parse(localStorage.getItem('malix-meals')||'[]');return Array.isArray(rows)?rows.filter(m=>mealDateKey(m)===key):[]}catch{return[]}
   }
   const fmt=(value,unit)=>{if(!Number.isFinite(value))return'–';const decimals=Math.abs(value)>=100?0:Math.abs(value)>=10?1:2;return`${value.toLocaleString('sv-SE',{maximumFractionDigits:decimals})} ${unit}`};
-  const statusText=result=>result.status==='COMPLETE'?'✅ Full beräkning':result.status==='PARTIAL'?`⚠️ Delvis beräknat · ${result.calculatedItems} av ${result.totalItems} delar`:'❌ Otillräckliga data';
-  function summaryHtml(result){
-    const wanted=['ENERC:kcal','PROT:g','FAT:g','CHO:g','FIBT:g','NACL:g','CA:mg','FE:mg','MG:mg','K:mg','ZN:mg','VITD:µg','VITB12:µg','VITC:mg','FOL:µg'];
-    return `<p class="status">${statusText(result)}</p><div class="dashboard-grid">${wanted.map(key=>{const n=result.nutrients[key];if(!n)return'';const suffix=n.status==='PARTIAL'?' · delvis':n.status==='UNAVAILABLE'?' · saknas':'';return `<article class="summary-card"><span>${esc(n.label)}</span><strong>${n.status==='UNAVAILABLE'?'–':esc(fmt(n.value,n.unit))}</strong><small>${esc(suffix)}</small></article>`}).join('')}</div>`;
-  }
-  function attributionHtml(){
-    const s=data()?.source;if(!s)return'';
-    return `<p class="note">Näringsdata: <a href="${esc(s.url)}" target="_blank" rel="noopener">Livsmedelsverkets Livsmedelsdatabas</a>, version ${esc(s.version)} · <a href="${esc(s.licenseUrl)}" target="_blank" rel="noopener">${esc(s.license)}</a>.</p>`;
-  }
   function ensureDayPanel(){
     const view=document.querySelector('#foodLog');if(!view)return null;
     let root=view.querySelector('#nutritionPlusDay');
     if(!root){root=document.createElement('section');root.id='nutritionPlusDay';root.className='panel calm';root.style.marginTop='18px';const history=document.querySelector('#mealHistory');history?.insertAdjacentElement('afterend',root)}
     return root;
   }
-  function renderMealSummaries(meals){
-    if(!meals.length)return'';
-    return `<h4 style="margin-top:16px">Näring per måltid</h4><div class="recipe-grid">${meals.map(meal=>{const result=calculateItems(mealItems(meal));return `<details class="recipe-card"><summary><strong>${esc(meal.meal||'Måltid')}</strong> · ${esc(statusText(result))}</summary><div style="margin-top:12px">${summaryHtml(result)}</div></details>`}).join('')}</div>`;
-  }
+  // Compatibility entry point: never construct nutrient totals from meal history.
+  function renderMealSummaries(){return '<p>Matregistreringen är ett minnesstöd.</p>'}
   function renderDay(){const root=ensureDayPanel();if(!root)return;root.hidden=!isPlus();root.innerHTML=isPlus()?'<p class="note">Matregistreringen är ett minnesstöd. Den kan inte visa dina individuella näringsbehov.</p><button type="button" class="secondary" data-calm-open="everyday">Matglädje &amp; kunskap</button>':''}
   function renderHome(){} // No personal nutrition totals.
   function ensureDraftPanel(){
@@ -88,7 +77,7 @@
     if(typeof window.malixMealDraftUpdate!=='function')return null;
     return window.malixMealDraftUpdate(form,id,patch);
   }
-  function setFoodForDraft(id,food){
+  function setFoodForDraft(id,food){if(!isPlus())return;
     const form=document.querySelector('#mealForm');if(!form||!food)return;
     const entries=window.malixMealDraftGet?.(form)||[],item=entries.find(x=>String(x.id)===String(id));if(!item)return;
     const grams=gramsForItem(item);
@@ -108,7 +97,7 @@
   function setDraftGrams(id){if(!isPlus())return;
     const form=document.querySelector('#mealForm'),entries=window.malixMealDraftGet?.(form)||[],item=entries.find(x=>String(x.id)===String(id));if(!item)return;
     const answer=window.prompt('Ange den faktiska vikten i gram.','');if(answer===null)return;const g=num(answer);if(!g||g<=0){window.alert('Ange en vikt större än 0 gram.');return}
-    updateDraft(form,id,{nutritionGrams:g});
+    if(!isPlus())return;updateDraft(form,id,{nutritionGrams:g});
   }
   function renderDraft(){
     const root=ensureDraftPanel();if(!root)return;
@@ -121,7 +110,7 @@
   }
   function renderAll(){renderDraft();renderDay();renderHome()}
   window.MalixNutritionPlusV1=Object.freeze({gramsForItem,itemStatus,calculateItems,calculateMeals,dayMeals,renderMealSummaries,render:renderAll});
-  ['malix-entitlement-changed','malix-meal-draft-changed','malix-meals-updated','malix-day-changed','malix-log-date-changed','malix-cloud-updated'].forEach(name=>document.addEventListener(name,()=>setTimeout(renderAll,0)));
+  ['malix-account-data-ready','malix-entitlement-changed','malix-meal-draft-changed','malix-meals-updated','malix-day-changed','malix-log-date-changed','malix-cloud-updated'].forEach(name=>document.addEventListener(name,()=>setTimeout(renderAll,0)));
   window.addEventListener('storage',()=>setTimeout(renderAll,0));
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>setTimeout(renderAll,0),{once:true});else setTimeout(renderAll,0);
 })();

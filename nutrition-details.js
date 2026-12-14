@@ -4,12 +4,12 @@
  const base='https://www.livsmedelsverket.se/livsmedel-och-innehall/naringsamne/';
  const topics=[
  ['vitamins','Vitaminer och mineraler','Små ämnen med olika uppgifter','🍊',[
- ['C-vitamin','Medverkar till att bilda bindväv och hjälper kroppen att ta upp järn.','Paprika, apelsin, broccoli.','vitaminer-och-antioxidanter/c-vitamin'],
+ ['C-vitamin','Medverkar till att bygga upp brosk och ben och underlättar upptaget av järn.','Paprika, apelsin och brysselkål.','vitaminer-och-antioxidanter/c-vitamin/'],
  ['D-vitamin','Hjälper kroppen att ta upp kalcium.','Lax, ägg och D-vitaminberikade produkter.','vitaminer-och-antioxidanter/d-vitamin/'],
  ['B12','Behövs bland annat för nervsystemet och blodbildningen.','Fisk, ägg, mjölk och B12-berikade produkter.','vitaminer-och-antioxidanter/vitamin-b12'],
  ['Folat','Medverkar när nya celler bildas.','Bönor, linser och gröna bladgrönsaker.','vitaminer-och-antioxidanter/folat'],
  ['Järn','Ingår i blodets transport av syre.','Kött, bönor, linser och fullkorn.','salt-och-mineraler1/jarn/'],
- ['Kalcium','Ingår i skelett och tänder och behövs för musklerna.','Mjölk, ost och kalciumberikade växtdrycker.','salt-och-mineraler1/kalcium']]],
+ ['Kalcium','Ingår i skelett och tänder och har uppgifter i kroppens celler.','Mjölk, ost och kalciumberikade växtdrycker.','salt-och-mineraler1/kalcium']]],
  ['protein','Protein','En av kroppens byggstenar','🥚',[['Protein','Kroppen använder protein för att bygga och förnya vävnader.','Ägg, bönor, fisk, tofu, yoghurt och kyckling.','protein/']]],
  ['fiber','Fibrer','Kunskap om magen','🌾',[['Fibrer','Fibrer passerar till stor del vidare till tjocktarmen och hjälper tarmen att fungera.','Havregryn, fullkornsbröd, frukt, grönsaker och linser.','fibrer']]],
  ['carbs','Kolhydrater','En del av kroppens energi','🥔',[['Kolhydrater','Kolhydrater i maten ger kroppen energi. Stärkelse och socker är olika former.','Potatis, bröd, ris, pasta och frukt.','kolhydrater/']]],
@@ -27,7 +27,7 @@
  cover.querySelectorAll('button').forEach(button=>button.onclick=()=>{
   const entry=topics.find(x=>x[0]===button.dataset.knowledgeTopic);if(!entry)return;
   const [id,title,sub,icon,items]=entry;cover.hidden=true;page.hidden=false;
-  page.innerHTML='<button type="button" class="secondary" data-knowledge-back>← Välj annat ämne</button><h3 tabindex="-1">'+title+'</h3><p>'+sub+'</p><div class="knowledge-lessons">'+items.map(([name,body,examples,url])=>'<article class="recipe-card"><h4>'+name+'</h4><p>'+body+'</p><details><summary>Exempel och källa</summary>'+(examples?'<p>'+examples+'</p>':'<p>Du kan välja det som känns bra för stunden.</p>')+(url?'<p><a href="'+base+url+'" target="_blank" rel="noopener noreferrer">Livsmedelsverket – '+name+'</a></p>':'')+'</details></article>').join('')+'</div>';
+  page.innerHTML='<button type="button" class="secondary" data-knowledge-back>← Välj annat ämne</button><h3 tabindex="-1">'+title+'</h3><p>'+sub+'</p><div class="knowledge-lessons">'+items.map(([name,body,examples,url])=>'<article class="recipe-card"><h4>'+name+'</h4><p>'+body+'</p><details><summary>'+(url?'Exempel och källa':'En stund till')+'</summary>'+(examples?'<p>'+examples+'</p>':'<p>Du kan välja det som känns bra för stunden.</p>')+(url?'<p><a href="'+base+url+'" target="_blank" rel="noopener noreferrer">Livsmedelsverket – '+name+'</a></p>':'')+'</details></article>').join('')+'</div>';
   page.querySelector('[data-knowledge-back]').onclick=()=>{close();button.focus()};page.querySelector('h3').focus();
  });
 })();

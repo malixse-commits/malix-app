@@ -93,23 +93,6 @@
     return `${value.toLocaleString('sv-SE',{maximumFractionDigits:decimals})} ${unit}`;
   };
 
-  const statusText=result=>result?.status==='COMPLETE'
-    ?'✅ Komplett beräkning'
-    :result?.status==='PARTIAL'
-      ?`⚠️ Delvis beräknat · ${result.calculatedItems} av ${result.totalItems} ingredienser`
-      :'❌ Otillräckliga data';
-
-  function summaryHtml(result){
-    if(!result)return'<p class="note">Näringsberäkningen är inte tillgänglig.</p>';
-    const wanted=['ENERC:kcal','PROT:g','FAT:g','CHO:g','FIBT:g','NACL:g','CA:mg','FE:mg','MG:mg','K:mg','ZN:mg','VITD:µg','VITB12:µg','VITC:mg','FOL:µg'];
-    return `<p class="status">${esc(statusText(result))}</p><div class="dashboard-grid">${wanted.map(key=>{
-      const nutrient=result.nutrients?.[key];
-      if(!nutrient)return'';
-      const suffix=nutrient.status==='PARTIAL'?' · delvis':nutrient.status==='UNAVAILABLE'?' · saknas':'';
-      return `<article class="summary-card"><span>${esc(nutrient.label)}</span><strong>${nutrient.status==='UNAVAILABLE'?'–':esc(fmt(nutrient.value,nutrient.unit))}</strong><small>${esc(suffix)}</small></article>`;
-    }).join('')}</div>`;
-  }
-
   function cleanSearchText(rawText){
     return String(rawText||'')
       .replace(/^\s*\d+(?:[.,]\d+)?\s+(?:kg|g|l|dl|ml|tsk|msk|st|skiva|bit|portion)\s+/i,'')
@@ -117,11 +100,11 @@
       .trim();
   }
 
-  function updateUserIngredient(recipeId,index,patch){
+  function updateUserIngredient(recipeId,index,patch){if(!isPlus())return {saved:false};
     return window.MalixUserRecipes?.updateIngredientNutrition?.(recipeId,index,patch)||{saved:false};
   }
 
-  function chooseFood(recipeId,index,ingredient){
+  function chooseFood(recipeId,index,ingredient){if(!isPlus())return;
     const initial=cleanSearchText(ingredient?.rawText),query=window.prompt('Sök i Livsmedelsverkets lokala näringsdata. Texten används bara för kandidater – du väljer själv exakt livsmedel.',initial);
     if(query===null)return;
     const matches=data()?.search?.(query,8)||[];
@@ -136,7 +119,7 @@
     window.openRecipe?.(recipeId);
   }
 
-  function setGrams(recipeId,index){
+  function setGrams(recipeId,index){if(!isPlus())return;
     const answer=window.prompt('Ange den faktiska vikten i gram.','');
     if(answer===null)return;
     const grams=num(answer);
@@ -163,20 +146,13 @@
     return `<p class="note">Näringsdata: <a href="${esc(source.url)}" target="_blank" rel="noopener">Livsmedelsverkets Livsmedelsdatabas</a>, version ${esc(source.version)} · <a href="${esc(source.licenseUrl)}" target="_blank" rel="noopener">${esc(source.license)}</a>.</p>`;
   }
 
-  function hideLegacyPlaceholder(root){
-    const heading=[...root.querySelectorAll('h3')].find(node=>node.textContent.trim()==='Vad får jag med mig?');
-    if(!heading)return;
-    heading.hidden=true;
-    if(heading.nextElementSibling?.classList?.contains('note'))heading.nextElementSibling.hidden=true;
-  }
-
   function renderForRecipe(id){
     const root=document.querySelector('#recipeDetail');
     if(!root)return;
     root.querySelector('[data-recipe-nutrition-v1]')?.remove();
     if(!isPlus())return;
 
-    const userRecipe=window.MalixUserRecipes?.getById?.(id)||null;
+    let userRecipe;try{userRecipe=window.MalixUserRecipes?.getById?.(id)||null}catch{return}
     const recipe=userRecipe||(window.malixRecipeCatalog||[]).find?.(row=>String(row?.id)===String(id));
     if(!recipe)return;
 
@@ -186,7 +162,7 @@
     section.dataset.recipeNutritionV1='true';
     section.className='panel calm';
     section.style.marginTop='18px';
-    section.innerHTML=`<details><summary>Frivilliga ingredienskopplingar (PLUS)</summary><p>Du kan koppla ingredienser till livsmedelsdatabasen om du vill. Det påverkar inte hur receptet bedöms.</p>${userControlsHtml(userRecipe)}${attributionHtml()}</details>`;
+    section.innerHTML=`<details><summary>Frivilliga ingredienskopplingar (PLUS)</summary><p>Du kan koppla ingredienser till livsmedelsdatabasen om du vill. Det är bara en referens till livsmedlet, inte en bedömning av receptet.</p>${userControlsHtml(userRecipe)}${attributionHtml()}</details>`;
 
     const article=root.querySelector('.recipe-detail')||root;
     const cooked=[...article.querySelectorAll('.panel')].find(node=>node.querySelector('#recipeCookStatus')||node.querySelector('[data-user-cooked]'));
@@ -208,7 +184,7 @@
     return result;
   };
 
-  document.addEventListener('malix-entitlement-changed',()=>{
+  for(const event of ['malix-account-data-ready','malix-entitlement-changed','malix-cloud-updated'])document.addEventListener(event,()=>{
     if(currentRecipeId==null)return;
     renderCurrent();
   });

@@ -123,8 +123,16 @@ const fixture=()=>({...originalFixture(),'malix-recipe-favorites-v1':JSON.string
 let serial=0;
 async function setup(group){
  const email='test-'+tag+'-'+(++serial)+'@example.invalid',id=await create(email),access=await token(email),seed=fixture();
+ if(group==='knowledgeEmpty'){for(const k of Object.keys(seed))delete seed[k]}
+ if(group==='knowledgeLegacy'){
+  const reference={source:'livsmedelsverket',foodNumber:2189,sourceVersion:'2026-07-01',extra:'synthetic-preserve'};
+  const item={id:'linked-item',kind:'structured',source:'food-bank',displayFood:'Rapsolja',originalFood:'Rapsolja',amount:1,unit:'msk',nutritionRef:reference,nutritionGrams:14,extra:17};
+  seed[mk]=JSON.stringify([{meal:'Lunch',food:'Syntetisk länkad måltid',date:'2024-01-01T12:00:00.000Z',items:[item],extra:42},{meal:'Lunch',food:'Syntetisk dagens måltid',date:new Date().toISOString(),items:[item]}]);
+  seed[rk]=JSON.stringify([{id:'user-recipe-linked-test',schemaVersion:1,name:'Syntetiskt länkat recept',language:'sv',tags:['middag'],servings:2,source:{kind:'user-created'},ingredients:[{rawText:'1 msk rapsolja',ingredientId:'rapsolja',amount:1,unit:'msk',nutritionRef:reference,nutritionGrams:14,extra:11}],steps:['Blanda.'],extra:21}]);
+  seed['malix-water-v1']=JSON.stringify({[new Date().toLocaleDateString('sv-SE')]:200});
+ }
  if(group==='kitchenAndShopping'){const state=JSON.parse(seed[kk]);state.stock.push({id:'oats-test',item:'Havregryn',place:'Skafferi',amount:'1 kg',kind:'raw',extra:42},{id:'prepared-test',item:'Syntetisk färdig mat',place:'Frys',amount:'2 portion',kind:'prepared'});state.shopping.push({id:'auto-test',item:'Ris',source:'Tog slut efter måltid',category:'Skafferi',done:false,kind:'raw',preferredPlace:'Skafferi',requestedAmount:'500 g'});seed[kk]=JSON.stringify(state)}
- assert.ok((await req('/rest/v1/user_app_state',{token:access,method:'POST',body:{user_id:id,state:seed}})).ok);
+ if(group!=='knowledgeEmpty')assert.ok((await req('/rest/v1/user_app_state',{token:access,method:'POST',body:{user_id:id,state:seed}})).ok);
  const c=await context(),p=await c.newPage(),answers=[],dialogs=[];
  p.on('dialog',async d=>{dialogs.push({type:d.type(),message:d.message()});const a=answers.shift();if(d.type()==='confirm'&&a===true)await d.accept();else if(d.type()==='prompt'&&typeof a==='string')await d.accept(a);else await d.dismiss()});
  await login(p,email);
@@ -203,6 +211,44 @@ async function manual(t,text){await t.p.locator('[data-simple-action=other]').cl
 async function saved(t){await submit(t).click();await t.ready()}
 async function sameStock(t,before){assert.equal(await t.raw(kk),before[kk]);assert.equal(await t.raw(ck),before[ck]);}
 const groups={
+ async knowledgeEmpty(t){
+  const {p}=t,view=p.locator('#everyday'),root=view.locator('#foodKnowledge');
+  const keys=[mk,rk,ck,kk,'malix-water-v1','malix-shopping-list-v1'];
+  const snap=async()=>Object.fromEntries(await Promise.all(keys.map(async k=>[k,await t.raw(k)])));
+  const before=await snap();assert.deepEqual(JSON.parse(before[mk]||'[]'),[]);
+  const read=async()=>{await p.locator('#homeButton').click();await p.locator('#home [data-calm-open=foodHub]').click();await p.locator('#foodHub [data-calm-open=everyday]').click();await expect(root.locator('[data-knowledge-topic]')).toHaveCount(6);
+   const urls=[];for(const topic of ['vitamins','protein','fiber','carbs','fat','joy']){await root.locator('[data-knowledge-topic="'+topic+'"]').click();urls.push(...await root.locator('.knowledge-page a').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('href'))));await root.locator('[data-knowledge-back]').click()}
+   assert.equal(new Set(urls).size,10);assert.ok(urls.every(url=>url.startsWith('https://www.livsmedelsverket.se/livsmedel-och-innehall/naringsamne/')));
+   await expect(view.getByText('Såsskolan',{exact:false}).first()).toBeVisible();await expect(view.getByText('Våga smaka dig fram',{exact:false}).first()).toBeAttached();
+  };
+  await read();assert.deepEqual(await snap(),before);await grant(t);const afterGrant=await snap();await read();assert.deepEqual(await snap(),afterGrant);assert.deepEqual(JSON.parse(afterGrant[mk]||'[]'),[]);
+  await p.setViewportSize({width:390,height:844});await p.screenshot({path:path.join(artifacts,'mobile-knowledge-empty-account.png'),fullPage:true});
+  passed('3H.4 brand-new account no meal history FREE and PLUS, ten topic links, original cooking texts, no writes');
+ },
+ async knowledgeLegacy(t){
+  const {p}=t,detail=p.locator('#recipeDetail'),today=p.locator('#foodToday'),bank=p.locator('#recipeBank');
+  const before=await t.snapshot(),baseMeal=JSON.parse(before[mk])[0],baseRecipe=JSON.parse(before[rk])[0],baseRef=baseMeal.items[0].nutritionRef;
+  const noScores=async root=>{assert.doesNotMatch(await root.innerText(),/\bkcal\b|kalorier|växtslag känns igen|Inte tydligt ännu|Näring för vald dag|Detaljerad näringsöversikt|Näring per måltid|Otillräckliga data|Full beräkning|Delvis beräknat/i)};
+  const menu=async()=>{await p.locator('#homeButton').click();await p.locator('#home [data-calm-open=foodHub]').click()};
+  const shot=async(name)=>{await p.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));await p.waitForTimeout(300);await p.screenshot({path:path.join(artifacts,name+'.png'),fullPage:true})};
+  await p.setViewportSize({width:390,height:844});
+  for(const plus of [false,true]){
+   if(plus)await grant(t);
+   await p.locator('#homeButton').click();await p.locator('#home [data-calm-open=dailyOverview]').click();await expect(p.locator('#dailyOverview')).toBeVisible();await expect(p.locator('#homeMealStatus')).toContainText('Syntetisk dagens måltid');await noScores(p.locator('#dailyOverview'));await shot((plus?'plus':'free')+'-daily-overview');
+   await menu();await p.locator('#foodHub [data-calm-open=foodToday]').click();await noScores(today);await expect(today.locator('#waterHost')).toBeVisible();await today.locator('#waterHost summary').click();await expect(today.locator('#waterSummary')).toContainText('200 ml');await today.locator('#waterHost summary').click();
+   await history(t,'2024-01-01');await expect(p.locator('#calendarDayDetail')).toContainText(baseMeal.food);await noScores(p.locator('#foodLog'));await p.locator('#calendarDayDetail [data-history-edit]').click();
+   const draft=await p.evaluate(()=>window.malixMealDraftGet(document.querySelector('#mealForm')));assert.deepEqual(draft[0].nutritionRef,baseRef);assert.equal(draft[0].nutritionGrams,14);
+   if(plus){await expect(p.locator('#nutritionPlusDraft details')).toHaveJSProperty('open',false);await p.locator('#nutritionPlusDraft summary').click();await expect(p.locator('#nutritionPlusDraft')).toContainText('Rapsolja');await noScores(p.locator('#foodLog'))}
+   else await expect(p.locator('#nutritionPlusDraft')).toBeHidden();
+   await menu();await p.locator('#foodHub [data-calm-open=recipeBank]').click();await expect(bank).toBeVisible();await noScores(bank);
+   await p.evaluate(()=>window.openRecipe('stroganoff'));await expect(detail.locator('h2')).toBeVisible();await noScores(detail);await expect(detail.locator('[data-recipe-nutrition-v1]')).toHaveCount(0);await shot((plus?'plus':'free')+'-malix-recipe');
+   await menu();await p.locator('#foodHub [data-calm-open=recipeBank]').click();await bank.locator('[data-user-open="user-recipe-linked-test"]').click();await expect(detail.locator('h2')).toHaveText(baseRecipe.name);await noScores(detail);
+   if(plus){await expect(detail.locator('[data-recipe-nutrition-v1] details')).toHaveJSProperty('open',false);await detail.locator('[data-recipe-nutrition-v1] summary').click();await expect(detail.locator('[data-recipe-nutrition-v1]')).toContainText('Rapsolja');await noScores(detail)}else await expect(detail.locator('[data-recipe-nutrition-v1]')).toHaveCount(0);
+   await shot((plus?'plus':'free')+'-own-recipe');assert.deepEqual(await t.snapshot(),before);
+  }
+  await t.flush();await logout(p);const other='knowledge-switch-'+randomUUID()+'@example.invalid';await create(other);await login(p,other);await menu();await p.locator('#foodHub [data-calm-open=recipeBank]').click();await expect(bank).not.toContainText(baseRecipe.name);await expect(p.locator('[data-recipe-nutrition-v1]')).toHaveCount(0);
+  passed('3H.4 FREE/PLUS overview, today, history, linked old meal and recipes, water preserved, unchanged storage and account switch');
+ },
  async knowledge(t){
   const {p}=t,view=p.locator('#everyday'),root=view.locator('#foodKnowledge');
   const menu=async()=>{await p.locator('#homeButton').click();await p.locator('#home [data-calm-open=foodHub]').click()};
