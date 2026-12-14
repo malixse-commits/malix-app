@@ -60,3 +60,35 @@
 
 /* 2L.4a: contrast of support choices only; existing focus outline retained. */
 #cleaningStep button.choice-card {border-color:#75867a;}
+
+/* 3H – food area only; no changes to the other three main areas. */
+#foodHub {color:#47392e;overflow-wrap:anywhere;}
+#foodHub .subtitle {color:#655547;max-width:42rem;line-height:1.6;}
+#foodHub .food-entry-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-block:22px;}
+#foodHub button.food-entry {display:flex;flex-direction:column;align-items:stretch;min-width:0;padding:0;overflow:hidden;text-align:left;background:#fffdf8;color:#47392e;border:1px solid #a68e75;border-radius:20px;box-shadow:0 3px 12px #47392e12;cursor:pointer;white-space:normal;}
+#foodHub .food-art {display:block;width:100%;height:auto;aspect-ratio:16/9;}
+#foodHub .food-art-eaten {background:#eadbc7;}
+#foodHub .food-art-inspire {background:#e1e6d4;}
+#foodHub .food-art-kitchen {background:#ead7c0;}
+#foodHub .food-art-shopping {background:#ece1cc;}
+#foodHub .food-entry-copy {display:flex;flex-direction:column;gap:6px;padding:16px;flex:1;}
+#foodHub .food-entry-copy strong {font-size:clamp(1.05rem,2.4vw,1.45rem);line-height:1.25;color:#47392e;}
+#foodHub .food-entry-copy small {font-size:1rem;line-height:1.5;color:#655547;}
+#foodHub .food-shortcuts {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-block:14px;}
+#foodHub .food-shortcuts button {background:#f8f3e8;border:1px solid #a68e75;color:#47392e;min-height:48px;white-space:normal;padding:10px 6px;}
+:is(#foodHub,#foodToday,#foodHelpHub,#foodLog,#kitchenHub,#freeShoppingList,#recipeBank,#recipeDetail,#finder,#weekPlan,#everyday,#smartKitchen,#leftovers,#ingredient,#lowEnergy) {overflow-wrap:anywhere;line-height:1.6;}
+:is(#foodHub,#foodToday,#foodHelpHub,#foodLog,#kitchenHub,#freeShoppingList,#recipeBank,#recipeDetail,#finder,#weekPlan,#everyday,#smartKitchen,#leftovers,#ingredient,#lowEnergy) :is(button,input,textarea,select,summary):focus-visible {outline:3px solid #254b35;outline-offset:3px;scroll-margin-block:5rem 1rem;}
+:is(#foodToday,#foodHelpHub,#foodLog,#kitchenHub,#freeShoppingList,#recipeBank,#recipeDetail,#finder,#weekPlan,#everyday,#smartKitchen,#leftovers,#ingredient,#lowEnergy) :is(button,summary) {min-height:44px;max-width:100%;white-space:normal;overflow-wrap:anywhere;}
+:is(#foodToday,#foodHelpHub,#foodLog,#kitchenHub,#freeShoppingList,#recipeBank,#recipeDetail,#finder,#weekPlan,#everyday,#smartKitchen,#leftovers,#ingredient,#lowEnergy) :is(.panel,.recipe-card,.recipe-grid,fieldset,label,div,article) {min-width:0;}
+:is(#foodToday,#foodHelpHub,#foodLog,#kitchenHub,#freeShoppingList,#recipeBank,#recipeDetail,#finder,#weekPlan,#everyday,#smartKitchen,#leftovers,#ingredient,#lowEnergy) :is(input:not([type="checkbox"]),textarea,select) {max-width:100%;min-width:0;font-size:1rem;}
+#foodLog #calendarGrid {grid-template-columns:repeat(7,minmax(0,1fr));}
+#foodLog #calendarGrid button {min-width:0;padding:6px 2px;font-size:.875rem;}
+#foodLog #calendarGrid button[aria-pressed="true"] {border:2px solid #254b35;background:#e4ecdf;color:#254b35;}
+@media(max-width:480px){
+ #foodHub .food-entry-grid {gap:10px;}
+ #foodHub .food-entry-copy {padding:12px;}
+ #foodHub .food-entry-copy small {font-size:.875rem;}
+ #foodHub .food-shortcuts {grid-template-columns:repeat(2,minmax(0,1fr));}
+}
+@media(max-width:350px){#foodHub .food-entry-grid {grid-template-columns:minmax(0,1fr);}}
+@media(prefers-reduced-motion:reduce){#foodHub *,#foodLog *,#foodToday * {scroll-behavior:auto!important;transition:none!important;animation:none!important;}}
