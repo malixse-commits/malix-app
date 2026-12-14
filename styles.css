@@ -118,3 +118,19 @@
  #foodHelpHub [data-book] small{font-size:.95rem;margin:0 10px}
 }
 @media(max-width:355px){#foodHelpHub .book-grid{grid-template-columns:1fr}}
+
+/* 3H.2: shared, compact inspiration cards; no changes to other food views. */
+:is(#foodHelpHub,#finder) .idea-card{display:flex;flex-direction:column;align-items:stretch;gap:8px;background:#fffdf8;color:#403329;border:1px solid #dcd7c9;border-radius:20px;min-width:0;overflow-wrap:anywhere}
+:is(#foodHelpHub,#finder) .idea-card h3{margin:0;color:#493629;font-size:1.2rem;line-height:1.3}
+:is(#foodHelpHub,#finder) .idea-card p{margin:0;line-height:1.5}
+:is(#foodHelpHub,#finder) .idea-time{color:#655346;font-size:.95rem}
+:is(#foodHelpHub,#finder) .idea-warning{color:#70451e;font-size:.95rem}
+:is(#foodHelpHub,#finder) .idea-card details{margin:4px 0;min-width:0}
+:is(#foodHelpHub,#finder) .idea-card summary{cursor:pointer;display:list-item;padding:8px 0;color:#365b42}
+:is(#foodHelpHub,#finder) .idea-card ul{padding-inline-start:1.2em}
+:is(#foodHelpHub,#finder) .idea-card button{margin-top:auto}
+:is(#foodHelpHub,#finder) .idea-stock{background:#edf1e8;border-radius:12px;padding:10px;display:grid;gap:5px}
+#finder [hidden]{display:none!important}
+#finder #suggestions{grid-template-columns:repeat(3,minmax(0,1fr))}
+#finder #suggestions:focus-visible{outline:3px solid #23593e}
+@media(max-width:740px){#finder #suggestions{grid-template-columns:minmax(0,1fr)}}

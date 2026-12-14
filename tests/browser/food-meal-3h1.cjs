@@ -220,7 +220,7 @@ const groups={
    await expect(hub.locator('.book-page')).toBeVisible();
   };
   const before=await t.snapshot();
-  for(const [name,width,height] of [['desktop',1280,920],['mobile',390,844]]){
+  for(const [name,width,height] of [['desktop',1280,920],['mobile',390,844],['narrow',320,780]]){
    await p.setViewportSize({width,height});await open();await view(name+'-inspiration');
    assert.ok(await hub.locator('[data-book]').evaluateAll(el=>el.every(b=>b.offsetHeight>=44)));
    for(const key of ['frukost','dinner','easy','favorites','new','home']){
@@ -237,15 +237,55 @@ const groups={
      const first=await results.innerText();await hub.locator('[data-more]').click();
      assert.notEqual(await results.innerText(),first);
     }
-    if(key==='frukost')await view(name+'-breakfast');
+    if(key==='frukost'){
+     const card=results.locator('.idea-card').first();
+     await expect(card.locator('details')).toHaveJSProperty('open',false);
+     await expect(card.getByRole('button',{name:/Öppna recept:/})).toBeVisible();
+     await card.locator('summary').focus();await p.keyboard.press('Enter');
+     await expect(card.locator('details')).toHaveJSProperty('open',true);
+     await p.keyboard.press('Enter');await expect(card.locator('details')).toHaveJSProperty('open',false);
+     await view(name+'-breakfast');
+    }
     await hub.locator('[data-choose]').click();
+    await expect(hub.locator('[data-book='+key+']')).toBeFocused();
    }
   }
   assert.deepEqual(await t.snapshot(),before);assert.equal(t.dialogs.length,0);
   passed('six inspiration entries, free ingredient search, keyboard, paging and unchanged data');
   await grant(t);await open();const plusBefore=await t.snapshot();
   await select('home');await expect(hub).toContainText('Syntetisk soppa');await view('mobile-stock');
+  await expect(hub.locator('.book-results article')).toHaveCount(1); // only water + a leftover
+  await hub.locator('[data-choose]').click();
+  await hub.getByRole('button',{name:'Hjälp mig välja'}).click();
+  const old=p.locator('#finder');
+  await old.locator('[data-inspiration-mode=home]').click();
+  await expect(old.locator('#suggestions article')).toHaveCount(1);
+  await old.locator('[data-inspiration-mode=appreciated]').click();
+  await expect(old.locator('#suggestions article')).toHaveCount(3);
+  const first=await old.locator('#suggestions').innerText();
+  await old.getByRole('button',{name:'Visa fler',exact:true}).click();
+  assert.notEqual(await old.locator('#suggestions').innerText(),first);
+  await expect(old.locator('#suggestions')).toBeFocused();
+  await old.locator('[data-inspiration-mode=frukost]').click();
+  await expect(old.locator('#suggestions article').first().locator('details')).toHaveJSProperty('open',false);
+  await p.setViewportSize({width:320,height:780});
+  await p.evaluate(()=>document.documentElement.style.fontSize='200%');
+  await view('narrow-enlarged-finder');
+  await old.locator('.back').click();
+  await expect(hub.locator('h2')).toBeFocused();
+  await view('narrow-enlarged-inspiration');
+  await p.evaluate(()=>document.documentElement.style.removeProperty('font-size'));
   assert.deepEqual(await t.snapshot(),plusBefore);
+  await add(t,'Salt','1 kg');await add(t,'Svartpeppar','1 kg');
+  await open();await select('home');await expect(hub.locator('.book-results article')).toHaveCount(1);
+  await add(t,'Potatis','5 kg');
+  const added=await t.snapshot();await open();await select('home');
+  await expect(hub.locator('.book-results article').first()).toContainText('Syntetisk soppa');
+  await expect(hub.locator('.idea-stock').first()).toContainText(/potatis/i);
+  await expect(hub.locator('.idea-stock').first()).toContainText(/saknas|kontrolleras/i);
+  await view('narrow-stock-improved');
+  assert.deepEqual(await t.snapshot(),added);
+  passed('compact cards, water and spice exclusion, ingredient summary, legacy paging, 320px and enlarged text');
   await logout(p);const other='book-'+randomUUID()+'@example.invalid';await create(other);await login(p,other);await open();
   await select('favorites');await expect(hub).not.toContainText(/stroganoff/i);
   await hub.locator('[data-choose]').click();await select('home');await expect(hub).not.toContainText('Syntetisk soppa');
