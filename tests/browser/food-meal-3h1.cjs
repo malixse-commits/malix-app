@@ -240,7 +240,7 @@ const groups={
     await expect(form).toBeVisible();await expect(form.locator('[name=place]')).toHaveValue(place);
     const name='Syntetisk '+place+' '+i;
     await form.locator('[name=item]').fill(name);await form.locator('[name=kind]').selectOption('raw');await form.locator('[name=amount]').fill('2 st');
-    await form.locator('button.primary').click();await expect(form).toBeVisible();await expect(form.locator('[name=place]')).toHaveValue(place);await expect(form.locator('[name=item]')).toBeFocused();
+    await form.locator('button.primary').click();await expect(form).toBeVisible();await expect(form.locator('[name=place]')).toHaveValue(place);await expect(form.locator('[name=item]')).toBeFocused();await expect(k.locator('#plusKitchenStatus')).toHaveText('Varan är sparad.');
     const rows=(await t.read(kk)).stock.filter(x=>x.item===name);assert.equal(rows.length,1);assert.equal(rows[0].place,place);assert.equal(rows[0].amount,'2 st');
    }
    await shot('mobile-three-entries-'+place.toLowerCase());await toggle.click();
