@@ -20,6 +20,10 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          # Only this verification push checks out the requested application revision.
+          ref: ${{ github.event_name == 'push' && github.event.before == '1becb4fdc035ea5db91642a186b32f864ba84d27' && github.event.before || github.sha }}
+      - name: Record tested revision
+        run: git rev-parse HEAD
       - name: Check modified module syntax
         run: for f in food-history.js diary-history.js my-day-summary.js smart-week-plan.js recipe-bank.js nutrition-details.js app.js diary.js smart-kitchen.js calm-navigation.js user-recipes.js food-day-lock.js meal-stock-bridge.js kitchen-item-cleanup.js my-day-summary.js cloud-sync.js meal-log-polish.js rescue-plus.js; do node --check "$f"; done
       - name: Install test dependencies
