@@ -137,7 +137,7 @@ async function run(){
  await p.locator('#plusStockForm button[type=submit],#plusStockForm button.primary').click();
  record('inventory UI compatible addition','1500 ml base',await p.evaluate(()=>window.malixParseStrictKitchenAmount(window.malixGetKitchenStock().find(x=>x.id==='raw-milk').amount).base+' ml base'));
  record('unknown top-level field retained',true,!!(await state()).unknown);
- await p.locator('#smartKitchen [data-kitchen-stock-panel] [data-kitchen-mode=shopping]').click();await p.locator('#plusShoppingForm [name=item]').fill('Mjölk');await p.locator('#plusShoppingForm button.primary').click();
+ await p.locator('#smartKitchen [data-kitchen-stock-panel] [data-kitchen-mode=shopping]').click();await p.locator('#plusShoppingForm [name=item]').fill('Mjölk');await p.locator('#plusShoppingForm button').click();
  const purchase=p.locator('#plusShoppingList [data-plus-shop-bought]').first();answers=['500 ml','Kyl'];await purchase.click();await eventually(async()=>!(await state()).shopping.length,'purchase moved from list');
  record('PLUS purchase adds compatible stock',2000,await p.evaluate(()=>window.malixParseStrictKitchenAmount(window.malixGetKitchenStock().find(x=>x.id==='raw-milk').amount).base));
  await p.evaluate(()=>window.malixShoppingList.add(['Syntetisk inköpsvara'],'egen'));await p.evaluate(()=>window.malixShoppingList.open());

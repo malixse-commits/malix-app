@@ -165,7 +165,7 @@ const groups={
   const legacy=p.locator('#plusStockList .history-meal').filter({has:p.locator('[data-plus-stock-add="raw-water"]')});await expect(legacy).toContainText('Typ inte angiven');
   passed('actual inventory displays distinct food kinds, locations and quantities; legacy remains unclassified');
   await openMeal(t);await p.locator('#simpleFoodSearch').fill('Syntetisk kyckling');
-  for(const row of rows){const card=p.locator('#simpleFoodResults .recipe-card').filter({has:p.locator('[data-kitchen-stock-id="'+row.id+'"]')});await expect(card).toBeVisible();await expect(card).toContainText(labels[row.kind]);await expect(card).toContainText(row.place);await expect(card).toContainText(row.amount)}
+  for(const row of rows){const card=p.locator('#simpleFoodResults button[data-kitchen-stock-id="'+row.id+'"]');await expect(card).toBeVisible();await expect(card).toContainText(labels[row.kind]);await expect(card).toContainText(row.place);await expect(card).toContainText(row.amount)}
   assert.deepEqual(await t.snapshot(),before);passed('actual meal search shows all four exact stock identities with type and place, without changing data');
   // Select exactly the frozen leftover row, not another same-name batch.
   const selected=rows.find(x=>x.kind==='leftover'&&x.place==='Frys');t.answers.push('1 portion');await p.locator('[data-kitchen-stock-id="'+selected.id+'"]').click();await p.locator('#mealForm button[type=submit]').click();await t.ready();

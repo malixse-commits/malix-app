@@ -141,7 +141,7 @@ async function run(){
  await p.locator('#smartKitchen [data-kitchen-stock-panel] [data-kitchen-mode=shopping]').click();await p.locator('#plusShoppingForm [name=item]').fill('Syntetisk vara');
  const before=await raw(kk);
  await p.evaluate(k=>{window.originalWrite=Storage.prototype.setItem;Storage.prototype.setItem=function(key,value){if(key===k)throw new DOMException('quota','QuotaExceededError');return window.originalWrite.call(this,key,value)}},kk);
- await p.locator('#plusShoppingForm button.primary').click();
+ await p.locator('#plusShoppingForm button').click();
  assert.equal(await raw(kk),before);await expect(p.locator('#plusKitchenStatus')).toContainText('kunde inte sparas');await expect(p.locator('#plusShoppingForm [name=item]')).toHaveValue('Syntetisk vara');
  await p.evaluate(()=>{Storage.prototype.setItem=window.originalWrite;delete window.originalWrite});
  passed('actual PLUS form quota failure shows readable error and retains input');
@@ -154,10 +154,10 @@ async function run(){
  const changed=await raw(rk);await p.locator('#userRecipeForm [name=name]').fill('Inaktuell ändring');await p.locator('#userRecipeForm button[type=submit]').click();assert.equal(await raw(rk),changed);await expect(p.locator('[data-user-status]')).toContainText('ändrats');
  passed('actual recipe editor rejects stale version without replacing unknown fields');
  await ready();
- await p.evaluate(d=>{window.malixSelectedDateKey=d;document.dispatchEvent(new CustomEvent('malix-log-date-changed'));document.querySelectorAll('main>.view').forEach(v=>v.classList.toggle('active-view',v.id==='foodLog'))},day);
- answers=[true];await p.locator('#dayLockButton').click();await ready();assert.equal(await raw(legacy),'false');assert.deepEqual(await read(lk),JSON.parse(fixture[lk]));assert.equal(await p.evaluate(d=>window.malixFoodDayLocked(d),day),false);
- answers=[true];await p.locator('#dayLockButton').click();await ready();assert.equal(await p.evaluate(d=>window.malixFoodDayLocked(d),day),true);
- answers=[true];await p.locator('#dayLockButton').click();await ready();assert.deepEqual(await read(lk),JSON.parse(fixture[lk]));
+ await p.locator('#homeButton').click();await p.locator('#home [data-calm-open=foodHub]').click();await p.locator('#foodHub [data-calm-open=foodToday]').click();await p.evaluate(d=>{window.malixSelectedDateKey=d;document.dispatchEvent(new CustomEvent('malix-log-date-changed'))},day);await expect(p.locator('#foodToday #dayLockButton')).toBeVisible();await expect(p.locator('#dayLockButton')).toHaveAttribute('data-lock-date',day);
+ answers=[true];await p.locator('#dayLockButton').click();await ready();assert.equal(await raw(legacy),'true');assert.deepEqual(await read(lk),{...JSON.parse(fixture[lk]),[day]:{locked:false}});assert.equal(await p.evaluate(d=>window.malixFoodDayLocked(d),day),false);
+ answers=[true];await p.locator('#dayLockButton').click();await ready();assert.equal(await p.evaluate(d=>window.malixFoodDayLocked(d),day),true);const locked=await read(lk);assert.equal(locked[day].locked,true);assert.ok(Number.isFinite(Date.parse(locked[day].lockedAt)));assert.deepEqual(locked,{...JSON.parse(fixture[lk]),[day]:{locked:true,lockedAt:locked[day].lockedAt}});assert.equal(await raw(legacy),'true');
+ answers=[true];await p.locator('#dayLockButton').click();await ready();assert.equal(await raw(legacy),'true');assert.deepEqual(await read(lk),{...locked,[day]:{...locked[day],locked:false}});assert.equal(await p.evaluate(d=>window.malixFoodDayLocked(d),day),false);
  passed('actual day lock button unlocks legacy, locks and unlocks modern date, preserves unrelated lock');
  // Isolated fault injection: block synchronization while malformed state is present.
  await p.route('**/rest/v1/user_app_state**',r=>r.abort());

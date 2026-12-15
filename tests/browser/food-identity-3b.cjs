@@ -182,7 +182,7 @@ const groups={
  async replenish(t){
   await add(t,'Syntetisk råvara 3%','200 g','raw','Frys');const item=(await t.read(kk)).stock.find(x=>x.item==='Syntetisk råvara 3%');
   await exactMeal(t,item.id,item.item,'200 g');let s=await t.read(kk),shop=s.shopping.find(x=>x.item===item.item);assert.equal(shop.kind,'raw');assert.equal(shop.preferredPlace,'Frys');
-  await kitchen(t);t.answers.push('0,5 kg','Frys');await t.p.locator('[data-plus-shop-bought="'+shop.id+'"]').click();await t.ready();
+  await kitchen(t);await t.p.locator('#smartKitchen [data-kitchen-stock-panel] [data-kitchen-mode=shopping]').click();await expect(t.p.locator('#plusShoppingList')).toBeVisible();t.answers.push('0,5 kg','Frys');await t.p.locator('[data-plus-shop-bought="'+shop.id+'"]').click();await t.ready();
   s=await t.read(kk);assert.equal(s.stock.find(x=>x.item===item.item).kind,'raw');assert.equal(s.stock.find(x=>x.item===item.item).place,'Frys');assert.equal(s.stock.filter(x=>x.item===item.item).length,1);assert.ok(!s.shopping.some(x=>x.id===shop.id));
   await add(t,item.item,'500 g','raw','Frys');s=await t.read(kk);assert.equal(s.stock.filter(x=>x.item===item.item).length,1);assert.equal(await t.p.evaluate(k=>window.malixParseStrictKitchenAmount(JSON.parse(localStorage.getItem(k)).stock.find(x=>x.item==='Syntetisk råvara 3%').amount).base,kk),1000);
   assert.equal(s.extra,7);assert.equal(s.stock.find(x=>x.id==='raw-water').extra,42);assert.equal(await t.raw('malix-shopping-list-v1'),t.seed['malix-shopping-list-v1']);

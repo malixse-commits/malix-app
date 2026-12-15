@@ -175,7 +175,29 @@ const groups={
  async assessment(t){
   await add(t,'Mjölk','100 ml','raw','Kyl');await add(t,'Mjölk','100 ml','raw','Frys');await add(t,'Laktosfri mjölk','2 l','raw','Kyl');await add(t,'Mjölk','1 kg','raw','Skafferi');await add(t,'Mjölk','2 l','prepared','Kyl');
   const {p}=t,before=await t.snapshot();const rows=await p.evaluate(()=>window.malixAssessRecipe({servings:2,ingredients:['200 ml Mjölk','300 ml Mjölk','1 kg Potatis','2 morötter','1 l Laktosfri mjölk']},2));
-  assert.deepEqual(rows.map(x=>x.status),['enough','unknown','missing','unknown','enough']);assert.equal(rows[0].allocation.length,2);assert.equal(rows[0].available,'200 ml');
+  // A single total need, never count the first 200 ml as enough for the
+  // same recipe when the second 300 ml is still required. 1 kg is not ml.
+  assert.equal(rows.length,4);
+  const milk=rows.find(x=>x.food.toLowerCase()==='mjölk'),potato=rows.find(x=>x.food.toLowerCase()==='potatis'),lactose=rows.find(x=>x.food.toLowerCase()==='laktosfri mjölk'),carrot=rows.find(x=>x.raw==='2 morötter');
+  assert.equal(milk.quantity,'500 ml');assert.equal(milk.available,'200 ml');assert.equal(milk.status,'unknown');assert.deepEqual(milk.allocation,[]);assert.equal(milk.missingQuantity,null);
+  assert.equal(potato.status,'missing');assert.equal(potato.missingQuantity,'1000 g');assert.equal(carrot.status,'unknown');assert.equal(carrot.quantity,null);
+  assert.equal(lactose.status,'enough');assert.equal(lactose.quantity,'1000 ml');assert.equal(lactose.available,'2000 ml');assert.equal(lactose.allocation.length,1);
+  // Re-run the actual production engine on exact synthetic stock snapshots.
+  // The actual browser inventory stays byte-for-byte unchanged.
+  const cases=await p.evaluate(()=>{
+    const stock=window.malixGetKitchenStock(),milkRows=stock.filter(x=>x.item==='Mjölk'&&x.kind==='raw'&&window.malixParseStrictKitchenAmount(x.amount).group==='volume');
+    const recipe=ingredients=>({servings:2,ingredients});
+    const assess=(ingredients,rows=milkRows,servings=2)=>window.malixAssessRecipeSnapshot(recipe(ingredients),rows,servings);
+    const repeated=['200 ml Mjölk','3 dl Mjölk'];
+    const structured={ingredientId:'mjolk',amount:3,unit:'dl',rawText:'3 dl Mjölk'};
+    const conflicts=[{id:'a',item:'Mjölk',kind:'raw',amount:'250 ml',place:'Kyl',ingredientId:'mjolk'},{id:'b',item:'Mjölk',kind:'raw',amount:'250 ml',place:'Frys',ingredientId:'laktosfri-mjolk'}];
+    return {single:assess(['2 dl Mjölk']),short:assess(repeated),reversed:assess([...repeated].reverse()),mixed:assess(['200 ml Mjölk',structured]),scaled:assess(repeated,milkRows,4),enough:assess(repeated,[...milkRows,{id:'extra',item:'Mjölk',kind:'raw',amount:'300 ml',place:'Kyl'}]),conflict:assess(repeated,conflicts),oneConflict:assess(repeated,[conflicts[1]]),duplicate:assess(repeated,[milkRows[0],{...milkRows[0]}])};
+  });
+  assert.equal(cases.single.length,1);assert.equal(cases.single[0].status,'enough');assert.equal(cases.single[0].allocation.length,2);
+  for(const key of ['short','reversed','mixed']){const a=cases[key];assert.equal(a.length,1,key);assert.equal(a[0].quantity,'500 ml',key);assert.equal(a[0].status,'short',key);assert.equal(a[0].available,'200 ml',key);assert.equal(a[0].missingQuantity,'300 ml',key);assert.equal(a[0].allocation.length,2,key);assert.equal(new Set(a[0].allocation.map(x=>x.id)).size,2,key)}
+  assert.equal(cases.mixed[0].ingredientId,'mjolk');assert.equal(cases.scaled[0].quantity,'1000 ml');assert.equal(cases.scaled[0].missingQuantity,'800 ml');assert.equal(cases.enough[0].status,'enough');assert.equal(cases.enough[0].allocation.length,3);assert.equal(cases.enough[0].missingQuantity,null);
+  for(const key of ['conflict','oneConflict','duplicate']){const a=cases[key][0];assert.equal(a.status,'unknown',key);assert.equal(a.available,null,key);assert.deepEqual(a.allocation,[],key);assert.equal(a.missingQuantity,null,key)}
+  console.log('3D amount and identity evidence',JSON.stringify({milk,potato,lactose,carrot,cases}));
   const short=await p.evaluate(()=>window.malixAssessRecipe({servings:2,ingredients:['3 l Laktosfri mjölk']},2));assert.equal(short[0].status,'short');assert.equal(short[0].missingQuantity,'1000 ml');
   assert.deepEqual(await t.snapshot(),before);passed('shared actual browser assessment distinguishes sufficient, short, missing, unknown, variants, incompatible units and repeated demand without writes');
  },

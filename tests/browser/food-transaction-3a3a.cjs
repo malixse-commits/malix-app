@@ -159,7 +159,7 @@ async function run(){
  // Historical deletion must not replay or reverse stock effects.
  const stockBeforeEdit=await raw(kk),mealsBeforeEdit=await read(mk);
  const historyDetails=p.locator('details').filter({has:p.locator('#mealHistory')});if(!await historyDetails.evaluate(e=>e.open))await historyDetails.locator('summary').first().click();await p.locator('#mealHistory [data-meal-edit="0"]').click();
- await expect(p.locator('#manualMealText')).toBeVisible();await p.locator('#manualMealText').fill('Rättad syntetisk måltid');await p.locator('#saveManualMeal').click();
+ assert.equal(mealsBeforeEdit[0].items.length,1);assert.equal(mealsBeforeEdit[0].items[0].stockId,rest.id);await expect(p.locator('#simpleMealSelected')).toContainText(recipe.name);await expect(p.locator('#simpleMealSelected [data-remove-meal-item]')).toHaveCount(1);await p.locator('#simpleMealSelected [data-remove-meal-item]').click();await p.locator('[data-simple-action=other]').click();await expect(p.locator('#manualMealText')).toBeVisible();await p.locator('#manualMealText').fill('Rättad syntetisk måltid');await p.locator('#saveManualMeal').click();
  await p.locator('#mealForm button[type=submit]').click();await ready();
  assert.equal(await raw(kk),stockBeforeEdit);assert.equal((await read(mk))[0].food,'Rättad syntetisk måltid');assert.deepEqual((await read(mk)).slice(1),mealsBeforeEdit.slice(1));
  if(!await historyDetails.evaluate(e=>e.open))await historyDetails.locator('summary').first().click();answers=[true];await p.locator('#mealHistory [data-meal-delete="0"]').click();await ready();assert.equal(await raw(kk),stockBeforeEdit);assert.deepEqual(await read(mk),mealsBeforeEdit.slice(1));

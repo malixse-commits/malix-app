@@ -142,7 +142,7 @@ async function run(){
  const changed=await raw(rk);await p.locator('#userRecipeForm [name=name]').fill('Inaktuell ändring');await p.locator('#userRecipeForm button[type=submit]').click();assert.equal(await raw(rk),changed);await expect(p.locator('[data-user-status]')).toContainText('ändrats');
  passed('actual recipe editor rejects stale version without replacing unknown fields');
  await ready();
- await p.evaluate(d=>{window.malixSelectedDateKey=d;document.dispatchEvent(new CustomEvent('malix-log-date-changed'));document.querySelectorAll('main>.view').forEach(v=>v.classList.toggle('active-view',v.id==='foodLog'))},day);
+ await p.locator('#homeButton').click();await p.locator('#home [data-calm-open=foodHub]').click();await p.locator('#foodHub [data-calm-open=foodToday]').click();await p.evaluate(d=>{window.malixSelectedDateKey=d;document.dispatchEvent(new CustomEvent('malix-log-date-changed'))},day);await expect(p.locator('#foodToday #dayLockButton')).toBeVisible();await expect(p.locator('#dayLockButton')).toHaveAttribute('data-lock-date',day);
 
  const unrelated=JSON.parse(fixture[lk]);
  answers=[true];await p.locator('#dayLockButton').click();await ready();

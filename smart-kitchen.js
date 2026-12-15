@@ -309,15 +309,21 @@
     for(const need of needs){
       const candidates=window.malixKitchenCandidates({stock},need.food,{ingredientId:need.ingredientId,recipe:true});
       const ids=new Set(candidates.map(x=>String(x.id)));
+      // An untyped legacy recipe name cannot authorize combining rows with
+      // contradictory explicit identities. Exact catalog identity is evidence,
+      // not a reason to silently reinterpret an existing stock record.
+      const explicitIds=new Set(candidates.map(x=>String(x.ingredientId||'')).filter(Boolean));
+      const exactId=need.ingredientId||window.MalixIngredientCatalog?.resolveExact?.(need.food)?.id||'';
+      const identityConflict=explicitIds.size>1||!!exactId&&[...explicitIds].some(id=>id!==exactId);
       const compatible=candidates.filter(x=>parseAmount(x.amount)?.group===need.group);
       const total=compatible.reduce((n,x)=>n+BigInt(remaining.get(x.id)||0),0n);
-      let status=need.ticks===null?'unknown':!candidates.length?'missing':ids.size!==candidates.length?'unknown':total>=BigInt(need.ticks)?'enough':compatible.length!==candidates.length?'unknown':'short';
+      let status=need.ticks===null?'unknown':!candidates.length?'missing':identityConflict||ids.size!==candidates.length?'unknown':total>=BigInt(need.ticks)?'enough':compatible.length!==candidates.length?'unknown':'short';
       const allocation=[];
       if(status==='enough'||status==='short'){
         let left=need.ticks;
         for(const row of compatible){const take=Math.min(left,remaining.get(row.id)||0);if(take){allocation.push({id:row.id,item:row.item,place:row.place,quantity:decimal(take)+' '+baseUnit[need.group]});remaining.set(row.id,remaining.get(row.id)-take);left-=take}if(!left)break}
       }
-      rows.push({...need,status,allocation,available:total<=BigInt(Number.MAX_SAFE_INTEGER)&&need.group?decimal(Number(total))+' '+baseUnit[need.group]:null,missingQuantity:status==='short'?decimal(need.ticks-Number(total))+' '+baseUnit[need.group]:status==='missing'?need.quantity:null});
+      rows.push({...need,status,allocation,available:!identityConflict&&ids.size===candidates.length&&total<=BigInt(Number.MAX_SAFE_INTEGER)&&need.group?decimal(Number(total))+' '+baseUnit[need.group]:null,missingQuantity:status==='short'?decimal(need.ticks-Number(total))+' '+baseUnit[need.group]:status==='missing'?need.quantity:null});
     }
     return rows;
   }
