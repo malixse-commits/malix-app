@@ -217,3 +217,10 @@ body:has(main > :is(#foodHub,#foodToday,#foodHelpHub,#foodLog,#kitchenHub,#freeS
  #everyday .knowledge-art{grid-row:auto}
  #everyday .knowledge-card small{grid-column:auto}
 }
+
+/* 3I regression: explicit card track min-width and normal word boundaries.
+   At 320 CSS px a single card uses all available width, including large text. */
+#recipeBank :is(#recipeBankResults,#userRecipeResults){min-width:0;max-width:100%}
+#recipeBank :is(#recipeBankResults,#userRecipeResults) .recipe-card{grid-template-columns:minmax(0,1fr);min-width:0;max-width:100%}
+#recipeBank .recipe-card :is(h3,p){min-width:0;max-width:100%;overflow-wrap:break-word;word-break:normal;hyphens:none}
+@media(max-width:355px){#recipeBank :is(#recipeBankResults,#userRecipeResults){grid-template-columns:minmax(0,1fr)}#recipeBank .recipe-card{padding-inline:8px}}

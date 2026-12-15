@@ -2,7 +2,7 @@
 // No network, Supabase or real user data. Account-panel/status and hash test seams are substituted.
 const fs=require('node:fs');
 const path=require('node:path');
-const suite=async function suite(source,daySource,appSource,kitchenSource,indexSource){
+const suite=async function suite(source,daySource,appSource,kitchenSource,indexSource,lockSource){
  const k="malix-cleaning-square-v2",w="malix-water-v1",t="malix-my-time-v1",META="malix-cloud-meta-v2",OWNER="malixLocalOwnerV1",J="malixSnapshotJournalV1",OLD="malixRecoveryBackupV1",FLAG="malix-explicit-logout-v1",bk=id=>OLD+":"+encodeURIComponent(id);
  const A={id:"synthetic-A",email:"a@example.invalid"},B={id:"synthetic-B",email:"b@example.invalid"},before={[k]:'{"done":{"2026-12-10":{"Kök::Bord":true}},"unknown":{"keep":true}}',[w]:'{"2026-12-10":1}',[t]:'[]'},after={[k]:'{"done":{"2026-12-10":{"Sovrum::Bädda":true}}}',[w]:'{"2026-12-10":2}',"malix-test-new":'{"value":3}'};
  const clone=x=>JSON.parse(JSON.stringify(x)),same=(a,b)=>JSON.stringify(Object.entries(a||{}).sort(([x],[y])=>x.localeCompare(y)))===JSON.stringify(Object.entries(b||{}).sort(([x],[y])=>x.localeCompare(y))),rejects=async fn=>{try{await fn();return false}catch{return true}};
@@ -34,7 +34,14 @@ const suite=async function suite(source,daySource,appSource,kitchenSource,indexS
   gate={id:"malixAuthGate",style:{display:"none"},innerHTML:""};main={inert:false,attrs:{},setAttribute(k,v){this.attrs[k]=v},removeAttribute(k){delete this.attrs[k]}};
   doc={querySelectorAll:()=>[],querySelector:s=>s==="main"?main:s==="#malixAuthGate"?gate:null,dispatchEvent:e=>{events.push(e.type);for(const f of docEvents[e.type]||[])f(e)},addEventListener:(k,f)=>(docEvents[k]??=[]).push(f),readyState:"complete",visibilityState:"visible"};
   window={MALIX_CLOUD:{url:"synthetic",anonKey:"synthetic"},confirm:()=>true,addEventListener:(k,f)=>(winEvents[k]??=[]).push(f),supabase:{createClient(){return client}},location:{reload(){reloads++}}};
-  api=construct(window,doc,ls,Storage,CE,Date,()=>1,()=>{},{randomUUID:()=>"synthetic-recovery"},v=>status=v,{error(){}},{href:"https://synthetic.invalid/"});api.setClient(client);if(o.user!==null)api.setUser(o.user||A);if(!o.init)callbacks.push(api.handleAuthEvent);
+  api=construct(window,doc,ls,Storage,CE,Date,()=>1,()=>{},{randomUUID:()=>"synthetic-recovery"},v=>status=v,{error(){}},{href:"https://synthetic.invalid/"});
+  // Load the actual food storage owner and lock implementation. No fake lock,
+  // authorization or write seam; only the unused DOM initialization is deferred.
+  const start=appSource.indexOf('window.malixFoodStorage=(()=>{'),end=appSource.indexOf('const foodEscape=',start);
+  if(start<0||end<=start)throw Error('Actual food storage module not found');
+  new Function('window','document','localStorage',appSource.slice(start,end))(window,doc,ls);
+  new Function('window','document','localStorage','setTimeout',lockSource)(window,doc,ls,()=>1);
+  api.setClient(client);if(o.user!==null)api.setUser(o.user||A);if(!o.init)callbacks.push(api.handleAuthEvent);
  }
  const raw=()=>api.snapshot(),keep=v=>same(raw(),v),has=k=>m.has(k),journal=()=>JSON.parse(m.get(J)),setJournal=(id=A.id)=>m.set(J,JSON.stringify({version:1,userId:id,before,after,createdAt:"test"})),setLegacy=()=>{api.setLegacy({userId:A.id,recoveryId:"r",local:before,remote:after,remoteAt:"t2",localGeneration:api.flags().localGeneration});api.setConflict(true)},base=(v=before,at="t1")=>api.saveBase(at,v),change=(k,v)=>{ls.setItem(k,v);api.queuePush()},blocked=async()=>await api.signOut()==="blocked",locked=()=>gate.style.display==="block"&&main.inert&&main.attrs["aria-hidden"]==="true",open=()=>gate.style.display==="none"&&!main.inert&&!main.attrs["aria-hidden"];
  const results=[];async function test(id,fn){try{const result=await fn();results.push({id,pass:result===true,detail:result===true?undefined:result})}catch(e){results.push({id,pass:false,error:String(e)})}}
@@ -295,4 +302,4 @@ const suite=async function suite(source,daySource,appSource,kitchenSource,indexS
  return results;
 };
 const root=path.join(__dirname,'..'),read=name=>fs.readFileSync(path.join(root,name),'utf8');
-suite(read('cloud-sync.js'),read('my-day-summary.js'),read('app.js'),read('kitchen-item-cleanup.js'),read('index.html')).then(results=>{for(const t of results)console.log((t.pass?'PASS ':'FAIL ')+t.id+(t.error?' '+t.error:''));console.log(results.filter(t=>t.pass).length+'/'+results.length);if(results.some(t=>!t.pass))process.exitCode=1;}).catch(error=>{console.error(error);process.exitCode=1;});
+suite(read('cloud-sync.js'),read('my-day-summary.js'),read('app.js'),read('kitchen-item-cleanup.js'),read('index.html'),read('food-day-lock.js')).then(results=>{for(const t of results)console.log((t.pass?'PASS ':'FAIL ')+t.id+(t.error?' '+t.error:''));console.log(results.filter(t=>t.pass).length+'/'+results.length);if(results.some(t=>!t.pass))process.exitCode=1;}).catch(error=>{console.error(error);process.exitCode=1;});

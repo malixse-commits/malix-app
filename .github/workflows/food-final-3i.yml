@@ -20,14 +20,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [safety, stock-recipe, inspiration-plan, history-home, historical-audit]
+        suite: [safety, stock-recipe, inspiration-plan, history-home, historical-audit, home-baseline]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          ref: ${{ matrix.suite == 'home-baseline' && 'e80b7bd389cf1b7ebc73d830c3891053db79c19b' || github.sha }}
       - name: Record tested revision
         run: git rev-parse HEAD
       - name: Check modified module syntax
+        if: matrix.suite != 'home-baseline'
         run: for f in water-tracker.js nutrition-summary.js nutrition-plus.js recipe-nutrition-v1.js finder-v2.js food-history.js diary-history.js my-day-summary.js smart-week-plan.js recipe-bank.js nutrition-details.js app.js diary.js smart-kitchen.js calm-navigation.js user-recipes.js food-day-lock.js meal-stock-bridge.js kitchen-item-cleanup.js my-day-summary.js cloud-sync.js meal-log-polish.js rescue-plus.js; do node --check "$f"; done
       - name: Install test dependencies
         run: |
@@ -76,11 +78,13 @@ jobs:
             stock-recipe) files="tests/browser/food-identity-3b.cjs tests/browser/food-identity-3b-labels.cjs tests/browser/food-stock-3c.cjs tests/browser/food-stock-3c-form.cjs tests/browser/food-recipe-3d.cjs tests/browser/food-recipe-3d1.cjs tests/browser/food-recipe-3d2.cjs";;
             inspiration-plan) files="tests/browser/food-inspiration-3e.cjs tests/browser/food-inspiration-3e1.cjs tests/browser/food-inspiration-3e2.cjs tests/browser/food-inspiration-3e2-source.cjs tests/browser/food-plan-3f.cjs tests/browser/food-plan-3f1.cjs tests/browser/food-plan-3f1-catalog.cjs";;
             history-home) files="tests/browser/food-history-3g.cjs tests/browser/food-history-3g-correction.cjs tests/browser/history-2l1.cjs tests/browser/history-2l2.cjs tests/browser/history-2l2a.cjs tests/browser/history-2l3.cjs tests/browser/history-snapshot-2l3.cjs tests/browser/accessibility-2l4.cjs tests/browser/accessibility-2l4a.cjs tests/browser/integration-2l5.cjs";;
+            home-baseline) files="tests/browser/history-2l1.cjs tests/browser/history-2l2.cjs tests/browser/history-2l2a.cjs tests/browser/history-2l3.cjs tests/browser/history-snapshot-2l3.cjs tests/browser/accessibility-2l4.cjs tests/browser/accessibility-2l4a.cjs tests/browser/integration-2l5.cjs";;
             historical-audit) files="tests/browser/food-cycle-audit.cjs";;
             *) exit 2;;
           esac
           failed=0
           for file in $files; do
+            if [ ! -f "$file" ]; then echo "SUITE MISSING $file"; failed=1; continue; fi
             echo "SUITE START $file"
             if timeout 240s node "$file" 2>&1 | tee "$RUNNER_TEMP/malix-suite-logs/$(basename "$file").log"; then
               echo "SUITE PASS $file"
