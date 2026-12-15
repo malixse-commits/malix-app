@@ -64,7 +64,7 @@
 /* 3H – food area only; no changes to the other three main areas. */
 #foodHub {color:#47392e;overflow-wrap:anywhere;}
 #foodHub .subtitle {color:#655547;max-width:42rem;line-height:1.6;}
-#foodHub .food-entry-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-block:22px;}
+#foodHub .food-entry-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,max(13rem,calc((100% - 16px)/2))),1fr));gap:16px;margin-block:22px;}
 #foodHub button.food-entry {display:flex;flex-direction:column;align-items:stretch;min-width:0;padding:0;overflow:hidden;text-align:left;background:#fffdf8;color:#47392e;border:1px solid #a68e75;border-radius:20px;box-shadow:0 3px 12px #47392e12;cursor:pointer;white-space:normal;}
 #foodHub .food-art {display:block;width:100%;height:auto;aspect-ratio:16/9;}
 #foodHub .food-art-eaten {background:#eadbc7;}
@@ -74,7 +74,7 @@
 #foodHub .food-entry-copy {display:flex;flex-direction:column;gap:6px;padding:16px;flex:1;}
 #foodHub .food-entry-copy strong {font-size:clamp(1.05rem,2.4vw,1.45rem);line-height:1.25;color:#47392e;}
 #foodHub .food-entry-copy small {font-size:1rem;line-height:1.5;color:#655547;}
-#foodHub .food-shortcuts {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-block:14px;}
+#foodHub .food-shortcuts {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8.5rem),1fr));gap:10px;margin-block:14px;}
 #foodHub .food-shortcuts button {background:#f8f3e8;border:1px solid #a68e75;color:#47392e;min-height:48px;white-space:normal;padding:10px 6px;}
 :is(#foodHub,#foodToday,#foodHelpHub,#foodLog,#kitchenHub,#freeShoppingList,#recipeBank,#recipeDetail,#finder,#weekPlan,#everyday,#smartKitchen,#leftovers,#ingredient,#lowEnergy) {overflow-wrap:anywhere;line-height:1.6;}
 :is(#foodHub,#foodToday,#foodHelpHub,#foodLog,#kitchenHub,#freeShoppingList,#recipeBank,#recipeDetail,#finder,#weekPlan,#everyday,#smartKitchen,#leftovers,#ingredient,#lowEnergy) :is(button,input,textarea,select,summary):focus-visible {outline:3px solid #254b35;outline-offset:3px;scroll-margin-block:5rem 1rem;}
@@ -88,7 +88,7 @@
  #foodHub .food-entry-grid {gap:10px;}
  #foodHub .food-entry-copy {padding:12px;}
  #foodHub .food-entry-copy small {font-size:.875rem;}
- #foodHub .food-shortcuts {grid-template-columns:repeat(2,minmax(0,1fr));}
+
 }
 @media(max-width:350px){#foodHub .food-entry-grid {grid-template-columns:minmax(0,1fr);}}
 @media(prefers-reduced-motion:reduce){#foodHub *,#foodLog *,#foodToday * {scroll-behavior:auto!important;transition:none!important;animation:none!important;}}
@@ -187,4 +187,12 @@ body:has(main > :is(#foodHub,#foodToday,#foodHelpHub,#foodLog,#kitchenHub,#freeS
 @media(prefers-reduced-motion:reduce){
  body:has(main > :is(#foodHub,#foodToday,#foodHelpHub,#foodLog,#kitchenHub,#freeShoppingList,#smartKitchen,#recipeBank,#recipe,#weekPlan,#finder,#everyday,#leftovers,#ingredient,#lowEnergy,#foodPlanRecipeHub,#dailyOverview).active-view){scroll-behavior:auto!important}
  :is(#foodHub,#foodToday,#foodHelpHub,#foodLog,#kitchenHub,#freeShoppingList,#smartKitchen,#recipeBank,#recipe,#weekPlan,#finder,#everyday,#leftovers,#ingredient,#lowEnergy,#foodPlanRecipeHub,#dailyOverview) *{scroll-behavior:auto!important;transition:none!important;animation:none!important}
+}
+
+/* 3H.5 visual review: known menu labels wrap at spaces, not within Swedish words.
+   rem-based minimum tracks respond to enlarged text as well as available width. */
+#foodHub .food-shortcuts button,#foodHub .food-entry-copy :is(strong,small),
+#foodToday .choice-card :is(strong,small),
+#foodLog #simpleMealFlow .meal-choice-grid button{
+  word-break:normal;overflow-wrap:normal;hyphens:none;white-space:normal;
 }

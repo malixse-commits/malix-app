@@ -212,6 +212,65 @@ async function manual(t,text){await t.p.locator('[data-simple-action=other]').cl
 async function saved(t){await submit(t).click();await t.ready()}
 async function sameStock(t,before){assert.equal(await t.raw(kk),before[kk]);assert.equal(await t.raw(ck),before[ck]);}
 const groups={
+ async readableMenus(t){
+  const {p}=t,before=await t.snapshot();await p.emulateMedia({reducedMotion:'reduce'});
+  const wholeWords=async(selector,tag)=>{
+   const broken=await p.locator(selector).evaluateAll(nodes=>{
+    const issues=[];
+    for(const node of nodes){
+     if(!node.getClientRects().length||node.closest('[hidden]'))continue;
+     const walker=document.createTreeWalker(node,NodeFilter.SHOW_TEXT);
+     for(let text; (text=walker.nextNode());){
+      if(!text.parentElement?.getClientRects().length)continue;
+      for(const match of text.data.matchAll(/\p{L}[\p{L}\p{M}]*/gu)){
+       const range=document.createRange();range.setStart(text,match.index);range.setEnd(text,match.index+match[0].length);
+       const rects=Array.from(range.getClientRects()).filter(r=>r.width>0&&r.height>0),box=node.getBoundingClientRect();
+       if(rects.length>1||rects.some(r=>r.left<box.left-1||r.right>box.right+1))issues.push({word:match[0],label:node.textContent.trim(),rects:rects.length});
+      }
+     }
+    }
+    return issues;
+   });
+   assert.deepEqual(broken,[],tag+' words split or clipped');
+   assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),tag+' page overflow');
+  };
+  const menu=async()=>{await p.locator('#homeButton').click();await p.locator('#home [data-calm-open=foodHub]').click()};
+  for(const [tag,width,size] of [['desktop',1280,'100%'],['320',320,'100%'],['200pct',640,'200%'],['320-200pct',320,'200%']]){
+   await p.setViewportSize({width,height:900});await p.evaluate(size=>document.documentElement.style.fontSize=size,size);
+   await menu();await expect(p.locator('#foodHub .food-shortcuts button')).toHaveCount(4);await wholeWords('#foodHub .food-shortcuts button,#foodHub .food-entry-copy strong,#foodHub .food-entry-copy small',tag+' food menu');
+   await p.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));await p.screenshot({path:path.join(artifacts,tag+'-readable-foodHub.png'),fullPage:true});
+   await p.locator('#foodHub [data-calm-open=foodToday]').press('Enter');await wholeWords('#foodToday .choice-card strong,#foodToday .choice-card small',tag+' meal overview');
+   await p.locator('#foodToday [data-calm-open=foodLog]').press('Enter');await expect(p.locator('#simpleMealStep1 [data-simple-meal]')).toHaveCount(5);await wholeWords('#simpleMealStep1 [data-simple-meal]',tag+' meal types');
+   await p.locator('[data-simple-meal=Lunch]').press('Enter');await expect(p.locator('#simpleExtraChoices button')).toHaveCount(3);await wholeWords('#simpleExtraChoices button',tag+' meal actions');
+   await p.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));await p.screenshot({path:path.join(artifacts,tag+'-readable-meal-menu.png'),fullPage:true});
+  }
+  assert.deepEqual(await t.snapshot(),before);passed('3H.5 readable whole-word labels, food and meal menus at desktop, 320px, 200% and combined 320px/200%, no writes');
+ },
+ async navigationIsolation(t){
+  const {p}=t,k=p.locator('#smartKitchen'),free=p.locator('#freeShoppingList'),book=p.locator('#foodHelpHub'),detail=p.locator('#recipe');
+  await grant(t);await p.setViewportSize({width:390,height:844});await p.emulateMedia({reducedMotion:'reduce'});const before=await t.snapshot();
+  const menu=async()=>{await p.locator('#homeButton').click();await p.locator('#home [data-calm-open=foodHub]').click()};
+  const stock=async()=>{await menu();await p.locator('#foodHub [data-calm-open=kitchenHub]').click();await p.locator('#kitchenHub [data-calm-open=smartKitchen]').click()};
+  await stock();const filter=k.locator('[data-kitchen-filter=Kyl]'),toPlus=k.locator('[data-kitchen-stock-panel] [data-kitchen-mode=shopping]'),toStock=k.locator('[data-kitchen-shopping-panel] [data-kitchen-mode=stock]'),back=k.locator('[data-kitchen-back]');
+  await filter.press('Enter');await expect(filter).toHaveAttribute('aria-pressed','true');await expect(k.locator('#plusStockList')).toContainText('Syntetisk soppa');
+  const content=await k.locator('#plusStockList').innerText();
+  await toPlus.press('Enter');await expect(k.locator('h2')).toHaveText('Automatisk PLUS-lista');await expect(back).toHaveText('← Mitt förråd');
+  await back.press('Enter');await expect(k.locator('h2')).toHaveText('Mitt förråd');await expect(filter).toHaveAttribute('aria-pressed','true');await expect(toPlus).toBeFocused();assert.equal(await k.locator('#plusStockList').innerText(),content);
+  await toPlus.press('Enter');await toStock.press('Enter');await expect(filter).toHaveAttribute('aria-pressed','true');await expect(toPlus).toBeFocused();await p.screenshot({path:path.join(artifacts,'mobile-3h5-stock-return.png'),fullPage:true});
+  await menu();await p.locator('#foodHub [data-calm-open=freeShoppingList]').click();await free.locator('#freeShoppingInput').fill('SYNTHETIC-PRIVATE-DRAFT-A');await free.locator('[data-kitchen-mode=shopping]').press('Enter');await k.locator('[data-kitchen-back]').press('Enter');await expect(free.locator('#freeShoppingInput')).toHaveValue('SYNTHETIC-PRIVATE-DRAFT-A');
+  // Keep the draft and navigation in DOM/memory while logging out. Use the actual
+  // logout handler directly so the normal Home navigation cannot clear the route first.
+  await p.locator('#homeButton').click();await p.locator('#home [data-calm-open=foodHub]').click();await p.locator('#foodHub [data-calm-open=foodHelpHub]').click();await book.locator('[data-book=dinner]').press('Enter');await book.locator('[data-finder-open]').first().press('Enter');await expect(detail.locator('.back')).toHaveText('← Inspiration');
+  assert.equal(await free.locator('#freeShoppingInput').inputValue(),'SYNTHETIC-PRIVATE-DRAFT-A');assert.deepEqual(await t.snapshot(),before);await t.flush();
+  assert.ok(await p.locator('[data-cloud-logout]').count());await p.evaluate(()=>document.querySelector('[data-cloud-logout]').click());
+  await expect(p.locator('#malixAuthGate')).toBeVisible({timeout:30000});await p.waitForFunction(()=>localStorage.getItem('malixLocalOwnerV1')===null,{},{timeout:20000});
+  const other='nav-isolation-'+randomUUID()+'@example.invalid',otherId=await create(other);await login(p,other);
+  await menu();await p.locator('#foodHub [data-calm-open=freeShoppingList]').click();await expect(free.locator('#freeShoppingInput')).toHaveValue('');await expect(free).not.toContainText('Bevara');assert.ok(!(await p.evaluate(()=>JSON.stringify(Object.entries(localStorage)))).includes('SYNTHETIC-PRIVATE-DRAFT-A'));
+  await menu();await p.locator('#foodHub [data-calm-open=recipeBank]').click();await expect(p.locator('#recipeSearch')).toHaveValue('');await p.locator('#recipeSearch').fill('stroganoff');await p.locator('#recipeBankResults [data-inspiration-recipe]').first().press('Enter');await expect(detail.locator('.back')).toHaveText('← Receptbanken');await detail.locator('.back').press('Enter');await expect(p.locator('#recipeBank')).toBeVisible();
+  await grant({...t,id:otherId});await stock();await expect(k.locator('[data-kitchen-filter=all]')).toHaveAttribute('aria-pressed','true');await expect(k.locator('#plusStockList')).not.toContainText('Syntetisk soppa');
+  const remote=(await row(t.id,t.access)).state;for(const [key,value] of Object.entries(before))assert.equal(remote[key],value);assert.ok(!JSON.stringify(remote).includes('SYNTHETIC-PRIVATE-DRAFT-A'));
+  passed('3H.5 stock to PLUS and back both routes, filter/focus preserved, real logout and second account with no inherited draft, route or filter');
+ },
  async navigationReturn(t){
   const {p}=t,bank=p.locator('#recipeBank'),book=p.locator('#foodHelpHub'),detail=p.locator('#recipe'),before=await t.snapshot();
   await p.setViewportSize({width:390,height:844});await p.emulateMedia({reducedMotion:'reduce'});
