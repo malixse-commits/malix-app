@@ -228,7 +228,9 @@
       try{
         const changes=[['malix-meals',meals]],linked=items.filter(x=>x?.source==='smart-kitchen-stock');
         let kitchenResult={updated:0,emptied:0,results:[]};
-        if(items.length){const stock=store.read('malix-smart-kitchen-v1'),before=JSON.stringify(stock);kitchenResult=processNewMealKitchen(items,stock);if(JSON.stringify(stock)!==before)changes.push(['malix-smart-kitchen-v1',stock]);else store.requireCurrent(store.token(stock))}
+        const plus=window.malixHasKitchenAccess?.()===true;
+        if(linked.length&&!plus)throw Error('PLUS-behörigheten är inte redo. Ta bort lagerposten eller öppna måltiden igen. Inget har sparats.');
+        if(items.length&&plus){const stock=store.read('malix-smart-kitchen-v1'),before=JSON.stringify(stock);kitchenResult=processNewMealKitchen(items,stock);if(window.malixHasKitchenAccess?.()!==true)throw Error('PLUS-behörigheten har ändrats. Inget har sparats.');if(JSON.stringify(stock)!==before)changes.push(['malix-smart-kitchen-v1',stock]);else store.requireCurrent(store.token(stock))}
         meals.unshift({...values,items,date:date.toISOString(),stockEffects:kitchenResult.results});
         if(isLocked(key))throw Error('Dagen är låst.');store.commit(changes);
         if(changes.length>1){window.malixRenderSmartKitchen?.();document.dispatchEvent(new CustomEvent('malix-smart-kitchen-updated'))}

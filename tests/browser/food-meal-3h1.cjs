@@ -213,6 +213,15 @@ async function manual(t,text){await t.p.locator('[data-simple-action=other]').cl
 async function saved(t){await submit(t).click();await t.ready()}
 async function sameStock(t,before){assert.equal(await t.raw(kk),before[kk]);assert.equal(await t.raw(ck),before[ck]);}
 const groups={
+ async freeNoStock(t){
+  const {p}=t,before=await t.snapshot();await p.waitForFunction(()=>window.malixEntitlement?.status==='free');
+  await openActualMeal(t);await search(t).fill('Syntetisk soppa');await expect(p.locator('[data-kitchen-stock-id]')).toHaveCount(0);assert.deepEqual(await p.evaluate(()=>window.malixGetKitchenStock()),[]);
+  const blocked=await p.evaluate(()=>{const calls=[()=>window.malixAddKitchenItem('Syntetisk vara','Kyl','1 st'),()=>window.malixAddPlusShoppingItem('Syntetisk vara'),()=>window.malixAddRecipeMissingToPlusShopping({ingredients:['1 l vatten'],servings:1},1)];return calls.map(fn=>{try{fn();return false}catch{return true}})});assert.deepEqual(blocked,[true,true,true]);assert.deepEqual(await t.snapshot(),before);
+  await manual(t,'Syntetisk fri måltid');const dialogs=t.dialogs.length;await saved(t);assert.equal(t.dialogs.length,dialogs);await sameStock(t,before);
+  await p.locator('#homeButton').click();await p.locator('#home [data-calm-open=foodHub]').click();await p.locator('#foodHub [data-calm-open=recipeBank]').click();await p.locator('#recipeSearch').fill('stroganoff');await p.locator('#recipeBankResults [data-inspiration-recipe]').first().click();await expect(p.locator('[data-recipe-availability]')).toBeHidden();await expect(p.locator('[data-recipe-cooked-actions] button').filter({hasText:'Lägg saknade ingredienser'})).toBeHidden();
+  await p.evaluate(()=>sessionStorage.setItem('malix-selected-meal-type','Lunch'));const start=t.dialogs.length;await p.locator('[data-recipe-cooked-actions] button.primary').click();await t.ready();assert.equal(t.dialogs.length,start);assert.equal(await t.raw(kk),before[kk]);assert.equal((await t.read(ck)).length,1);assert.equal((await t.read(mk)).length,JSON.parse(before[mk]).length+2);
+  assert.equal((await t.flush())[kk],before[kk]);passed('3I FREE meal and recipe logging preserve previously saved PLUS stock, no stock suggestions, prompts, availability or API writes');
+ },
  async fullFoodJourney(t){
   const {p}=t,shopKey='malix-shopping-list-v1',favoriteKey='malix-recipe-favorites-v1',name='Syntetisk grönsakssoppa för sluttest';
   await grant(t);await p.setViewportSize({width:390,height:844});await p.emulateMedia({reducedMotion:'reduce'});const before=await t.snapshot();
@@ -670,7 +679,7 @@ const groups={
  },
 
  async reuseAndSearch(t){
-  const before=await t.snapshot(),{p}=t;
+  await grant(t);const before=await t.snapshot(),{p}=t;
   await openActualMeal(t);
   await expect(p.getByRole('button',{name:/^Tidigare · Syntetisk historisk måltid/}).first()).toBeVisible();
   await search(t).fill('Syntetisk historisk måltid 17');

@@ -2,7 +2,7 @@
   const escFood=s=>String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
   const KEY='malix-smart-kitchen-v1';
   const store=window.malixFoodStorage,load=()=>store.read(KEY);
-  const save=s=>{store.write(KEY,s);document.dispatchEvent(new CustomEvent('malix-smart-kitchen-updated'))};
+  const save=s=>{requireKitchenAccess();store.write(KEY,s);document.dispatchEvent(new CustomEvent('malix-smart-kitchen-updated'))};
   const norm=s=>String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\b(kg|g|dl|ml|l|tsk|msk|st|styck|stycken|skiva|skivor|bit|bitar|portion|portioner|paket|burk|burkar)\b/g,' ').replace(/\d+[\d,.]*/g,' ').replace(/[^a-zåäö ]/gi,' ').replace(/\s+/g,' ').trim();
   const identityName=s=>String(s??'').normalize('NFC').trim().replace(/\s+/g,' ').toLocaleLowerCase('sv-SE');
   const kindOf=row=>row?.kind||'legacy';
@@ -180,6 +180,7 @@
     }catch(e){store.report(e,'#plusKitchenStatus')}
   }
   const kitchenAccess=()=>window.malixAccountDataReady?.(true)===true&&window.malixEntitlement?.status==='plus'&&window.malixEntitlement.isPlus===true;
+  window.malixHasKitchenAccess=kitchenAccess;
   function requireKitchenAccess(){if(!kitchenAccess())throw Error('Kontot eller PLUS-behörigheten är inte redo. Inget har ändrats.');}
   let kitchenMode='stock',stockFilter='all',kitchenOwner=localStorage.getItem('malixLocalOwnerV1');
   function syncKitchenOwner(){const owner=localStorage.getItem('malixLocalOwnerV1');if(owner!==kitchenOwner){kitchenOwner=owner;stockFilter='all';kitchenMode='stock';const view=document.querySelector('#smartKitchen');const form=view?.querySelector('#plusStockForm');if(form){form.reset();form.hidden=true;form.style.display='none';const toggle=view.querySelector('[data-plus-stock-form-toggle]');if(toggle){toggle.setAttribute('aria-expanded','false');toggle.textContent='+ Lägg till vara hemma'}}view?.querySelector('#plusShoppingForm')?.reset()}}
@@ -322,7 +323,7 @@
   }
   const statusLabel={enough:'Tillräcklig mängd',short:'För lite hemma',missing:'Saknas',unknown:'Mängd eller identitet okänd'};
   window.malixRecipeNeeds=recipeNeeds;
-  window.malixAssessRecipe=(recipe,servings)=>assessRecipe(recipe,load().stock,servings);
+  window.malixAssessRecipe=(recipe,servings)=>kitchenAccess()?assessRecipe(recipe,load().stock,servings):[];
   window.malixAssessRecipeSnapshot=(recipe,stock,servings)=>assessRecipe(recipe,stock,servings);
   window.malixRecipeAvailabilityText=rows=>rows.length&&rows.every(x=>x.status==='enough')?'Alla angivna nödvändiga ingredienser räcker.':rows.map(x=>x.food+': '+statusLabel[x.status]).join(' · ')||'Ingrediensmängder saknas.';
   function choosePlace(item,preferred){const guess=preferred||(/mjölk|grädde|yoghurt|filmjölk|kvarg|ost|smör|kött|kyckling|fisk|korv|ägg|tofu|tomat|gurka|paprika|sallad|spenat/i.test(item)?'Kyl':'Skafferi');const answer=window.prompt(`Var vill du lägga ${item}?\nSkriv Kyl, Frys eller Skafferi.`,guess);if(answer===null)return null;const clean=String(answer).trim().toLowerCase();if(clean==='kyl')return'Kyl';if(clean==='frys')return'Frys';if(clean==='skafferi')return'Skafferi';window.alert('Skriv Kyl, Frys eller Skafferi.');return choosePlace(item,preferred)}
@@ -374,10 +375,10 @@ requireKitchenAccess();store.requireCurrent(viewToken);save(s);renderData();(Arr
     return result;
   };
   window.malixRenderSmartKitchen=(mode)=>{if(!document.querySelector('main > #smartKitchen'))renderView();if(mode==='stock'||mode==='shopping')setKitchenMode(mode);else renderData();document.querySelector('#recipeDetail [data-recipe-cooked-actions]')?.refreshKitchenAvailability?.()};
-  window.malixKitchenHasStock=food=>{try{return load().stock.some(x=>identityName(x.item)===identityName(food))}catch{return false}};
-  window.malixGetKitchenStock=()=>{try{return load().stock.map(x=>({...x}))}catch{return []}};
-  window.malixAddKitchenItem=(item,place='Kyl',amount='1 portion',metadata={})=>{const st=load();addStock(st,item,place,amount,metadata);save(st);renderData();return true};
-  window.malixAddPlusShoppingItem=(item,options={})=>{
+  window.malixKitchenHasStock=food=>{try{if(!kitchenAccess())return false;return load().stock.some(x=>identityName(x.item)===identityName(food))}catch{return false}};
+  window.malixGetKitchenStock=()=>{try{if(!kitchenAccess())return [];return load().stock.map(x=>({...x}))}catch{return []}};
+  window.malixAddKitchenItem=(item,place='Kyl',amount='1 portion',metadata={})=>{requireKitchenAccess();const st=load();addStock(st,item,place,amount,metadata);save(st);renderData();return true};
+  window.malixAddPlusShoppingItem=(item,options={})=>{requireKitchenAccess();
     const clean=String(item||'').trim(),source=String(options?.source||'Tillagd efter måltid').trim()||'Tillagd efter måltid';
     if(!clean)return {added:false,duplicate:false,invalid:true,item:''};
     const st=load();
@@ -387,7 +388,7 @@ requireKitchenAccess();store.requireCurrent(viewToken);save(s);renderData();(Arr
     save(st);renderData();
     return {added:true,duplicate:false,invalid:false,item:clean};
   };
-  window.malixAddCanonicalPlusShoppingItem=(input={})=>{
+  window.malixAddCanonicalPlusShoppingItem=(input={})=>{requireKitchenAccess();
     const catalog=window.MalixIngredientCatalog;
     const ingredientId=String(input?.ingredientId||'').trim();
     const source=String(input?.source||'Tillagd från recept').trim()||'Tillagd från recept';
@@ -423,13 +424,13 @@ requireKitchenAccess();store.requireCurrent(viewToken);save(s);renderData();(Arr
 
   window.malixKitchenDeductionStatuses=Object.freeze([...DEDUCTION_STATUSES]);
   window.malixParseStrictKitchenAmount=value=>{const parsed=parseStrictAmount(value);return parsed?{...parsed}:null};
-  window.malixDeductKitchenStockById=(stockId,amount,unit,options={})=>{
+  window.malixDeductKitchenStockById=(stockId,amount,unit,options={})=>{requireKitchenAccess();
     const st=load(),stockItem=st.stock.find(x=>String(x.id)===String(stockId)),requestedText=unit==null?String(amount??''):`${amount} ${unit}`;
     const result=deductSelectedStock(st,stockItem,requestedText,{strictRequested:true,strictStock:true,source:String(options?.source||'Tog slut efter lagerjustering')});
     if(result.updated){save(st);renderData()}
     return result;
   };
-  window.malixEmptyKitchenStockById=(stockId,source='Tog slut efter lagerjustering')=>{
+  window.malixEmptyKitchenStockById=(stockId,source='Tog slut efter lagerjustering')=>{requireKitchenAccess();
     const st=load(),stockItem=st.stock.find(x=>String(x.id)===String(stockId)),result=resultEnvelope();
     if(!stockItem){pushResult(result,'','no_match',{stockId});return result}
     finalizeEmptyStock(st,stockItem,String(source||'Tog slut efter lagerjustering'));
@@ -437,15 +438,15 @@ requireKitchenAccess();store.requireCurrent(viewToken);save(s);renderData();(Arr
     save(st);renderData();return result;
   };
   // Legacy name-matching wrapper kept compatible until the recipe caller is moved in Unit 2.
-  window.malixDeductKitchenItems=items=>{const st=load(),result=resultEnvelope();let unmatched=0;for(const entry of items||[]){const food=entry?.food,quantity=entry?.quantity;if(!food){unmatched++;pushResult(result,'','skipped_unstructured');continue}const candidates=st.stock.filter(x=>identityName(x.item)===identityName(food));if(!candidates.length){unmatched++;pushResult(result,food,'no_match',{requestedAmount:String(quantity||'')});continue}if(candidates.length!==1){unmatched++;pushResult(result,food,'multiple_matches',{requestedAmount:String(quantity||'')});continue}const item=candidates[0],currentAmount=String(item.amount||''),analysis=analyzeDeduction(item.amount,quantity);if(analysis.status==='invalid_amount'||analysis.status==='incompatible_unit'){unmatched++;pushResult(result,item.item,analysis.status,{stockId:item.id,requestedAmount:String(quantity||''),currentAmount});continue}if(analysis.status==='insufficient_stock'){unmatched++;pushResult(result,item.item,'insufficient_stock',{stockId:item.id,requestedAmount:String(quantity||''),currentAmount});continue}if(analysis.status==='emptied'){finalizeEmptyStock(st,item,'Tog slut när du lagade mat');pushResult(result,item.item,'emptied',{stockId:item.id,requestedAmount:String(quantity||''),currentAmount});continue}item.amount=analysis.amount;pushResult(result,item.item,'updated',{stockId:item.id,requestedAmount:String(quantity||''),currentAmount})}if(result.updated){save(st);renderData()}return {changed:result.updated,unmatched,emptied:result.emptied,updated:result.updated,results:result.results}};
-  window.malixDeductStructuredMealItems=items=>{const st=load(),preferenceVariants={musli:['glutenfri müsli'],havregryn:['glutenfria havregryn'],filmjolk:['laktosfri filmjölk'],yoghurt:['laktosfri yoghurt'],kvarg:['laktosfri kvarg'],gradfil:['laktosfri gräddfil'],gradde:['laktosfri grädde'],mjolk:['laktosfri mjölk'],farskost:['laktosfri färskost'],'riven ost':['laktosfri riven ost']},result=resultEnvelope();let skipped=0;for(const entry of items||[]){if(entry?.kind!=='structured'||entry?.source!=='food-bank'||!String(entry?.originalFood||'').trim()||entry?.amount==null||!String(entry?.unit||'').trim()){skipped++;pushResult(result,entry?.originalFood||entry?.displayFood||entry?.text||'','skipped_unstructured');continue}const usedText=`${entry.amount} ${entry.unit}`,used=parseAmount(usedText);if(!used||used.base<=0){skipped++;pushResult(result,entry.originalFood,'invalid_amount',{requestedAmount:usedText});continue}const originalName=norm(entry.originalFood),allowedNames=new Set([entry.originalFood,entry.displayFood,...(preferenceVariants[originalName]||[])].map(norm).filter(Boolean)),candidates=st.stock.filter(stockItem=>identityName(stockItem.item)===identityName(entry.displayFood||entry.originalFood)&&!['prepared','leftover'].includes(kindOf(stockItem)));if(!candidates.length){skipped++;pushResult(result,entry.originalFood,'no_match',{requestedAmount:usedText});continue}if(candidates.length!==1){skipped++;pushResult(result,entry.originalFood,'multiple_matches',{requestedAmount:usedText});continue}const stockItem=candidates[0],currentAmount=String(stockItem.amount||''),analysis=analyzeDeduction(stockItem.amount,usedText);if(analysis.status==='invalid_amount'||analysis.status==='incompatible_unit'||analysis.status==='insufficient_stock'){skipped++;pushResult(result,stockItem.item,analysis.status,{stockId:stockItem.id,requestedAmount:usedText,currentAmount});continue}if(analysis.status==='emptied'){finalizeEmptyStock(st,stockItem,'Tog slut efter måltid');pushResult(result,stockItem.item,'emptied',{stockId:stockItem.id,requestedAmount:usedText,currentAmount});continue}stockItem.amount=analysis.amount;pushResult(result,stockItem.item,'updated',{stockId:stockItem.id,requestedAmount:usedText,currentAmount})}if(result.updated){save(st);renderData()}return {changed:result.updated,skipped,emptied:result.emptied,updated:result.updated,results:result.results}};
+  window.malixDeductKitchenItems=items=>{requireKitchenAccess();const st=load(),result=resultEnvelope();let unmatched=0;for(const entry of items||[]){const food=entry?.food,quantity=entry?.quantity;if(!food){unmatched++;pushResult(result,'','skipped_unstructured');continue}const candidates=st.stock.filter(x=>identityName(x.item)===identityName(food));if(!candidates.length){unmatched++;pushResult(result,food,'no_match',{requestedAmount:String(quantity||'')});continue}if(candidates.length!==1){unmatched++;pushResult(result,food,'multiple_matches',{requestedAmount:String(quantity||'')});continue}const item=candidates[0],currentAmount=String(item.amount||''),analysis=analyzeDeduction(item.amount,quantity);if(analysis.status==='invalid_amount'||analysis.status==='incompatible_unit'){unmatched++;pushResult(result,item.item,analysis.status,{stockId:item.id,requestedAmount:String(quantity||''),currentAmount});continue}if(analysis.status==='insufficient_stock'){unmatched++;pushResult(result,item.item,'insufficient_stock',{stockId:item.id,requestedAmount:String(quantity||''),currentAmount});continue}if(analysis.status==='emptied'){finalizeEmptyStock(st,item,'Tog slut när du lagade mat');pushResult(result,item.item,'emptied',{stockId:item.id,requestedAmount:String(quantity||''),currentAmount});continue}item.amount=analysis.amount;pushResult(result,item.item,'updated',{stockId:item.id,requestedAmount:String(quantity||''),currentAmount})}if(result.updated){save(st);renderData()}return {changed:result.updated,unmatched,emptied:result.emptied,updated:result.updated,results:result.results}};
+  window.malixDeductStructuredMealItems=items=>{requireKitchenAccess();const st=load(),preferenceVariants={musli:['glutenfri müsli'],havregryn:['glutenfria havregryn'],filmjolk:['laktosfri filmjölk'],yoghurt:['laktosfri yoghurt'],kvarg:['laktosfri kvarg'],gradfil:['laktosfri gräddfil'],gradde:['laktosfri grädde'],mjolk:['laktosfri mjölk'],farskost:['laktosfri färskost'],'riven ost':['laktosfri riven ost']},result=resultEnvelope();let skipped=0;for(const entry of items||[]){if(entry?.kind!=='structured'||entry?.source!=='food-bank'||!String(entry?.originalFood||'').trim()||entry?.amount==null||!String(entry?.unit||'').trim()){skipped++;pushResult(result,entry?.originalFood||entry?.displayFood||entry?.text||'','skipped_unstructured');continue}const usedText=`${entry.amount} ${entry.unit}`,used=parseAmount(usedText);if(!used||used.base<=0){skipped++;pushResult(result,entry.originalFood,'invalid_amount',{requestedAmount:usedText});continue}const originalName=norm(entry.originalFood),allowedNames=new Set([entry.originalFood,entry.displayFood,...(preferenceVariants[originalName]||[])].map(norm).filter(Boolean)),candidates=st.stock.filter(stockItem=>identityName(stockItem.item)===identityName(entry.displayFood||entry.originalFood)&&!['prepared','leftover'].includes(kindOf(stockItem)));if(!candidates.length){skipped++;pushResult(result,entry.originalFood,'no_match',{requestedAmount:usedText});continue}if(candidates.length!==1){skipped++;pushResult(result,entry.originalFood,'multiple_matches',{requestedAmount:usedText});continue}const stockItem=candidates[0],currentAmount=String(stockItem.amount||''),analysis=analyzeDeduction(stockItem.amount,usedText);if(analysis.status==='invalid_amount'||analysis.status==='incompatible_unit'||analysis.status==='insufficient_stock'){skipped++;pushResult(result,stockItem.item,analysis.status,{stockId:stockItem.id,requestedAmount:usedText,currentAmount});continue}if(analysis.status==='emptied'){finalizeEmptyStock(st,stockItem,'Tog slut efter måltid');pushResult(result,stockItem.item,'emptied',{stockId:stockItem.id,requestedAmount:usedText,currentAmount});continue}stockItem.amount=analysis.amount;pushResult(result,stockItem.item,'updated',{stockId:stockItem.id,requestedAmount:usedText,currentAmount})}if(result.updated){save(st);renderData()}return {changed:result.updated,skipped,emptied:result.emptied,updated:result.updated,results:result.results}};
   window.malixAssessPlannedRecipes=(plans,stock)=>assessNeeds(combineRecipeRows(plans.flatMap(x=>recipeNeeds(x.recipe,x.servings))),stock);
   window.malixAddRecipeMissingToPlusShopping=(recipe,servings)=>addAssessedShopping(st=>assessRecipe(recipe,st.stock,servings));
   window.malixAddPlannedMissingToPlusShopping=(plans,guard)=>{
     if(window.malixEntitlement?.status!=='plus'||!window.malixEntitlement.isPlus)throw Error('PLUS behövs för den här inköpsfunktionen.');
     return addAssessedShopping(st=>window.malixAssessPlannedRecipes(plans,st.stock),guard,true);
   };
-  function addAssessedShopping(assess,guard=()=>{},requirePlus=false){
+  function addAssessedShopping(assess,guard=()=>{},requirePlus=false){requireKitchenAccess();
     guard();
     const st=load(),token=store.token(st),rows=assess(st).filter(x=>['missing','short'].includes(x.status)&&x.missingQuantity);
     if(!rows.length)return 0;
