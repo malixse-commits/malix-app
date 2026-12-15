@@ -235,16 +235,16 @@ const groups={
   const menu=async()=>{await p.locator('#homeButton').click();await p.locator('#home [data-calm-open=foodHub]').click()};
   const check=async(id,tag)=>{const view=p.locator('#'+id);await expect(view).toBeVisible();await p.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));
    const metrics=await view.evaluate(el=>({page:document.documentElement.scrollWidth,width:innerWidth,header:getComputedStyle(document.querySelector('.app-header')).position,root:getComputedStyle(document.documentElement).fontSize,heading:!!el.querySelector('h2')}));
-   assert.ok(metrics.page<=metrics.width+1,tag+' overflow '+JSON.stringify(metrics));assert.equal(metrics.header,'static');assert.ok(metrics.heading);await p.screenshot({path:path.join(artifacts,tag+'-'+id+'.png'),fullPage:true});
+   assert.ok(metrics.page<=metrics.width+1,tag+' overflow '+JSON.stringify(metrics));assert.equal(metrics.header,'static');assert.equal(parseFloat(metrics.root),tag.startsWith('200pct')?32:16);assert.ok(metrics.heading);await p.screenshot({path:path.join(artifacts,tag+'-'+id+'.png'),fullPage:true});
   };
-  for(const [tag,width,size] of [['320',320,'100%'],['200pct',640,'200%']]){
+  for(const [tag,width,size] of [['desktop',1280,'100%'],['320',320,'100%'],['200pct',640,'200%']]){
    await p.setViewportSize({width,height:900});await p.evaluate(size=>document.documentElement.style.fontSize=size,size);
    await menu();await check('foodHub',tag);
    await p.locator('#foodHub [data-calm-open=foodToday]').press('Enter');await check('foodToday',tag);await expect(p.locator('#foodToday h2').first()).toBeFocused();
-   await p.locator('#foodToday [data-calm-open=foodLog]').press('Enter');await p.locator('[data-simple-meal=Lunch]').press('Enter');await check('foodLog',tag);await expect(p.getByRole('button',{name:'Föregående period i matkalendern',exact:true})).toBeAttached();
+   await p.locator('#foodToday [data-calm-open=foodLog]').press('Enter');await p.locator('[data-simple-meal=Lunch]').press('Enter');await check('foodLog',tag);await history(t,'2024-01-01');await expect(p.getByRole('button',{name:'Föregående period i matkalendern',exact:true})).toBeVisible();await expect(p.locator('#calendarGrid [data-food-day]').first()).toHaveAccessibleName(/\d/);await check('foodLog',tag+'-history');
    await menu();await p.locator('#foodHub [data-calm-open=foodHelpHub]').press('Enter');await check('foodHelpHub',tag);
    await menu();await p.locator('#foodHub [data-calm-open=kitchenHub]').press('Enter');await check('kitchenHub',tag);await p.locator('#kitchenHub [data-calm-open=smartKitchen]').press('Enter');await check('smartKitchen',tag);
-   await menu();await p.locator('#foodHub [data-calm-open=freeShoppingList]').press('Enter');await check('freeShoppingList',tag);await expect(p.getByRole('button',{name:'Ta bort Bevara',exact:true})).toBeVisible();
+   await menu();await p.locator('#foodHub [data-calm-open=freeShoppingList]').press('Enter');await check('freeShoppingList',tag);await expect(p.getByRole('button',{name:'Ta bort Bevara',exact:true})).toBeVisible();await p.locator('#freeShoppingInput').fill('Syntetisk osparad text');await p.evaluate(()=>document.dispatchEvent(new CustomEvent('malix-cloud-updated')));await expect(p.locator('#freeShoppingInput')).toHaveValue('Syntetisk osparad text');await expect(p.locator('#freeShoppingInput')).toBeFocused();await p.locator('#freeShoppingInput').fill('');await p.locator('#freeShoppingList [data-kitchen-mode=shopping]').press('Enter');await check('smartKitchen',tag+'-shopping');
    await menu();await p.locator('#foodHub [data-calm-open=recipeBank]').press('Enter');await p.locator('#recipeSearch').fill('stroganoff');await check('recipeBank',tag);const button=p.locator('#recipeBankResults [data-inspiration-recipe]').first();await expect(button).toHaveAccessibleName(/Öppna recept:/);await button.press('Enter');await check('recipe',tag);
    await menu();await p.locator('#foodHub [data-calm-open=weekPlan]').press('Enter');await check('weekPlan',tag);
    await menu();await p.locator('#foodHub [data-calm-open=everyday]').press('Enter');await check('everyday',tag);await p.locator('#everyday [data-knowledge-topic=vitamins]').press('Enter');await expect(p.locator('#everyday .knowledge-page h3')).toBeFocused();
@@ -253,7 +253,7 @@ const groups={
   }
   // Home is outside the scoped food views; explicit reduced-motion scroll still applies.
   assert.ok((await p.evaluate(()=>window.foodMotion)).every(v=>v!=='smooth'));
-  assert.deepEqual(await t.snapshot(),before);passed('3H.5 food views at 320px and 200% root text, named controls, visible keyboard focus, non-overlapping header and reduced motion');
+  assert.deepEqual(await t.snapshot(),before);passed('3H.5 desktop, 320px and 200% root text, named controls, visible keyboard focus, non-overlapping header, preserved shopping input and reduced motion');
  },
  async waterRegression(t){
   const {p}=t,key='malix-water-v1',before=await t.snapshot(),date=new Date().toLocaleDateString('sv-SE'),initial=JSON.parse(before[key]);
@@ -511,7 +511,8 @@ const groups={
   await p.evaluate(()=>document.documentElement.style.fontSize='200%');
   await view('narrow-enlarged-finder');
   await old.locator('.back').click();
-  await expect(hub.locator('h2')).toBeFocused();
+  // 3H.5 deliberately returns focus to the control that opened the previous view.
+  await expect(hub.getByRole('button',{name:'Hjälp mig välja'})).toBeFocused();
   await view('narrow-enlarged-inspiration');
   await p.evaluate(()=>document.documentElement.style.removeProperty('font-size'));
   assert.deepEqual(await t.snapshot(),plusBefore);

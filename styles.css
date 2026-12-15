@@ -179,7 +179,7 @@ body:has(main > :is(#foodHub,#foodToday,#foodHelpHub,#foodLog,#kitchenHub,#freeS
 :is(#foodHub,#foodToday,#foodHelpHub,#foodLog,#kitchenHub,#freeShoppingList,#smartKitchen,#recipeBank,#recipe,#weekPlan,#finder,#everyday,#leftovers,#ingredient,#lowEnergy,#foodPlanRecipeHub,#dailyOverview) :is(button,input,textarea,select,summary,a,[tabindex]):focus-visible{outline:3px solid #254b35;outline-offset:3px;scroll-margin-block:1rem}
 :is(#foodHub,#foodToday,#foodHelpHub,#foodLog,#kitchenHub,#freeShoppingList,#smartKitchen,#recipeBank,#recipe,#weekPlan,#finder,#everyday,#leftovers,#ingredient,#lowEnergy,#foodPlanRecipeHub,#dailyOverview) :is(h2,h3,h4,form,section,article,.book-results){scroll-margin-top:1rem;min-width:0}
 :is(#foodHub,#foodToday,#foodHelpHub,#foodLog,#kitchenHub,#freeShoppingList,#smartKitchen,#recipeBank,#recipe,#weekPlan,#finder,#everyday,#leftovers,#ingredient,#lowEnergy,#foodPlanRecipeHub,#dailyOverview) :is(input,textarea,select,button){min-width:0;max-width:100%;font-size:inherit;overflow-wrap:anywhere}
-#foodLog #calendarGrid{grid-template-columns:repeat(auto-fit,minmax(min(100%,3.4rem),1fr))}
+@media(max-width:760px){#foodLog #calendarGrid{grid-template-columns:repeat(auto-fit,minmax(min(100%,3.4rem),1fr))}}
 #foodLog #calendarGrid button{min-height:44px;white-space:normal;overflow-wrap:anywhere}
 #foodLog [data-history-mode][aria-pressed=true]{border:2px solid #45624f;background:#e4ecdf}
 #freeShoppingList #freeShoppingItems label{flex:1 1 10rem!important;overflow-wrap:anywhere}

@@ -98,8 +98,8 @@
   function renderList(){
     const root=document.querySelector('#userRecipeResults');if(!root)return;
     if(!ready()){root.textContent='Dina recept visas när kontot är redo.';return}
-    let rows;try{rows=read()}catch(e){root.textContent=e.message;return}root.innerHTML=rows.length?rows.map(r=>`<article class="recipe-card"><small>Mitt recept</small><h3>${esc(r.name)}</h3><p>${esc((r.tags||[]).join(' · '))}</p><button type="button" class="primary" data-user-open="${esc(r.id)}" aria-label="Öppna eget recept: ${esc(r.name)}">Öppna recept</button></article>`).join(''):'<p class="note">Du har inga egna recept ännu.</p>';
-    const token=store.token(rows);root.querySelectorAll('[data-user-open]').forEach(b=>b.addEventListener('click',()=>{if(!ready()||!store.current(token)){renderList();return}window.openRecipe?.(b.dataset.userOpen)}));
+    const focused=root.contains(document.activeElement)?document.activeElement?.dataset.userOpen:null;let rows;try{rows=read()}catch(e){root.textContent=e.message;return}root.innerHTML=rows.length?rows.map(r=>`<article class="recipe-card"><small>Mitt recept</small><h3>${esc(r.name)}</h3><p>${esc((r.tags||[]).join(' · '))}</p><button type="button" class="primary" data-user-open="${esc(r.id)}" aria-label="Öppna eget recept: ${esc(r.name)}">Öppna recept</button></article>`).join(''):'<p class="note">Du har inga egna recept ännu.</p>';
+    const token=store.token(rows);root.querySelectorAll('[data-user-open]').forEach(b=>b.addEventListener('click',()=>{if(!ready()||!store.current(token)){renderList();return}window.openRecipe?.(b.dataset.userOpen)}));if(focused)Array.from(root.querySelectorAll('[data-user-open]')).find(b=>b.dataset.userOpen===focused)?.focus({preventScroll:true});
   }
   function openEditor(id=null){
     ensureUi();const root=document.querySelector('#userRecipeEditor');if(!root||!ready())return;root.dataset.recipeOwner=localStorage.getItem('malixLocalOwnerV1')||'';const rows=read(),editorToken=store.token(rows),recipe=id?rows.find(r=>String(r.id)===String(id)):null;if(id&&!recipe)return;
