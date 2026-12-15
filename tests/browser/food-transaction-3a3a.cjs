@@ -123,7 +123,8 @@ async function run(){
  for(let i=0;i<2;i++)assert.ok((await req('/rest/v1/user_app_state',{token:access[i],method:'POST',body:{user_id:ids[i],state:fixture}})).ok);
  browser=await chromium.launch();const c=await context(),d=await context(),p=await c.newPage(),q=await d.newPage();
  let answers=[];p.on('dialog',async dialog=>{const a=answers.shift();if(dialog.type()==='confirm'&&a===true)await dialog.accept();else if(dialog.type()==='prompt'&&typeof a==='string')await dialog.accept(a);else await dialog.dismiss()});
- await login(p,emails[0]);
+ assert.ok((await req('/rest/v1/user_plus_entitlements',{key:admin,method:'POST',body:{user_id:ids[0]}})).ok);
+ await login(p,emails[0]);await p.waitForFunction(()=>window.malixEntitlement?.status==='plus');
  const ready=()=>p.waitForFunction(()=>window.malixAccountDataReady?.(true)===true,{},{timeout:20000});
  const raw=k=>p.evaluate(k=>localStorage.getItem(k),k),read=async k=>JSON.parse(await raw(k));
  const snapshot=async()=>Object.fromEntries(await Promise.all([mk,ck,kk].map(async k=>[k,await raw(k)])));
@@ -157,11 +158,11 @@ async function run(){
  }
  // Historical deletion must not replay or reverse stock effects.
  const stockBeforeEdit=await raw(kk),mealsBeforeEdit=await read(mk);
- await p.locator('#mealHistory [data-meal-edit="0"]').click();
- await p.evaluate(()=>{const form=document.querySelector('#mealForm');window.malixMealDraftReset(form);window.malixMealDraftUpsertManual(form,'Rättad syntetisk måltid')});
+ const historyDetails=p.locator('details').filter({has:p.locator('#mealHistory')});if(!await historyDetails.evaluate(e=>e.open))await historyDetails.locator('summary').first().click();await p.locator('#mealHistory [data-meal-edit="0"]').click();
+ await expect(p.locator('#manualMealText')).toBeVisible();await p.locator('#manualMealText').fill('Rättad syntetisk måltid');await p.locator('#saveManualMeal').click();
  await p.locator('#mealForm button[type=submit]').click();await ready();
  assert.equal(await raw(kk),stockBeforeEdit);assert.equal((await read(mk))[0].food,'Rättad syntetisk måltid');assert.deepEqual((await read(mk)).slice(1),mealsBeforeEdit.slice(1));
- answers=[true];await p.locator('#mealHistory [data-meal-delete="0"]').click();await ready();assert.equal(await raw(kk),stockBeforeEdit);assert.deepEqual(await read(mk),mealsBeforeEdit.slice(1));
+ if(!await historyDetails.evaluate(e=>e.open))await historyDetails.locator('summary').first().click();answers=[true];await p.locator('#mealHistory [data-meal-delete="0"]').click();await ready();assert.equal(await raw(kk),stockBeforeEdit);assert.deepEqual(await read(mk),mealsBeforeEdit.slice(1));
  passed('actual historical edit and deletion preserve kitchen and unrelated meals');
  const final=await snapshot();await eventually(async()=>{const remote=(await row(ids[0],access[0])).state;return Object.entries(final).every(([k,v])=>remote[k]===v)},'coordinated cloud state');
  await login(q,emails[0]);for(const [k,v] of Object.entries(final))assert.equal(await q.evaluate(k=>localStorage.getItem(k),k),v);

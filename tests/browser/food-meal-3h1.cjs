@@ -294,7 +294,7 @@ const groups={
    await menu();await p.locator('#foodHub [data-calm-open=foodHelpHub]').click();await p.locator('#foodHelpHub [data-book=dinner]').click();await verify('#foodHelpHub .book-page :is(h3,p),#foodHelpHub .book-results .recipe-card h3',tag+'-inspiration');
    await menu();await p.locator('#foodHub [data-calm-open=recipeBank]').click();await p.locator('#recipeSearch').fill('stroganoff');await expect(p.locator('#recipeBankResults [data-inspiration-recipe]').first()).toBeVisible();await verify('#recipeBankResults .recipe-card :is(h3,p)',tag+'-recipe-bank');
    await p.locator('#recipeBankResults [data-inspiration-recipe]').first().click();await verify('#recipeDetail :is(h2,h3,p,li)',tag+'-recipe-detail');
-   await menu();await p.locator('#foodHub [data-calm-open=everyday]').click();await p.locator('[data-knowledge-topic=vitamins]').click();const lesson=p.locator('#everyday .knowledge-page details').first();await lesson.locator('summary').click();await verify('#everyday .knowledge-page :is(h3,h4,p,li,summary)',tag+'-knowledge');
+   await menu();await p.locator('#foodHub [data-calm-open=everyday]').click();const topicBack=p.locator('#everyday [data-knowledge-back]');if(await topicBack.isVisible())await topicBack.click();await p.locator('[data-knowledge-topic=vitamins]').click();const lesson=p.locator('#everyday .knowledge-page details').first();await lesson.locator('summary').click();await verify('#everyday .knowledge-page :is(h3,h4,p,li,summary)',tag+'-knowledge');
   }
   assert.deepEqual(await t.snapshot(),before);passed('3I long help texts and recipe names at 200% including 320px: no avoidable split or clipping, unavoidable oversized words reported, no writes');
  },

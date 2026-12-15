@@ -120,7 +120,7 @@ async function run(){
  async function open(p){
   await p.waitForFunction(()=>window.malixAccountDataReady?.(true)===true);
   await p.evaluate(()=>window.malixOpenCleaning('cleaningStructure'));
-  await p.locator('#cleaningStructure details').filter({hasText:'Min städhistorik'}).first().locator('summary').first().click();
+  const history=p.locator('#cleaningStructure details').filter({hasText:'Min städhistorik'}).first();if(!await history.evaluate(e=>e.open))await history.locator('summary').first().click();
   await p.locator('#cleanHistory [data-history-correct]').first().waitFor({state:'visible'});
  }
  const btn=(p,date,key)=>p.locator('[data-history-date="'+date+'"] [data-history-correct="'+key+'"]');
@@ -135,16 +135,16 @@ async function run(){
  passed('exact correction persisted through real API and real local Supabase');
  await settings(q);await q.locator('[data-cloud-pull]').click();
  await eventually(async()=>(await read(q)).done[d2][task]===false,'second device sees correction');
- await open(q);await btn(q,d2,task).click();await waitRemote(task,true);
+ await open(q);const outerQ=q.locator('[data-clean-other-history]');if(!await outerQ.evaluate(e=>e.open))await outerQ.locator('summary').first().click();const unmarkedQ=q.locator('[data-clean-unmarked-history]');if(!await unmarkedQ.evaluate(e=>e.open))await unmarkedQ.locator('summary').first().click();await btn(q,d2,task).click();await waitRemote(task,true);
  assert.deepEqual(await remote(),before);
  passed('restore on second device, full original state preserved');
  await settings(p);await p.locator('[data-cloud-pull]').click();
  await eventually(async()=>(await read(p)).done[d2][task]===true,'first device sees restoration');
  await open(p);
- await p.locator('[data-clean-other-history] summary').click();
+ const outer=p.locator('[data-clean-other-history]');if(!await outer.evaluate(e=>e.open))await outer.locator('summary').first().click();
  await btn(p,d2,alias).click();await waitRemote(alias,false);
  assert.equal((await remote()).taskAliases[alias].extra,42);
- await btn(p,d2,alias).click();await waitRemote(alias,true);
+ const unmarked=p.locator('[data-clean-unmarked-history]');if(await unmarked.count()&&!await unmarked.evaluate(e=>e.open))await unmarked.locator('summary').first().click();await btn(p,d2,alias).click();await waitRemote(alias,true);
  passed('historical alias retains exact identity and metadata');
  await p.waitForFunction(()=>window.malixAccountDataReady?.(true)===true);
  await p.evaluate(k=>{const old=Storage.prototype.setItem;window.restoreTestStorage=()=>{Storage.prototype.setItem=old};Storage.prototype.setItem=function(key,value){if(key===k)throw new DOMException('synthetic quota','QuotaExceededError');return old.call(this,key,value)}},cleaning);

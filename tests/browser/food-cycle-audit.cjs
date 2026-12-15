@@ -125,7 +125,8 @@ async function run(){
  const findings=[];
  const record=(name,expected,observed)=>{findings.push({name,expected,observed,match:JSON.stringify(expected)===JSON.stringify(observed)});console.log('AUDIT '+JSON.stringify(findings.at(-1)))};
  const state=()=>p.evaluate(k=>JSON.parse(localStorage.getItem(k)),key);
- await login(p,emails[0]);
+ assert.ok((await req('/rest/v1/user_plus_entitlements',{key:admin,method:'POST',body:{user_id:ids[0]}})).ok);
+ await login(p,emails[0]);await p.waitForFunction(()=>window.malixEntitlement?.status==='plus');
  // Accept only scripted synthetic UI prompts; never guess unspecified amounts.
  let answers=[];p.on('dialog',async d=>{const answer=answers.shift();if(d.type()==='prompt'){if(answer==null)await d.dismiss();else await d.accept(answer)}else if(d.type()==='confirm'){if(answer===true)await d.accept();else await d.dismiss()}else await d.accept()});
  await p.evaluate(()=>{window.malixRenderSmartKitchen();document.querySelectorAll('main>.view').forEach(v=>v.classList.toggle('active-view',v.id==='smartKitchen'))});
@@ -136,12 +137,12 @@ async function run(){
  await p.locator('#plusStockForm button[type=submit],#plusStockForm button.primary').click();
  record('inventory UI compatible addition','1500 ml base',await p.evaluate(()=>window.malixParseStrictKitchenAmount(window.malixGetKitchenStock().find(x=>x.id==='raw-milk').amount).base+' ml base'));
  record('unknown top-level field retained',true,!!(await state()).unknown);
- await p.locator('#plusShoppingForm [name=item]').fill('Mjölk');await p.locator('#plusShoppingForm button.primary').click();
+ await p.locator('#smartKitchen [data-kitchen-stock-panel] [data-kitchen-mode=shopping]').click();await p.locator('#plusShoppingForm [name=item]').fill('Mjölk');await p.locator('#plusShoppingForm button.primary').click();
  const purchase=p.locator('#plusShoppingList [data-plus-shop-bought]').first();answers=['500 ml','Kyl'];await purchase.click();await eventually(async()=>!(await state()).shopping.length,'purchase moved from list');
  record('PLUS purchase adds compatible stock',2000,await p.evaluate(()=>window.malixParseStrictKitchenAmount(window.malixGetKitchenStock().find(x=>x.id==='raw-milk').amount).base));
  await p.evaluate(()=>window.malixShoppingList.add(['Syntetisk inköpsvara'],'egen'));await p.evaluate(()=>window.malixShoppingList.open());
  await p.locator('[data-free-shop-check]').first().check();
- record('free list purchase updates inventory',true,(await state()).stock.some(x=>x.item==='Syntetisk inköpsvara'));
+ record('manual free list is separate from inventory',false,(await state()).stock.some(x=>x.item==='Syntetisk inköpsvara'));
  await p.locator('#homeButton').click();await p.locator('#home [data-calm-open=foodHub]').click();await p.locator('#foodHub [data-calm-open=foodToday]').click();await p.locator('#foodToday [data-calm-open=foodLog]').click();
  await p.locator('[data-simple-meal=Lunch]').click();await p.locator('#simpleFoodSearch').fill('Syntetisk sopprest');
  answers=['1 portion'];await p.locator('[data-kitchen-stock-id=rest-soup]').click();
@@ -153,13 +154,13 @@ async function run(){
  answers=['1 portion'];await p.locator('[data-kitchen-stock-id=rest-soup]').click();await p.locator('#mealForm button[type=submit]').click();
  await eventually(async()=>!(await state()).stock.some(x=>x.id==='rest-soup'),'leftover exhausted');
  record('exhausted leftover absent from shopping',false,(await state()).shopping.some(x=>x.item==='Syntetisk sopprest'));
- await p.evaluate(()=>window.malixAddKitchenItem('Mjölk','Kyl','2 paket'));
+ await p.evaluate(()=>{try{window.malixAddKitchenItem('Mjölk','Kyl','2 paket')}catch(e){if(!/mängd|enhet/i.test(e.message))throw e}});
  record('incompatible purchase preserves prior quantity',true,(await state()).stock.some(x=>x.id==='raw-milk'&&/2\s*l|2000\s*ml/.test(x.amount)));
  const current=await p.evaluate(k=>localStorage.getItem(k),key);
  await eventually(async()=> (await row(ids[0],access[0])).state[key]===current,'audit changes synced');
  await login(q,emails[0]);record('second browser reads same kitchen',current,await q.evaluate(k=>localStorage.getItem(k),key));
  const other=await row(ids[1],access[1]);record('account B untouched',initial[key],other.state[key]);
  console.log('AUDIT COMPLETE '+JSON.stringify({cases:findings.length,matched:findings.filter(x=>x.match).length,observedDeviations:findings.filter(x=>!x.match).length}));
- assert.ok(findings.length>=9);
+ assert.ok(findings.length>=9);assert.equal(findings.filter(x=>!x.match).length,0,'all current audited requirements must match');
 }
 run().catch(e=>{console.error(e);process.exitCode=1}).finally(async()=>{if(browser)await browser.close();server.close()});

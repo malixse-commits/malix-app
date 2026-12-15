@@ -151,7 +151,7 @@ async function run(){
    localStorage.setItem(key,JSON.stringify(fixture));localStorage.setItem('malixLocalOwnerV1','synthetic-A');
    window.malixAccountDataReady=()=>true;
    window.testWrites=0;
-   window.malixCleaningData={raw:()=>localStorage.getItem(key),read:()=>JSON.parse(localStorage.getItem(key)),save:state=>{window.testWrites++;localStorage.setItem(key,JSON.stringify(state))},describeCompletion:()=>null,takeawayLines:()=>[],hasReflectionContent:()=>false,hasLegacyReflection:()=>false};
+   const versions=new WeakMap();window.malixCleaningData={raw:()=>localStorage.getItem(key),read:()=>{const raw=localStorage.getItem(key),s=JSON.parse(raw);versions.set(s,raw);return s},sourceOf:s=>versions.get(s),save:state=>{window.testWrites++;localStorage.setItem(key,JSON.stringify(state))},describeCompletion:()=>null,takeawayLines:()=>[],hasReflectionContent:()=>false,hasLegacyReflection:()=>false};
  },{fixture,key:cleaning});
  await f.addScriptTag({path:path.join(root,'cleaning-reflection-history-edit.js')});
  await btn(f,task).waitFor({state:'visible'});

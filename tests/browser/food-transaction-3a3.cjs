@@ -123,7 +123,8 @@ async function run(){
  for(let i=0;i<2;i++)assert.ok((await req('/rest/v1/user_app_state',{token:access[i],method:'POST',body:{user_id:ids[i],state:fixture}})).ok);
  browser=await chromium.launch();const c=await context(),d=await context(),p=await c.newPage(),q=await d.newPage();
  let answers=[];p.on('dialog',async dialog=>{const a=answers.shift();if(dialog.type()==='confirm'&&a===true)await dialog.accept();else if(dialog.type()==='prompt'&&typeof a==='string')await dialog.accept(a);else await dialog.dismiss()});
- await login(p,emails[0]);
+ assert.ok((await req('/rest/v1/user_plus_entitlements',{key:admin,method:'POST',body:{user_id:ids[0]}})).ok);
+ await login(p,emails[0]);await p.waitForFunction(()=>window.malixEntitlement?.status==='plus');
  const ready=()=>p.waitForFunction(()=>window.malixAccountDataReady?.(true)===true,{},{timeout:20000});
  const raw=k=>p.evaluate(k=>localStorage.getItem(k),k),read=async k=>JSON.parse(await raw(k));
  const snapshot=async()=>Object.fromEntries(await Promise.all([mk,ck,kk].map(async k=>[k,await raw(k)])));
@@ -135,6 +136,7 @@ async function run(){
  const cooked=await read(ck),first=await read(kk);assert.equal(cooked.length,1);assert.equal((await read(mk)).length,1);const rest=first.stock.find(x=>x.kind==='leftover');assert.equal(rest.amount,'3 portion');assert.equal(first.stock.find(x=>x.id==='raw-water').amount,'1 l');assert.equal(first.stock.find(x=>x.id==='raw-water').extra,42);assert.equal(first.extra,7);
  passed('actual cooking creates one meal and cooked record, deducts confirmed raw ingredient once, saves three leftover portions');
  async function openMeal(){
+  if(await p.locator('#foodLog').isVisible()){await p.locator('#mealForm').evaluate(f=>f.reset());await p.waitForFunction(()=>!document.querySelector('#mealForm textarea[name=food]').value)}
   await p.locator('#homeButton').click();await p.locator('#home [data-calm-open=foodHub]').click();await p.locator('#foodHub [data-calm-open=foodToday]').click();await p.locator('#foodToday [data-calm-open=foodLog]').click();
   await p.locator('[data-simple-meal=Lunch]').click();await p.locator('#simpleFoodSearch').fill('Syntetisk soppa');answers=['1 portion'];await p.locator('[data-kitchen-stock-id="'+rest.id+'"]').click();
  }

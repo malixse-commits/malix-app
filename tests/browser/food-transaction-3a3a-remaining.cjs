@@ -124,7 +124,9 @@ async function setup(){
  assert.ok((await req('/rest/v1/user_app_state',{token:access,method:'POST',body:{user_id:id,state:seed}})).ok);
  const c=await context(),p=await c.newPage(),answers=[];
  p.on('dialog',async d=>{const a=answers.shift();if(d.type()==='confirm'&&a===true)await d.accept();else if(d.type()==='prompt'&&typeof a==='string')await d.accept(a);else await d.dismiss()});
- await login(p,email);
+ // This suite exercises positive PLUS inventory paths using an actual local entitlement.
+ assert.ok((await req('/rest/v1/user_plus_entitlements',{key:admin,method:'POST',body:{user_id:id}})).ok);
+ await login(p,email);await p.waitForFunction(()=>window.malixEntitlement?.status==='plus');
  const ready=()=>p.waitForFunction(()=>window.malixAccountDataReady?.(true)===true,{},{timeout:20000});
  const raw=k=>p.evaluate(k=>localStorage.getItem(k),k),read=async k=>JSON.parse(await raw(k));
  const snapshot=async()=>Object.fromEntries(await Promise.all(Object.keys(seed).map(async k=>[k,await raw(k)])));
@@ -148,7 +150,7 @@ const groups={
   const {p}=t,old=await t.read(mk),stock=await t.raw(kk);
   const details=p.locator('details').filter({has:p.locator('#mealHistory')});await details.locator('summary').click();
   await p.locator('#mealHistory [data-meal-edit="0"]').click();
-  await p.evaluate(()=>{const f=document.querySelector('#mealForm');window.malixMealDraftReset(f);window.malixMealDraftUpsertManual(f,'Rättad syntetisk måltid')});
+  await expect(p.locator('#manualMealText')).toBeVisible();await p.locator('#manualMealText').fill('Rättad syntetisk måltid');await p.locator('#saveManualMeal').click();
   await p.locator('#mealForm button[type=submit]').click();await t.ready();
   assert.equal(await t.raw(kk),stock);assert.equal((await t.read(mk))[0].food,'Rättad syntetisk måltid');assert.equal((await t.read(mk))[0].extra,17);
   if(!await p.locator('#mealHistory [data-meal-delete="0"]').isVisible())await details.locator('summary').click();

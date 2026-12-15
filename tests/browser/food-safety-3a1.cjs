@@ -125,8 +125,9 @@ async function run(){
  browser=await chromium.launch();
  const a=await context(),b=await context(),p=await a.newPage(),q=await b.newPage();
  const read=(k)=>p.evaluate(k=>JSON.parse(localStorage.getItem(k)),k);
- p.on('dialog',async d=>{if(d.type()==='confirm')await d.accept();else await d.dismiss()});
- await login(p,emails[0]);
+ p.on('dialog',async d=>{if(d.type()==='confirm')await d.accept();else if(d.type()==='prompt'&&d.message().includes('portioner'))await d.accept('0');else await d.dismiss()});
+ assert.ok((await req('/rest/v1/user_plus_entitlements',{key:admin,method:'POST',body:{user_id:ids[0]}})).ok);
+ await login(p,emails[0]);await p.waitForFunction(()=>window.malixEntitlement?.status==='plus');
  await p.locator('#home [data-calm-open=foodHub]').click();await p.locator('#foodHub [data-calm-open=foodToday]').click();await p.locator('#foodToday [data-calm-open=foodLog]').click();
  await p.locator('[data-simple-meal=Lunch]').click();await p.locator('[data-simple-action=other]').click();
  const marker='<b data-synthetic-mark="true">TEST & text</b>';
@@ -145,7 +146,7 @@ async function run(){
  passed('cooked recipe path preserves meals and all 120 old cooked records');
  await p.evaluate(()=>{window.malixSelectedDateKey='2026-10-01';window.renderMeals()});
  await p.evaluate(()=>window.editMeal(3));
- await p.evaluate(()=>{const form=document.querySelector('#mealForm');window.malixMealDraftReset(form);window.malixMealDraftUpsertManual(form,'Ändrad syntetisk måltid');form.requestSubmit()});
+ await p.evaluate(()=>document.querySelectorAll('main>.view').forEach(v=>v.classList.toggle('active-view',v.id==='foodLog')));await expect(p.locator('#manualMealText')).toBeVisible();await p.locator('#manualMealText').fill('Ändrad syntetisk måltid');await p.locator('#saveManualMeal').click();await p.locator('#mealForm button[type=submit]').click();
  const edited=await read(mk);assert.equal(edited.length,523);assert.equal(edited[3].food,'Ändrad syntetisk måltid');assert.deepEqual(edited[3].unknown,history[0].unknown);assert.deepEqual(edited.filter((_,i)=>i!==3),third.filter((_,i)=>i!==3));
  await p.evaluate(()=>{window.renderMeals();window.deleteMeal(3)});
  const deleted=await read(mk);assert.deepEqual(deleted,edited.filter((_,i)=>i!==3));

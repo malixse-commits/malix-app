@@ -121,14 +121,15 @@ async function run(){
  const fixture={[sk]:JSON.stringify([{id:'one',text:'Testvara',done:false,extra:7}]),[kk]:JSON.stringify({stock:[{id:'milk',item:'Mjölk',place:'Kyl',amount:'1 l',extra:8}],shopping:[{id:'buy',item:'Mjölk',done:false}],extra:9}),[rk]:'[]',[lk]:JSON.stringify({'2026-09-01':{locked:true,extra:6}}),[legacy]:'true'};
  for(let i=0;i<2;i++)assert.ok((await req('/rest/v1/user_app_state',{token:access[i],method:'POST',body:{user_id:ids[i],state:fixture}})).ok);
  browser=await chromium.launch();const c=await context(),p=await c.newPage();let answers=[];p.on('dialog',async d=>{const a=answers.shift();if(d.type()==='confirm'&&a===true)await d.accept();else if(d.type()==='prompt'&&typeof a==='string')await d.accept(a);else await d.dismiss()});
- await login(p,emails[0]);
+ assert.ok((await req('/rest/v1/user_plus_entitlements',{key:admin,method:'POST',body:{user_id:ids[0]}})).ok);
+ await login(p,emails[0]);await p.waitForFunction(()=>window.malixEntitlement?.status==='plus');
  const ready=()=>p.waitForFunction(()=>window.malixAccountDataReady?.(true)===true,{},{timeout:20000});
  const raw=k=>p.evaluate(k=>localStorage.getItem(k),k),read=async k=>JSON.parse(await raw(k));
  // Target remaining paths, plus individual stock metadata regression.
- await p.evaluate(()=>{window.malixRenderSmartKitchen();document.querySelectorAll('main>.view').forEach(v=>v.classList.toggle('active-view',v.id==='smartKitchen'))});
+ await p.evaluate(()=>{window.malixRenderSmartKitchen('shopping');document.querySelectorAll('main>.view').forEach(v=>v.classList.toggle('active-view',v.id==='smartKitchen'))});
  answers=['500 ml','Kyl'];await p.locator('[data-plus-shop-bought="buy"]').click();await ready();
  assert.equal((await read(kk)).stock.find(x=>x.id==='milk').extra,8);
- answers=['500 ml'];await p.locator('[data-plus-stock-add="milk"]').click();await ready();
+ await p.locator('#smartKitchen [data-kitchen-shopping-panel] [data-kitchen-mode=stock]').click();answers=['500 ml'];await p.locator('[data-plus-stock-add="milk"]').click();await ready();
  assert.equal((await read(kk)).stock.find(x=>x.id==='milk').extra,8);
  const before=await raw(kk);
  passed('individual stock metadata preserved through purchase and addition');

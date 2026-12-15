@@ -21,7 +21,7 @@ const path=require('node:path');
    window.original=localStorage.getItem('synthetic');
    window.writes=0;
    window.malixAccountDataReady=()=>true;
-   window.malixCleaningData={read:()=>JSON.parse(localStorage.getItem('synthetic')),save:()=>{window.writes++;throw Error('Unexpected write')},describeCompletion:()=>null,takeawayLines:()=>[],hasReflectionContent:()=>true,hasLegacyReflection:()=>true};
+   localStorage.setItem('malixLocalOwnerV1','synthetic-A');const versions=new WeakMap();window.malixCleaningData={raw:()=>localStorage.getItem('synthetic'),read:()=>{const raw=localStorage.getItem('synthetic'),s=JSON.parse(raw);versions.set(s,raw);return s},sourceOf:s=>versions.get(s),save:()=>{window.writes++;throw Error('Unexpected write')},describeCompletion:()=>null,takeawayLines:()=>[],hasReflectionContent:()=>true,hasLegacyReflection:()=>true};
   });
   await page.addScriptTag({path:path.resolve('cleaning-reflection-history-edit.js')});
   await page.locator('[data-history-page]').first().waitFor();

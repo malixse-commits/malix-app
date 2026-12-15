@@ -185,7 +185,7 @@ const groups={
   passed('empty history supports inspiration; discovery excludes cooked and logged IDs regardless of taste');
  },
  async effortAndAudit(t){
-  const {p}=t;const cases=await p.evaluate(()=>[{time:5},{time:90,activeTime:10},{time:{total:60,prep:5}},{time:{total:60,active:12}}].map(r=>window.malixRecipeActiveMinutes(r)));assert.deepEqual(cases,[null,10,null,12]);await finder(t);await p.locator('[data-inspiration-mode="easy"]').click();await expect(p.locator('#suggestions')).toContainText('Kort total tid är inte samma sak');
+  const {p}=t;const cases=await p.evaluate(()=>[{time:5},{time:90,activeTime:10},{time:{total:60,prep:5}},{time:{total:60,active:12}}].map(r=>window.malixRecipeActiveMinutes(r)));assert.deepEqual(cases,[null,10,null,12]);await finder(t);await p.locator('[data-inspiration-mode="easy"]').click();await expect(p.locator('#suggestionMessage')).toContainText('Kort total tid är inte alltid liten arbetsinsats');
   const audit=await p.evaluate(()=>window.malixInspirationRecipes().map(r=>({id:r.id,name:r.name,issues:window.malixRecipeQuality(r),activeKnown:window.malixRecipeActiveMinutes(r)!==null})));assert.ok(audit.length>0);assert.equal(new Set(audit.map(x=>x.id)).size,audit.length);assert.ok(audit.some(x=>x.issues.length));console.log('RECIPE_AUDIT '+JSON.stringify(audit));passed('all loaded built-in recipe records checked for structural gaps; no guessed active time');
  }
 };

@@ -131,7 +131,7 @@ async function run(){
  }
  const btn=p=>p.locator('#cleanHistory [data-history-date="'+d+'"] [data-history-correct="'+task+'"]');
  await login(p,emails[0]);
- assert.deepEqual(await p.evaluate(()=>[...document.querySelectorAll('script[src],link[rel=stylesheet]')].map(e=>e.getAttribute('src')||e.getAttribute('href')).filter(s=>/^(styles.css|cleaning-square.js|cleaning-reflection-history-edit.js)/.test(s))),['styles.css?v=20261211-2l5','cleaning-square.js?v=20261211-2l5','cleaning-reflection-history-edit.js?v=20261211-2l5']);
+ assert.deepEqual(await p.evaluate(()=>[...document.querySelectorAll('script[src],link[rel=stylesheet]')].map(e=>e.getAttribute('src')||e.getAttribute('href')).filter(s=>/^(styles.css|cleaning-square.js|cleaning-reflection-history-edit.js)/.test(s))),['styles.css?v=20261215-3i-c','cleaning-square.js?v=20261211-2l5','cleaning-reflection-history-edit.js?v=20261211-2l5']);
  assert.equal(await p.evaluate(()=>typeof window.malixCleaningData.sourceOf),'function');
  await open(p);
  await p.locator('#cleaningStructure > details').first().evaluate(e=>e.open=true);

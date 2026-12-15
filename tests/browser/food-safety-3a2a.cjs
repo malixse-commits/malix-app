@@ -121,7 +121,8 @@ async function run(){
  const fixture={[sk]:JSON.stringify([{id:'one',text:'Testvara',done:false,extra:7}]),[kk]:JSON.stringify({stock:[{id:'milk',item:'Mjölk',place:'Kyl',amount:'1 l',extra:8}],shopping:[{id:'buy',item:'Mjölk',done:false}],extra:9}),[rk]:'[]',[lk]:JSON.stringify({'2026-09-01':{locked:true,extra:6}}),[legacy]:'true'};
  for(let i=0;i<2;i++)assert.ok((await req('/rest/v1/user_app_state',{token:access[i],method:'POST',body:{user_id:ids[i],state:fixture}})).ok);
  browser=await chromium.launch();const c=await context(),p=await c.newPage();let answers=[];p.on('dialog',async d=>{const a=answers.shift();if(d.type()==='confirm'&&a===true)await d.accept();else if(d.type()==='prompt'&&typeof a==='string')await d.accept(a);else await d.dismiss()});
- await login(p,emails[0]);
+ assert.ok((await req('/rest/v1/user_plus_entitlements',{key:admin,method:'POST',body:{user_id:ids[0]}})).ok);
+ await login(p,emails[0]);await p.waitForFunction(()=>window.malixEntitlement?.status==='plus');
  const ready=()=>p.waitForFunction(()=>window.malixAccountDataReady?.(true)===true,{},{timeout:20000});
  const raw=k=>p.evaluate(k=>localStorage.getItem(k),k),read=async k=>JSON.parse(await raw(k));
  await p.evaluate(()=>window.malixShoppingList.open());
@@ -130,14 +131,14 @@ async function run(){
  await p.locator('[data-free-shop-check="one"]').click();await ready();assert.equal((await read(sk))[0].done,true);assert.equal((await read(sk))[0].extra,7);
  const added=(await read(sk))[1].id;await p.locator('[data-free-shop-delete="'+added+'"]').click();await ready();assert.equal((await read(sk)).length,1);
  passed('actual free list add check delete preserve other fields');
- await p.evaluate(()=>{window.malixRenderSmartKitchen();document.querySelectorAll('main>.view').forEach(v=>v.classList.toggle('active-view',v.id==='smartKitchen'))});
+ await p.evaluate(()=>{window.malixRenderSmartKitchen('shopping');document.querySelectorAll('main>.view').forEach(v=>v.classList.toggle('active-view',v.id==='smartKitchen'))});
  answers=['500 ml','Kyl'];await p.locator('[data-plus-shop-bought="buy"]').click();await ready();
  assert.equal((await read(kk)).shopping.length,0);assert.equal((await read(kk)).extra,9);
  assert.equal(await p.evaluate(()=>window.malixParseStrictKitchenAmount(window.malixGetKitchenStock().find(x=>x.id==='milk').amount).base),1500);
- answers=['500 ml'];await p.locator('[data-plus-stock-add="milk"]').click();await ready();
+ await p.locator('#smartKitchen [data-kitchen-shopping-panel] [data-kitchen-mode=stock]').click();answers=['500 ml'];await p.locator('[data-plus-stock-add="milk"]').click();await ready();
  assert.equal(await p.evaluate(()=>window.malixParseStrictKitchenAmount(window.malixGetKitchenStock().find(x=>x.id==='milk').amount).base),2000);
  passed('actual PLUS purchase and stock add preserve existing fields and amount arithmetic');
- await p.locator('#plusShoppingForm [name=item]').fill('Syntetisk vara');
+ await p.locator('#smartKitchen [data-kitchen-stock-panel] [data-kitchen-mode=shopping]').click();await p.locator('#plusShoppingForm [name=item]').fill('Syntetisk vara');
  const before=await raw(kk);
  await p.evaluate(k=>{window.originalWrite=Storage.prototype.setItem;Storage.prototype.setItem=function(key,value){if(key===k)throw new DOMException('quota','QuotaExceededError');return window.originalWrite.call(this,key,value)}},kk);
  await p.locator('#plusShoppingForm button.primary').click();

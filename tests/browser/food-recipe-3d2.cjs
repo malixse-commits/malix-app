@@ -124,7 +124,9 @@ async function setup(){
  assert.ok((await req('/rest/v1/user_app_state',{token:access,method:'POST',body:{user_id:id,state:seed}})).ok);
  const c=await context(),p=await c.newPage(),answers=[];
  p.on('dialog',async d=>{const a=answers.shift();if(d.type()==='confirm'&&a===true)await d.accept();else if(d.type()==='prompt'&&typeof a==='string')await d.accept(a);else await d.dismiss()});
- await login(p,email);
+ // This suite exercises positive PLUS inventory paths using an actual local entitlement.
+ assert.ok((await req('/rest/v1/user_plus_entitlements',{key:admin,method:'POST',body:{user_id:id}})).ok);
+ await login(p,email);await p.waitForFunction(()=>window.malixEntitlement?.status==='plus');
  const ready=()=>p.waitForFunction(()=>window.malixAccountDataReady?.(true)===true,{},{timeout:20000});
  const raw=k=>p.evaluate(k=>localStorage.getItem(k),k),read=async k=>JSON.parse(await raw(k));
  const snapshot=async()=>Object.fromEntries(await Promise.all(Object.keys(seed).map(async k=>[k,await raw(k)])));
@@ -143,7 +145,7 @@ async function fault(t,target){
 }
 async function noSuccess(p,selector){const text=await p.locator(selector).textContent();assert.match(text,/kunde inte|återställ|inte tillräckligt|pausad/i);assert.doesNotMatch(text,/✓|Måltiden är sparad|Lagat|Receptet sparades/i)}
 
-async function kitchen(t){await t.p.evaluate(()=>{window.malixRenderSmartKitchen();document.querySelectorAll('main>.view').forEach(v=>v.classList.toggle('active-view',v.id==='smartKitchen'))});await expect(t.p.locator('#plusStockList')).toBeVisible()}
+async function kitchen(t){await t.p.evaluate(()=>{window.malixRenderSmartKitchen('stock');document.querySelectorAll('main>.view').forEach(v=>v.classList.toggle('active-view',v.id==='smartKitchen'))});await expect(t.p.locator('#plusStockList')).toBeVisible()}
 async function add(t,item,amount,kind='raw',place='Kyl'){
  await kitchen(t);const f=t.p.locator('#plusStockForm');if(!await f.isVisible())await t.p.locator('[data-plus-stock-form-toggle]').click();
  await f.locator('[name=item]').fill(item);await f.locator('[name=kind]').selectOption(kind);await f.locator('[name=place]').selectOption(place);await f.locator('[name=amount]').fill(amount);await f.locator('button.primary').click();await t.ready();
@@ -159,7 +161,7 @@ async function makeRecipe(t,name,ingredients){
 const groups={
  async partial(t){
   const {p}=t,recipe=await makeRecipe(t,'Syntetisk delinköp','3 l vatten');await p.locator('[data-user-open="'+recipe.id+'"]').click();t.answers.push(true);await p.locator('[data-recipe-cooked-actions] button').filter({hasText:'Lägg saknade ingredienser'}).click();await t.ready();
-  let s=await t.read(kk),item=s.shopping.find(x=>x.item.toLowerCase()==='vatten');assert.equal(item.requestedAmount,'1000 ml');const id=item.id;await kitchen(t);const buy=p.locator('[data-plus-shop-bought="'+id+'"]');
+  let s=await t.read(kk),item=s.shopping.find(x=>x.item.toLowerCase()==='vatten');assert.equal(item.requestedAmount,'1000 ml');const id=item.id;await kitchen(t);await p.locator('#smartKitchen [data-kitchen-stock-panel] [data-kitchen-mode=shopping]').click();await expect(p.locator('#plusShoppingList')).toBeVisible();const buy=p.locator('[data-plus-shop-bought="'+id+'"]');
   const before=await t.snapshot();t.answers.push('500 g','Kyl');await buy.click();assert.deepEqual(await t.snapshot(),before);
   await buy.click();assert.deepEqual(await t.snapshot(),before);
   t.answers.push('500 ml','Kyl');await buy.click();await t.ready();s=await t.read(kk);assert.equal(s.stock.find(x=>x.id==='raw-water').amount,'2,5 l');assert.equal(s.shopping.find(x=>x.id===id).requestedAmount,'500 ml');await expect(p.locator('#plusShoppingList')).toContainText('500 ml');
@@ -173,7 +175,7 @@ const groups={
   await p.evaluate(id=>window.openRecipe(id),recipe.id);await expect(p.locator('#recipeDetail .ingredient-list')).toContainText('laktosfri mjölk');await expect(p.locator('#recipeDetail .ingredient-list')).toContainText('glutenfri pasta');await expect(p.locator('[data-recipe-availability]')).toContainText('För lite hemma');
   const before=(await t.read(kk)).stock.filter(x=>['Mjölk','Pasta'].includes(x.item));t.answers.push(true);await p.locator('[data-recipe-cooked-actions] button').filter({hasText:'Lägg saknade ingredienser'}).click();await t.ready();
   let s=await t.read(kk);const milk=s.shopping.find(x=>x.item.toLowerCase()==='laktosfri mjölk'),pasta=s.shopping.find(x=>x.item.toLowerCase()==='glutenfri pasta');assert.equal(milk.requestedAmount,'100 ml');assert.equal(pasta.requestedAmount,'100 g');assert.deepEqual(s.stock.filter(x=>['Mjölk','Pasta'].includes(x.item)),before);
-  await kitchen(t);t.answers.push('100 ml','Kyl');await p.locator('[data-plus-shop-bought="'+milk.id+'"]').click();await t.ready();t.answers.push('100 g','Skafferi');await p.locator('[data-plus-shop-bought="'+pasta.id+'"]').click();await t.ready();
+  await kitchen(t);await p.locator('#smartKitchen [data-kitchen-stock-panel] [data-kitchen-mode=shopping]').click();await expect(p.locator('#plusShoppingList')).toBeVisible();t.answers.push('100 ml','Kyl');await p.locator('[data-plus-shop-bought="'+milk.id+'"]').click();await t.ready();t.answers.push('100 g','Skafferi');await p.locator('[data-plus-shop-bought="'+pasta.id+'"]').click();await t.ready();
   await p.evaluate(id=>window.openRecipe(id),recipe.id);await expect(p.locator('[data-recipe-availability]')).toContainText('räcker');await p.evaluate(()=>sessionStorage.setItem('malix-selected-meal-type','Lunch'));t.answers.push('0',true,true);await p.locator('[data-recipe-cooked-actions] button.primary').click();await t.ready();
   s=await t.read(kk);assert.deepEqual(s.stock.filter(x=>['Mjölk','Pasta'].includes(x.item)),before);assert.ok(!s.stock.some(x=>['Laktosfri mjölk','Glutenfri pasta'].includes(x.item)));assert.equal((await t.read(ck)).length,1);assert.equal((await t.read(mk)).length,2);await t.flush();
   passed('actual preference settings, recipe text, shopping and coordinated cooking use only chosen exact alternatives, ordinary products unchanged');

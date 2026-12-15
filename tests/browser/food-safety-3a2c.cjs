@@ -121,7 +121,8 @@ async function run(){
  const fixture={[sk]:JSON.stringify([{id:'one',text:'Testvara',done:false,extra:7}]),[kk]:JSON.stringify({stock:[{id:'milk',item:'Mjölk',place:'Kyl',amount:'1 l',extra:8}],shopping:[{id:'buy',item:'Mjölk',done:false}],extra:9}),[rk]:'[]',[lk]:JSON.stringify({'2026-09-01':{locked:true,extra:6}}),[legacy]:'true'};
  for(let i=0;i<2;i++)assert.ok((await req('/rest/v1/user_app_state',{token:access[i],method:'POST',body:{user_id:ids[i],state:fixture}})).ok);
  browser=await chromium.launch();const c=await context(),p=await c.newPage();let answers=[];p.on('dialog',async d=>{const a=answers.shift();if(d.type()==='confirm'&&a===true)await d.accept();else if(d.type()==='prompt'&&typeof a==='string')await d.accept(a);else await d.dismiss()});
- await login(p,emails[0]);
+ assert.ok((await req('/rest/v1/user_plus_entitlements',{key:admin,method:'POST',body:{user_id:ids[0]}})).ok);assert.ok((await req('/rest/v1/user_plus_entitlements',{key:admin,method:'POST',body:{user_id:ids[1]}})).ok);
+ await login(p,emails[0]);await p.waitForFunction(()=>window.malixEntitlement?.status==='plus');
  const ready=()=>p.waitForFunction(()=>window.malixAccountDataReady?.(true)===true,{},{timeout:20000});
  const raw=k=>p.evaluate(k=>localStorage.getItem(k),k),read=async k=>JSON.parse(await raw(k));
  // Previous run verified recipe editor and individual stock metadata; do not repeat.
@@ -182,7 +183,7 @@ async function run(){
  assert.deepEqual(outcome,[true,true,true]);
  passed('cleanup reached with strict account ready: rejects malformed stock and shopping; positive normalization preserves row metadata');
  await p.unroute('**/rest/v1/user_app_state**');
- await ready();await logout(p);await login(p,emails[1]);for(const [k,v] of Object.entries(fixture))assert.equal(await raw(k),v);
+ await ready();await logout(p);await login(p,emails[1]);await p.waitForFunction(()=>window.malixEntitlement?.status==='plus');for(const [k,v] of Object.entries(fixture))assert.equal(await raw(k),v);
  passed('real account switch preserves all five seeded keys for account B');
  // Separate controlled retained-handler test: use actual rendered controls with identical data and simulated owner transition.
  const retained=await p.evaluate(({kk,lk,day})=>{
