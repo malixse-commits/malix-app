@@ -1,4 +1,4 @@
-name: My day safety 4B baseline
+name: My day safety 4B candidate
 on:
   push:
     branches: [my-day-review]
@@ -61,7 +61,8 @@ jobs:
           set +a
           export MALIX_TEST_SDK="$RUNNER_TEMP/malix-supabase.js"
           git rev-parse HEAD
-          node tests/browser/my-day-safety-4b.cjs --baseline
+          node tests/cloud-sync-2k1.cjs
+          node tests/browser/my-day-safety-4b.cjs
       - name: Stop temporary local database
         if: always()
         run: |
