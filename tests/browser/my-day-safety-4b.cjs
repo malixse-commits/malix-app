@@ -96,7 +96,7 @@ async function run(){
   const root=document.querySelector('#myTime'),q=s=>root.querySelector(s), get=k=>localStorage.getItem(k);
   const put=(k,v)=>localStorage.setItem(k,v);
   const pick=d=>{q('#pickDay').value=d;q('#pickDay').dispatchEvent(new Event('change',{bubbles:true}))};
-  const setup=()=>{put(TIME,initial);put(LOCK,emptyLocks);pick(date)};
+  const setup=()=>{put(TIME,initial);put(LOCK,emptyLocks);pick(date);q('#cancel').click()};
   const fill=(title='Ny fyrkant')=>{q('#title').value=title;q('#title').dispatchEvent(new Event('input',{bubbles:true}));q('#start').value='11:00';q('#start').dispatchEvent(new Event('input',{bubbles:true}));q('#end').value='12:00';q('#end').dispatchEvent(new Event('input',{bubbles:true}));q('[data-col=red]').click()};
   const a={};
   setup();a.textChanged=!q('#dayList').textContent.includes('Syntetisk <text> & "citat"');
