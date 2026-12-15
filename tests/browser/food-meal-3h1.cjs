@@ -227,7 +227,8 @@ const groups={
   await p.screenshot({path:path.join(artifacts,'mobile-3h5-inspiration-return.png'),fullPage:true});assert.deepEqual(await t.snapshot(),before);
   await grant(t);await menu();await p.locator('#foodHub [data-calm-open=kitchenHub]').click();await p.locator('#kitchenHub [data-calm-open=smartKitchen]').click();
   const k=p.locator('#smartKitchen'),filter=k.locator('[data-kitchen-filter="Kyl"]'),link=k.locator('[data-kitchen-inspiration=home]');await filter.press('Enter');await expect(filter).toHaveAttribute('aria-pressed','true');await link.press('Enter');await book.locator('[data-choose]').press('Enter');await expect(filter).toHaveAttribute('aria-pressed','true');await expect(link).toBeFocused();
-  assert.deepEqual(await t.snapshot(),before);passed('3H.5 recipe origin, filtered recipe bank, inspiration page, kitchen filter, back and focus without writes');
+  await menu();await p.locator('#foodHub [data-calm-open=freeShoppingList]').click();const free=p.locator('#freeShoppingList'),input=free.locator('#freeShoppingInput'),plus=free.locator('[data-kitchen-mode=shopping]');await input.fill('Syntetisk osparad vara');await plus.press('Enter');await k.locator('[data-kitchen-back]').press('Enter');await expect(plus).toBeFocused();await expect(input).toHaveValue('Syntetisk osparad vara');await p.evaluate(()=>document.dispatchEvent(new CustomEvent('malix-cloud-updated')));await expect(plus).toBeFocused();await expect(input).toHaveValue('Syntetisk osparad vara');
+  assert.deepEqual(await t.snapshot(),before);passed('3H.5 recipe origin, filtered recipe bank, inspiration page, kitchen filter, back, unsaved list text and focus without writes');
  },
  async foodAccessibility(t){
   const {p}=t;await grant(t);const before=await t.snapshot();await p.emulateMedia({reducedMotion:'reduce'});
@@ -419,7 +420,7 @@ const groups={
    await select('Kyl');await expect(k.locator('#plusStockList')).toContainText('Vatten');
    await openFree();await shot(name+'-manual-shopping');
    await free.getByRole('button',{name:/Automatisk PLUS-lista/}).press('Enter');await expect(k.locator('h2')).toBeFocused();await expect(k.locator('#plusShoppingList')).toContainText('Ris');await expect(k.locator('#plusStockList')).toBeHidden();await shot(name+'-plus-shopping');
-   await k.locator('[data-kitchen-back]').click();await expect(free.locator('h2')).toBeFocused();
+   await k.locator('[data-kitchen-back]').click();await expect(free).toBeVisible();await expect(free.getByRole('button',{name:/Automatisk PLUS-lista/})).toBeFocused();
   }
   assert.equal(await t.raw(kk),before[kk]);assert.equal(await t.raw(mk),before[mk]);
   passed('3H.3 grouped stock, ready food filter, both shopping lists, keyboard and 320px screenshots without writes');
