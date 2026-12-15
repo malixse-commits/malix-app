@@ -219,13 +219,24 @@ const groups={
   await p.setViewportSize({width:390,height:844});await open();await expect(p.locator('#waterSummary')).toContainText('200 ml');await p.locator('#quickWaterButton').press('Enter');await expectWater(400);
   const more=p.locator('#waterOpen');await more.press('Enter');await expect(more).toHaveAttribute('aria-expanded','true');await expect(p.locator('#waterPanel h3')).toBeFocused();
   await p.locator('#waterPanel [data-water="-200"]').press('Space');await expectWater(200);await p.locator('#waterPanel [data-water="250"]').press('Enter');await expectWater(450);
-  const form=p.locator('#waterCustom'),input=form.locator('input');await input.fill('330');await input.press('Enter');await expectWater(780);
+  const form=p.locator('#waterCustom'),input=form.locator('input'),status=form.locator('#waterCustomStatus');
+  // Synthetic quantities exercise input validation, not intake recommendations.
+  for(const valid of ['1','330','331']){await input.fill(valid);assert.equal(await input.evaluate(el=>el.validity.valid),true)}
+  const unchanged=await t.snapshot();
+  for(const invalid of ['','0','-1','1.5','9007199254740992']){
+   await input.fill(invalid);await input.press('Enter');await expect(status).toContainText('Ange en positiv hel mängd');await expect(input).toHaveAttribute('aria-invalid','true');await expect(input).toBeFocused();assert.deepEqual(await t.snapshot(),unchanged);
+  }
+  await p.screenshot({path:path.join(artifacts,'mobile-water-invalid.png'),fullPage:true});
+  await input.fill('330');await fault(t,key);await input.press('Enter');
+  await expect(status).toContainText('kunde inte sparas');await expect(input).toHaveValue('330');await expect(input).toBeFocused();assert.equal(await p.evaluate(()=>window.undoFault()),1);assert.deepEqual(await t.snapshot(),unchanged);
+  await p.screenshot({path:path.join(artifacts,'mobile-water-write-error.png'),fullPage:true});
+  await input.press('Enter');await expectWater(780);await expect(input).toHaveValue('');await expect(status).toHaveText('Mängden är sparad.');
   await p.locator('#waterClose').press('Enter');await expect(more).toBeFocused();await expect(p.locator('#waterPanel')).toBeHidden();await expect(more).toHaveAttribute('aria-expanded','false');
   const after=await t.flush();for(const k of Object.keys(before))if(k!==key)assert.equal(after[k],before[k]);assert.deepEqual(JSON.parse(after[key]),{...initial,[date]:780});
   await p.reload();await t.ready();await open();await expect(p.locator('#waterSummary')).toContainText('780 ml');await more.press('Enter');await expect(p.locator('#waterPanel h3')).toBeFocused();
   await p.screenshot({path:path.join(artifacts,'mobile-water-keyboard.png'),fullPage:true});
   await logout(p);const other='water-switch-'+randomUUID()+'@example.invalid';await create(other);await login(p,other);await open();await expect(p.locator('#waterSummary')).toContainText('0 ml');assert.deepEqual(JSON.parse(await t.raw(key)||'{}'),{});assert.deepEqual(JSON.parse((await row(t.id,t.access)).state[key]),{...initial,[date]:780});
-  passed('3H.4 optional water save, custom amount, correction, keyboard focus, sync, reload and account isolation');
+  passed('3H.4 optional water save, custom integer validation, invalid input, write failure with retry, correction, keyboard focus, sync, reload and account isolation');
  },
  async knowledgeEmpty(t){
   const {p}=t,view=p.locator('#everyday'),root=view.locator('#foodKnowledge');
