@@ -124,6 +124,7 @@ let serial=0;
 async function setup(group){
  const email='test-'+tag+'-'+(++serial)+'@example.invalid',id=await create(email),access=await token(email),seed=fixture();
  if(group==='knowledgeEmpty'){for(const k of Object.keys(seed))delete seed[k]}
+ if(group==='fullFoodJourney'){seed['malix-week-plan-v1']='[]';const s=JSON.parse(seed[kk]);s.extra={keep:true,version:17};seed[kk]=JSON.stringify(s)}
  if(group==='waterRegression'){const key=new Date().toLocaleDateString('sv-SE');seed['malix-water-v1']=JSON.stringify({[key]:200,'2024-01-02':350})}
  if(group==='knowledgeLegacy'){
   const reference={source:'livsmedelsverket',foodNumber:2189,sourceVersion:'2026-07-01',extra:'synthetic-preserve'};
@@ -212,6 +213,82 @@ async function manual(t,text){await t.p.locator('[data-simple-action=other]').cl
 async function saved(t){await submit(t).click();await t.ready()}
 async function sameStock(t,before){assert.equal(await t.raw(kk),before[kk]);assert.equal(await t.raw(ck),before[ck]);}
 const groups={
+ async fullFoodJourney(t){
+  const {p}=t,shopKey='malix-shopping-list-v1',favoriteKey='malix-recipe-favorites-v1',name='Syntetisk grönsakssoppa för sluttest';
+  await grant(t);await p.setViewportSize({width:390,height:844});await p.emulateMedia({reducedMotion:'reduce'});const before=await t.snapshot();
+  const menu=async()=>{await p.locator('#homeButton').click();await p.locator('#home [data-calm-open=foodHub]').click()};
+  const openStock=async()=>{await menu();await p.locator('#foodHub [data-calm-open=kitchenHub]').click();await p.locator('#kitchenHub [data-calm-open=smartKitchen]').click()};
+  const k=p.locator('#smartKitchen'),bank=p.locator('#recipeBank'),plan=p.locator('#weekPlan'),detail=p.locator('#recipeDetail');
+  await openStock();await k.locator('[data-plus-stock-form-toggle]').click();const sf=k.locator('#plusStockForm');await sf.locator('[name=item]').fill('Mjölk');await sf.locator('[name=kind]').selectOption('raw');await sf.locator('[name=place]').selectOption('Kyl');await sf.locator('[name=amount]').fill('500 ml');await sf.locator('button.primary').click();await t.ready();
+  const stockAdded=await t.read(kk),milk=stockAdded.stock.find(x=>x.item.toLowerCase()==='mjölk');assert.ok(milk);assert.equal(milk.amount,'500 ml');assert.deepEqual(stockAdded.extra,{keep:true,version:17});assert.deepEqual(stockAdded.stock.filter(x=>x.id!==milk.id),JSON.parse(before[kk]).stock);
+  await menu();await p.locator('#foodHub [data-calm-open=recipeBank]').click();await bank.locator('[data-user-new]').click();const rf=bank.locator('#userRecipeForm');await rf.locator('[name=name]').fill(name);await rf.locator('[name=ingredients]').fill('1 l mjölk');await rf.locator('[name=steps]').fill('Blanda ingredienserna.');await rf.locator('[name=servings]').fill('4');await rf.locator('button[type=submit]').click();await t.ready();
+  const recipe=(await t.read(rk)).find(x=>x.name===name);assert.ok(recipe);await bank.locator('[data-user-open="'+recipe.id+'"]').press('Enter');await expect(detail).toContainText(name);
+  await detail.getByRole('button',{name:'Spara som favorit',exact:true}).click();await t.ready();assert.ok((await t.read(favoriteKey)).some(x=>x.recipeId===recipe.id));assert.ok((await t.read(favoriteKey)).some(x=>x.recipeId==='stroganoff'));
+  await menu();await p.locator('#foodHub [data-calm-open=weekPlan]').click();await plan.locator('[data-week-add]').first().click();const pf=plan.locator('[data-week-form]');await pf.locator('[name=kind]').selectOption('recipe');await pf.locator('[name=recipeId]').selectOption(recipe.id);await pf.locator('[name=servings]').fill('4');await pf.locator('button[type=submit]').click();await t.ready();const planned=await t.read(pk);assert.equal(planned.length,1);assert.equal(planned[0].recipeId,recipe.id);
+  assert.deepEqual(await t.read(kk),stockAdded);await plan.locator('[data-week-calculate]').click();await expect(plan.locator('[data-week-preview]')).toContainText('500 ml');t.answers.push(true);await plan.locator('[data-week-transfer]').click();await t.ready();
+  let s=await t.read(kk),needs=s.shopping.filter(x=>x.item.toLowerCase()==='mjölk');assert.equal(needs.length,1);assert.equal(needs[0].requestedAmount,'500 ml');const need=needs[0];assert.deepEqual(s.stock,stockAdded.stock);
+  await plan.locator('[data-week-calculate]').click();t.answers.push(true);await plan.locator('[data-week-transfer]').click();await t.ready();assert.deepEqual(await t.read(kk),s);
+  await p.screenshot({path:path.join(artifacts,'3i-plan-and-needs.png'),fullPage:true});
+  await openStock();await k.locator('[data-kitchen-stock-panel] [data-kitchen-mode=shopping]').click();const buy=k.locator('[data-plus-shop-bought="'+need.id+'"]');t.answers.push('200 ml','Kyl');await buy.click();await t.ready();s=await t.read(kk);assert.equal(s.shopping.find(x=>x.id===need.id).requestedAmount,'300 ml');
+  const half=await t.snapshot();await fault(t,kk);t.answers.push('300 ml','Kyl');await buy.click();assert.equal(await p.evaluate(()=>window.undoFault()),1);assert.deepEqual(await t.snapshot(),half);
+  t.answers.push('300 ml','Kyl');await buy.click();await t.ready();s=await t.read(kk);assert.ok(!s.shopping.some(x=>x.id===need.id));const fullMilk=s.stock.find(x=>x.id===milk.id);assert.ok(fullMilk);assert.equal(await p.evaluate(amount=>window.malixParseStrictKitchenAmount(amount).base,fullMilk.amount),1000);
+  assert.equal(await t.raw(shopKey),before[shopKey]);assert.equal(await t.raw(mk),before[mk]);assert.equal(await t.raw(ck),before[ck]);
+  await menu();await p.locator('#foodHub [data-calm-open=weekPlan]').click();await plan.locator('[data-week-open="'+planned[0].id+'"]').click();await expect(detail.locator('[data-recipe-availability]')).toContainText('räcker');
+  // Invoke the existing meal chooser; test quantities are synthetic storage fixtures.
+  await p.evaluate(()=>sessionStorage.removeItem('malix-selected-meal-type'));t.answers.push('Lunch','2','Kyl',true);
+  await detail.locator('[data-recipe-cooked-actions] button.primary').click();await t.ready();await expect(p.locator('#foodToday')).toBeVisible();
+  const cooked=await t.read(ck),meals=await t.read(mk);s=await t.read(kk);assert.equal(cooked.length,1);assert.equal(cooked[0].recipeId,recipe.id);assert.equal(meals.length,JSON.parse(before[mk]).length+1);assert.equal(meals[0].operationId,cooked[0].operationId);assert.deepEqual(meals.slice(1),JSON.parse(before[mk]));assert.ok(!s.stock.some(x=>x.id===milk.id));
+  const rest=s.stock.find(x=>x.cookedOperationId===cooked[0].operationId);assert.ok(rest);assert.equal(rest.kind,'leftover');assert.equal(rest.amount,'2 portion');assert.equal(rest.recipeId,recipe.id);
+  // A stale duplicate activation from the just-completed recipe must not debit
+  // stock again. Explicitly supply the same meal, then expect the duplicate guard.
+  const cookedSnapshot=await t.snapshot();t.answers.push('Lunch');await p.evaluate(()=>document.querySelector('#recipeDetail [data-recipe-cooked-actions] button.primary').click());await t.ready();assert.deepEqual(await t.snapshot(),cookedSnapshot);
+  await openStock();await k.locator('[data-kitchen-filter=ready]').press('Enter');await expect(k.locator('#plusStockList')).toContainText(name);await p.screenshot({path:path.join(artifacts,'3i-cooked-leftovers.png'),fullPage:true});
+  await openActualMeal(t,'Middag');await search(t).fill(name);t.answers.push('1 portion');await p.locator('[data-kitchen-stock-id="'+rest.id+'"]').click();await saved(t);
+  s=await t.read(kk);assert.equal(s.stock.find(x=>x.id===rest.id).amount,'1 portion');assert.equal((await t.read(ck)).length,1);assert.equal((await t.read(mk)).length,JSON.parse(before[mk]).length+2);
+  assert.ok(!s.shopping.some(x=>x.item===name));assert.deepEqual(s.extra,{keep:true,version:17});assert.deepEqual(s.stock.filter(x=>x.id!==rest.id),JSON.parse(before[kk]).stock);
+  const today=await p.evaluate(()=>window.malixLocalDateKey());await history(t,today);await expect(p.locator('#calendarDayDetail')).toContainText(name);await fill(t,'liked','Syntetisk reflektion efter matstunden');await saveRef(t);await expect(form(t).locator('[name=liked]')).toHaveValue('Syntetisk reflektion efter matstunden');const dayState=await t.read(dk);assert.deepEqual(dayState[otherDay],JSON.parse(before[dk])[otherDay]);
+  await p.screenshot({path:path.join(artifacts,'3i-history-and-reflection.png'),fullPage:true});assert.equal(await t.raw(tk),before[tk]);assert.equal(await t.raw(oldk),before[oldk]);assert.equal(await t.raw(shopKey),before[shopKey]);assert.deepEqual(await t.read(pk),planned);
+  const final=await t.flush(),second=await context(),q=await second.newPage();try{await login(q,t.email);for(const [key,value] of Object.entries(final))assert.equal(await q.evaluate(key=>localStorage.getItem(key),key),value,key);
+   await q.locator('#homeButton').click();await q.locator('#home [data-calm-open=foodHub]').click();await q.locator('#foodHub [data-calm-open=foodHelpHub]').click();await q.locator('[data-book=favorites]').click();await expect(q.locator('.book-results')).toContainText(name);await q.locator('#homeButton').click();await q.locator('#home [data-calm-open=foodHub]').click();await q.locator('#foodHub [data-calm-open=kitchenHub]').click();await q.locator('#kitchenHub [data-calm-open=smartKitchen]').click();await expect(q.locator('#plusStockList')).toContainText(name);
+   await q.screenshot({path:path.join(artifacts,'3i-second-browser.png'),fullPage:true});
+  }finally{await second.close()}
+  passed('3I full PLUS journey: stock, own recipe/favorite, plan, idempotent need, partial purchase with failed write/retry, cooking, duplicate guard, leftovers, old history and reflection, second browser, preserved unknown fields');
+ },
+ async readableLongText(t){
+  const {p}=t,before=await t.snapshot();await p.emulateMedia({reducedMotion:'reduce'});
+  const menu=async()=>{await p.locator('#homeButton').click();await p.locator('#home [data-calm-open=foodHub]').click()};
+  const verify=async(selector,tag)=>{
+   const findings=await p.locator(selector).evaluateAll(nodes=>{
+    const issues=[],oversize=[];
+    for(const node of nodes){
+     if(!node.getClientRects().length||node.closest('[hidden]'))continue;
+     const box=node.getBoundingClientRect(),style=getComputedStyle(node),width=box.width-parseFloat(style.paddingLeft||0)-parseFloat(style.paddingRight||0)-parseFloat(style.borderLeftWidth||0)-parseFloat(style.borderRightWidth||0);
+     if(width<=0)continue;
+     const walker=document.createTreeWalker(node,NodeFilter.SHOW_TEXT);
+     for(let text;(text=walker.nextNode());){
+      if(!text.parentElement?.getClientRects().length)continue;
+      for(const match of text.data.matchAll(/\p{L}[\p{L}\p{M}]*/gu)){
+       const range=document.createRange();range.setStart(text,match.index);range.setEnd(text,match.index+match[0].length);
+       const rects=Array.from(range.getClientRects()).filter(x=>x.width>0&&x.height>0);
+       if(rects.some(x=>x.left<box.left-1||x.right>box.right+1||x.left<0||x.right>innerWidth+1))issues.push({word:match[0],issue:'clipped'});
+       if(rects.length>1){const total=rects.reduce((sum,x)=>sum+x.width,0);if(total<=width-2)issues.push({word:match[0],issue:'avoidable split',width,total});else oversize.push(match[0])}
+      }
+     }
+    }
+    return {issues,oversize:[...new Set(oversize)]};
+   });
+   assert.deepEqual(findings.issues,[],tag+' unnecessary word breaks/clipping');assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),tag+' page overflow');
+   console.log('READABILITY '+tag+' unavoidable oversize words: '+JSON.stringify(findings.oversize));await p.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));await p.screenshot({path:path.join(artifacts,'3i-'+tag+'.png'),fullPage:true});
+  };
+  for(const [tag,width] of [['200pct-640',640],['200pct-320',320]]){
+   await p.setViewportSize({width,height:900});await p.evaluate(()=>document.documentElement.style.fontSize='200%');
+   await menu();await p.locator('#foodHub [data-calm-open=foodHelpHub]').click();await p.locator('#foodHelpHub [data-book=dinner]').click();await verify('#foodHelpHub .book-page :is(h3,p),#foodHelpHub .book-results .recipe-card h3',tag+'-inspiration');
+   await menu();await p.locator('#foodHub [data-calm-open=recipeBank]').click();await p.locator('#recipeSearch').fill('stroganoff');await expect(p.locator('#recipeBankResults [data-inspiration-recipe]').first()).toBeVisible();await verify('#recipeBankResults .recipe-card :is(h3,p)',tag+'-recipe-bank');
+   await p.locator('#recipeBankResults [data-inspiration-recipe]').first().click();await verify('#recipeDetail :is(h2,h3,p,li)',tag+'-recipe-detail');
+   await menu();await p.locator('#foodHub [data-calm-open=everyday]').click();await p.locator('[data-knowledge-topic=vitamins]').click();const lesson=p.locator('#everyday .knowledge-page details').first();await lesson.locator('summary').click();await verify('#everyday .knowledge-page :is(h3,h4,p,li,summary)',tag+'-knowledge');
+  }
+  assert.deepEqual(await t.snapshot(),before);passed('3I long help texts and recipe names at 200% including 320px: no avoidable split or clipping, unavoidable oversized words reported, no writes');
+ },
  async readableMenus(t){
   const {p}=t,before=await t.snapshot();await p.emulateMedia({reducedMotion:'reduce'});
   const wholeWords=async(selector,tag)=>{

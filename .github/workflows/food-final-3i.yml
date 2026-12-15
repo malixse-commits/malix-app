@@ -1,0 +1,111 @@
+name: Food 3I complete regression
+on:
+  push:
+    branches: [food-kitchen-review]
+    paths:
+      - '.github/workflows/food-final-3i.yml'
+      - 'tests/browser/**'
+      - 'tests/cloud-sync-2k1.cjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: malix-food-final-3i-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  browser:
+    if: github.event.repository.private == false && github.ref == 'refs/heads/food-kitchen-review'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [safety, stock-recipe, inspiration-plan, history-home, historical-audit]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Record tested revision
+        run: git rev-parse HEAD
+      - name: Check modified module syntax
+        run: for f in water-tracker.js nutrition-summary.js nutrition-plus.js recipe-nutrition-v1.js finder-v2.js food-history.js diary-history.js my-day-summary.js smart-week-plan.js recipe-bank.js nutrition-details.js app.js diary.js smart-kitchen.js calm-navigation.js user-recipes.js food-day-lock.js meal-stock-bridge.js kitchen-item-cleanup.js my-day-summary.js cloud-sync.js meal-log-polish.js rescue-plus.js; do node --check "$f"; done
+      - name: Install test dependencies
+        run: |
+          node --version
+          docker --version
+          npm install --prefix "$RUNNER_TEMP/malix-tools" --no-audit --no-fund --save-exact supabase@2.122.0 @playwright/test@1.56.1
+          echo "$RUNNER_TEMP/malix-tools/node_modules/.bin" >> "$GITHUB_PATH"
+          echo "MALIX_TEST_TOOLS=$RUNNER_TEMP/malix-tools" >> "$GITHUB_ENV"
+      - name: Prepare local Supabase with repository schema
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/malix-local-db"
+          cd "$RUNNER_TEMP/malix-local-db"
+          supabase --version
+          supabase init --help
+          supabase init
+          supabase migration new --help
+          supabase migration new malix_test_baseline
+          cp "$GITHUB_WORKSPACE/supabase-schema.sql" supabase/migrations/*_malix_test_baseline.sql
+          supabase start --help
+          supabase start
+          supabase status --help
+          supabase status -o env > "$RUNNER_TEMP/malix-local.env"
+          # This file contains local-only credentials, never print or upload it.
+          chmod 600 "$RUNNER_TEMP/malix-local.env"
+      - name: Install Chromium and fetch app SDK
+        run: |
+          playwright install --with-deps chromium
+          curl --fail --silent --show-error --location --max-time 60 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2' -o "$RUNNER_TEMP/malix-supabase.js"
+      - name: Previous regression suites (individual results)
+        env:
+          TZ: Europe/Stockholm
+          MALIX_SCREENSHOTS: ${{ runner.temp }}/malix-screenshots
+          SUITE: ${{ matrix.suite }}
+        run: |
+          set -euo pipefail
+          set -a
+          source "$RUNNER_TEMP/malix-local.env"
+          set +a
+          export MALIX_TEST_SDK="$RUNNER_TEMP/malix-supabase.js"
+          export NODE_PATH="$MALIX_TEST_TOOLS/node_modules"
+          mkdir -p "$RUNNER_TEMP/malix-suite-logs"
+          case "$SUITE" in
+            safety) files="tests/cloud-sync-2k1.cjs tests/browser/isolated.cjs tests/browser/food-safety-3a1.cjs tests/browser/food-safety-3a2.cjs tests/browser/food-safety-3a2a.cjs tests/browser/food-safety-3a2b.cjs tests/browser/food-safety-3a2c.cjs tests/browser/food-transaction-3a3.cjs tests/browser/food-transaction-3a3a.cjs tests/browser/food-transaction-3a3a-concurrency.cjs tests/browser/food-transaction-3a3a-remaining.cjs";;
+            stock-recipe) files="tests/browser/food-identity-3b.cjs tests/browser/food-identity-3b-labels.cjs tests/browser/food-stock-3c.cjs tests/browser/food-stock-3c-form.cjs tests/browser/food-recipe-3d.cjs tests/browser/food-recipe-3d1.cjs tests/browser/food-recipe-3d2.cjs";;
+            inspiration-plan) files="tests/browser/food-inspiration-3e.cjs tests/browser/food-inspiration-3e1.cjs tests/browser/food-inspiration-3e2.cjs tests/browser/food-inspiration-3e2-source.cjs tests/browser/food-plan-3f.cjs tests/browser/food-plan-3f1.cjs tests/browser/food-plan-3f1-catalog.cjs";;
+            history-home) files="tests/browser/food-history-3g.cjs tests/browser/food-history-3g-correction.cjs tests/browser/history-2l1.cjs tests/browser/history-2l2.cjs tests/browser/history-2l2a.cjs tests/browser/history-2l3.cjs tests/browser/history-snapshot-2l3.cjs tests/browser/accessibility-2l4.cjs tests/browser/accessibility-2l4a.cjs tests/browser/integration-2l5.cjs";;
+            historical-audit) files="tests/browser/food-cycle-audit.cjs";;
+            *) exit 2;;
+          esac
+          failed=0
+          for file in $files; do
+            echo "SUITE START $file"
+            if timeout 240s node "$file" 2>&1 | tee "$RUNNER_TEMP/malix-suite-logs/$(basename "$file").log"; then
+              echo "SUITE PASS $file"
+            else
+              echo "SUITE FAIL $file"
+              failed=1
+            fi
+          done
+          exit "$failed"
+      - name: Upload regression logs and synthetic screenshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: food-3i-${{ matrix.suite }}
+          path: |
+            ${{ runner.temp }}/malix-suite-logs/*.log
+            ${{ runner.temp }}/malix-screenshots/*.png
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Stop temporary local database
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/malix-local-db/supabase/config.toml" ] && command -v supabase >/dev/null; then
+            cd "$RUNNER_TEMP/malix-local-db"
+            supabase stop --help
+            supabase stop --no-backup
+          fi
+          rm -f "$RUNNER_TEMP/malix-local.env" "$RUNNER_TEMP/malix-supabase.js"

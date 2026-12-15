@@ -196,3 +196,24 @@ body:has(main > :is(#foodHub,#foodToday,#foodHelpHub,#foodLog,#kitchenHub,#freeS
 #foodLog #simpleMealFlow .meal-choice-grid button{
   word-break:normal;overflow-wrap:normal;hyphens:none;white-space:normal;
 }
+
+/* 3I: give longer help text and recipe titles a full-width reading surface
+   when enlarged. Keep ordinary word boundaries; emergency wrapping is only
+   for a word that cannot fit even on its own line. No reduced text size. */
+:is(#foodHelpHub,#recipeBank,#recipe,#finder,#everyday,#weekPlan,#foodLog,#foodToday,#smartKitchen,#ingredient,#lowEnergy,#leftovers) :is(h2,h3,h4,p,li,.note,.subtitle,.recipe-card small,.knowledge-card strong,.knowledge-card small){
+  word-break:normal;overflow-wrap:break-word;hyphens:auto;
+}
+:is(#recipeBank,#finder,#weekPlan,#ingredient,#lowEnergy,#leftovers) .recipe-grid,
+#foodHelpHub :is(.book-grid,.book-results){
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,max(13rem,calc((100% - 36px)/3))),1fr));
+}
+@media(max-width:760px){
+ :is(#recipeBank,#finder,#weekPlan,#ingredient,#lowEnergy,#leftovers) .recipe-grid,#foodHelpHub .book-results{grid-template-columns:minmax(0,1fr)}
+ #foodHelpHub .book-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr))}
+}
+@media(max-width:355px){
+ :is(#recipeBank,#recipe,#foodHelpHub,#everyday,#finder,#weekPlan,#foodLog) :is(.panel,.recipe-card,.recipe-detail){padding-inline:10px}
+ #everyday .knowledge-card{grid-template-columns:minmax(0,1fr)}
+ #everyday .knowledge-art{grid-row:auto}
+ #everyday .knowledge-card small{grid-column:auto}
+}
