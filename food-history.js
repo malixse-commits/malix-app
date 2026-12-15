@@ -44,10 +44,10 @@
     if(!grid)return;
     syncDraftOwner();
     if(!ready()){grid.replaceChildren();detail.textContent='Historiken visas när kontot är redo.';appreciated.replaceChildren();reflectionHost.replaceChildren();controls.querySelector('[data-undated]').hidden=true;controls.querySelector('[data-undated] div').replaceChildren();return}
-    try{const st=state();controls.querySelector('[data-history-date]').value=selected;
+    try{const st=state();controls.querySelector('[data-history-date]').value=selected;controls.querySelectorAll('[data-history-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.historyMode===mode)));
       const days=mode==='week'?Array.from({length:7},(_,i)=>shift(monday(cursor),i)):Array.from({length:new Date(new Date(cursor+'T12:00:00').getFullYear(),new Date(cursor+'T12:00:00').getMonth()+1,0).getDate()},(_,i)=>cursor.slice(0,7)+'-'+String(i+1).padStart(2,'0'));
       title.textContent=mode==='week'?label(days[0])+' – '+label(days[6]):new Date(cursor+'T12:00:00').toLocaleDateString('sv-SE',{month:'long',year:'numeric'});
-      grid.replaceChildren();for(const k of days){const b=document.createElement('button');b.type='button';b.className='calendar-day';b.dataset.foodDay=k;b.setAttribute('aria-pressed',String(k===selected));b.setAttribute('aria-label',label(k));b.textContent=new Date(k+'T12:00:00').toLocaleDateString('sv-SE',{weekday:'short',day:'numeric'});b.onclick=()=>choose(k);grid.append(b)}
+      grid.replaceChildren();for(const k of days){const b=document.createElement('button');b.type='button';b.className='calendar-day';b.dataset.foodDay=k;b.setAttribute('aria-pressed',String(k===selected));b.setAttribute('aria-label',label(k));b.textContent=new Date(k+'T12:00:00').toLocaleDateString('sv-SE',{weekday:'short',day:'numeric'});b.onclick=()=>{choose(k);Array.from(grid.querySelectorAll('[data-food-day]')).find(node=>node.dataset.foodDay===k)?.focus()};grid.append(b)}
       detail.innerHTML='<h4>'+esc(label(selected))+'</h4>';let any=false;st.meals.forEach((m,i)=>{if(mealKey(m)===selected){any=true;detail.append(mealCard(m,i,st.token,selected))}});if(!any)detail.insertAdjacentHTML('beforeend','<p>Här finns inga sparade måltider för dagen.</p>');
       renderReflection(st);
       const liked=st.meals.map((m,i)=>({m,i,k:mealKey(m)})).filter(x=>x.m.taste==='😋 Väldigt gott').sort((a,b)=>String(b.k||'').localeCompare(String(a.k||''))||b.i-a.i);
@@ -73,7 +73,7 @@
     choose(k);
     // Explicit history navigation opens every enclosing disclosure, not inner optional sections.
     for(let node=detail?.parentElement;node;node=node.parentElement){if(node.tagName==='DETAILS')node.open=true}
-    detail?.scrollIntoView({block:'start'});
+    const heading=detail?.querySelector('h4');if(heading){heading.tabIndex=-1;heading.focus({preventScroll:true})}detail?.scrollIntoView({block:'start',behavior:'instant'});
   };
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
 })();

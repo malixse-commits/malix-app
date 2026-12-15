@@ -212,6 +212,49 @@ async function manual(t,text){await t.p.locator('[data-simple-action=other]').cl
 async function saved(t){await submit(t).click();await t.ready()}
 async function sameStock(t,before){assert.equal(await t.raw(kk),before[kk]);assert.equal(await t.raw(ck),before[ck]);}
 const groups={
+ async navigationReturn(t){
+  const {p}=t,bank=p.locator('#recipeBank'),book=p.locator('#foodHelpHub'),detail=p.locator('#recipe'),before=await t.snapshot();
+  await p.setViewportSize({width:390,height:844});await p.emulateMedia({reducedMotion:'reduce'});
+  const menu=async()=>{await p.locator('#homeButton').click();await p.locator('#home [data-calm-open=foodHub]').click()};
+  await menu();await p.locator('#foodHub [data-calm-open=recipeBank]').click();await bank.locator('#recipeSearch').fill('stroganoff');
+  const recipe=bank.locator('[data-inspiration-recipe]').first();await expect(recipe).toBeVisible();const recipeId=await recipe.getAttribute('data-inspiration-recipe'),cards=await bank.locator('#recipeBankResults').innerText();
+  await recipe.press('Enter');await expect(detail).toBeVisible();await expect(detail.locator('h2')).toBeFocused();await expect(detail.locator('.back')).toHaveText('← Receptbanken');
+  await detail.locator('.back').press('Enter');await expect(bank).toBeVisible();await expect(bank.locator('#recipeSearch')).toHaveValue('stroganoff');assert.equal(await bank.locator('#recipeBankResults').innerText(),cards);await expect(bank.locator('[data-inspiration-recipe="'+recipeId+'"]')).toBeFocused();
+  await bank.locator('.back').press('Enter');await expect(p.locator('#foodHub')).toBeVisible();await expect(p.locator('#foodHub [data-calm-open=recipeBank]')).toBeFocused();
+  await p.locator('#foodHub [data-calm-open=foodHelpHub]').click();await book.locator('[data-book=dinner]').press('Enter');const more=book.locator('[data-more]');if(await more.isVisible())await more.press('Enter');
+  const results=book.locator('.book-results'),first=results.locator('[data-finder-open]').first();await expect(first).toBeVisible();const id=await first.getAttribute('data-finder-open'),old=await results.innerText();await first.press('Enter');
+  await expect(detail.locator('.back')).toHaveText('← Inspiration');await detail.locator('.back').press('Enter');await expect(book.locator('.book-page')).toBeVisible();assert.equal(await results.innerText(),old);await expect(results.locator('[data-finder-open="'+id+'"]')).toBeFocused();
+  await p.screenshot({path:path.join(artifacts,'mobile-3h5-inspiration-return.png'),fullPage:true});assert.deepEqual(await t.snapshot(),before);
+  await grant(t);await menu();await p.locator('#foodHub [data-calm-open=kitchenHub]').click();await p.locator('#kitchenHub [data-calm-open=smartKitchen]').click();
+  const k=p.locator('#smartKitchen'),filter=k.locator('[data-kitchen-filter="Kyl"]'),link=k.locator('[data-kitchen-inspiration=home]');await filter.press('Enter');await expect(filter).toHaveAttribute('aria-pressed','true');await link.press('Enter');await book.locator('[data-choose]').press('Enter');await expect(filter).toHaveAttribute('aria-pressed','true');await expect(link).toBeFocused();
+  assert.deepEqual(await t.snapshot(),before);passed('3H.5 recipe origin, filtered recipe bank, inspiration page, kitchen filter, back and focus without writes');
+ },
+ async foodAccessibility(t){
+  const {p}=t;await grant(t);const before=await t.snapshot();await p.emulateMedia({reducedMotion:'reduce'});
+  await p.evaluate(()=>{window.foodMotion=[];const st=window.scrollTo,si=Element.prototype.scrollIntoView;window.scrollTo=function(opts,...a){if(opts&&typeof opts==='object')window.foodMotion.push(opts.behavior);return st.call(this,opts,...a)};Element.prototype.scrollIntoView=function(opts,...a){if(opts&&typeof opts==='object')window.foodMotion.push(opts.behavior);return si.call(this,opts,...a)}});
+  const menu=async()=>{await p.locator('#homeButton').click();await p.locator('#home [data-calm-open=foodHub]').click()};
+  const check=async(id,tag)=>{const view=p.locator('#'+id);await expect(view).toBeVisible();await p.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));
+   const metrics=await view.evaluate(el=>({page:document.documentElement.scrollWidth,width:innerWidth,header:getComputedStyle(document.querySelector('.app-header')).position,root:getComputedStyle(document.documentElement).fontSize,heading:!!el.querySelector('h2')}));
+   assert.ok(metrics.page<=metrics.width+1,tag+' overflow '+JSON.stringify(metrics));assert.equal(metrics.header,'static');assert.ok(metrics.heading);await p.screenshot({path:path.join(artifacts,tag+'-'+id+'.png'),fullPage:true});
+  };
+  for(const [tag,width,size] of [['320',320,'100%'],['200pct',640,'200%']]){
+   await p.setViewportSize({width,height:900});await p.evaluate(size=>document.documentElement.style.fontSize=size,size);
+   await menu();await check('foodHub',tag);
+   await p.locator('#foodHub [data-calm-open=foodToday]').press('Enter');await check('foodToday',tag);await expect(p.locator('#foodToday h2').first()).toBeFocused();
+   await p.locator('#foodToday [data-calm-open=foodLog]').press('Enter');await p.locator('[data-simple-meal=Lunch]').press('Enter');await check('foodLog',tag);await expect(p.getByRole('button',{name:'Föregående period i matkalendern',exact:true})).toBeAttached();
+   await menu();await p.locator('#foodHub [data-calm-open=foodHelpHub]').press('Enter');await check('foodHelpHub',tag);
+   await menu();await p.locator('#foodHub [data-calm-open=kitchenHub]').press('Enter');await check('kitchenHub',tag);await p.locator('#kitchenHub [data-calm-open=smartKitchen]').press('Enter');await check('smartKitchen',tag);
+   await menu();await p.locator('#foodHub [data-calm-open=freeShoppingList]').press('Enter');await check('freeShoppingList',tag);await expect(p.getByRole('button',{name:'Ta bort Bevara',exact:true})).toBeVisible();
+   await menu();await p.locator('#foodHub [data-calm-open=recipeBank]').press('Enter');await p.locator('#recipeSearch').fill('stroganoff');await check('recipeBank',tag);const button=p.locator('#recipeBankResults [data-inspiration-recipe]').first();await expect(button).toHaveAccessibleName(/Öppna recept:/);await button.press('Enter');await check('recipe',tag);
+   await menu();await p.locator('#foodHub [data-calm-open=weekPlan]').press('Enter');await check('weekPlan',tag);
+   await menu();await p.locator('#foodHub [data-calm-open=everyday]').press('Enter');await check('everyday',tag);await p.locator('#everyday [data-knowledge-topic=vitamins]').press('Enter');await expect(p.locator('#everyday .knowledge-page h3')).toBeFocused();
+   const back=p.locator('#everyday [data-knowledge-back]');await back.press('Enter');await expect(p.locator('#everyday [data-knowledge-topic=vitamins]')).toBeFocused();
+   await p.keyboard.press('Tab');const focus=await p.evaluate(()=>{const e=document.activeElement,s=getComputedStyle(e);return {visible:e.matches(':focus-visible'),outline:s.outlineStyle,width:s.outlineWidth}});assert.ok(focus.visible&&focus.outline!=='none'&&parseFloat(focus.width)>=2,JSON.stringify(focus));
+  }
+  // Home is outside the scoped food views; explicit reduced-motion scroll still applies.
+  assert.ok((await p.evaluate(()=>window.foodMotion)).every(v=>v!=='smooth'));
+  assert.deepEqual(await t.snapshot(),before);passed('3H.5 food views at 320px and 200% root text, named controls, visible keyboard focus, non-overlapping header and reduced motion');
+ },
  async waterRegression(t){
   const {p}=t,key='malix-water-v1',before=await t.snapshot(),date=new Date().toLocaleDateString('sv-SE'),initial=JSON.parse(before[key]);
   const open=async()=>{await p.locator('#homeButton').click();await p.locator('#home [data-calm-open=foodHub]').click();await p.locator('#foodHub [data-calm-open=foodToday]').click();const host=p.locator('#waterHost');await expect(host).toBeVisible();if(!await host.evaluate(el=>el.open))await host.locator('summary').press('Enter')};

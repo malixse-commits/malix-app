@@ -83,7 +83,7 @@
     root.querySelector('[data-user-cooked]')?.addEventListener('click',()=>window.markRecipeCooked?.(recipe.id));
     root.querySelector('[data-user-edit]')?.addEventListener('click',()=>{if(!store.current(viewToken)){store.report(Error('Receptet har ändrats.'));return}openEditor(recipe.id)});
     root.querySelector('[data-user-delete]')?.addEventListener('click',()=>{if(window.confirm(`Radera receptet "${recipe.name}"?`)){try{removeRecipe(recipe.id,viewToken);showBank()}catch(e){store.report(e)}}});
-    document.querySelectorAll('main > .view').forEach(v=>v.classList.toggle('active-view',v.id==='recipe'));window.scrollTo({top:0,behavior:'smooth'});return true;
+    document.querySelectorAll('main > .view').forEach(v=>v.classList.toggle('active-view',v.id==='recipe'));window.scrollTo({top:0,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});return true;
   }
   function ensureUi(){
     const bank=document.querySelector('#recipeBank');if(!bank||bank.querySelector('[data-user-recipes-section]'))return;
@@ -98,7 +98,7 @@
   function renderList(){
     const root=document.querySelector('#userRecipeResults');if(!root)return;
     if(!ready()){root.textContent='Dina recept visas när kontot är redo.';return}
-    let rows;try{rows=read()}catch(e){root.textContent=e.message;return}root.innerHTML=rows.length?rows.map(r=>`<article class="recipe-card"><small>Mitt recept</small><h3>${esc(r.name)}</h3><p>${esc((r.tags||[]).join(' · '))}</p><button type="button" class="primary" data-user-open="${esc(r.id)}">Öppna recept</button></article>`).join(''):'<p class="note">Du har inga egna recept ännu.</p>';
+    let rows;try{rows=read()}catch(e){root.textContent=e.message;return}root.innerHTML=rows.length?rows.map(r=>`<article class="recipe-card"><small>Mitt recept</small><h3>${esc(r.name)}</h3><p>${esc((r.tags||[]).join(' · '))}</p><button type="button" class="primary" data-user-open="${esc(r.id)}" aria-label="Öppna eget recept: ${esc(r.name)}">Öppna recept</button></article>`).join(''):'<p class="note">Du har inga egna recept ännu.</p>';
     const token=store.token(rows);root.querySelectorAll('[data-user-open]').forEach(b=>b.addEventListener('click',()=>{if(!ready()||!store.current(token)){renderList();return}window.openRecipe?.(b.dataset.userOpen)}));
   }
   function openEditor(id=null){
@@ -107,9 +107,9 @@
     root.hidden=false;root.innerHTML=`<form id="userRecipeForm" class="record-form"><h3>${recipe?'Redigera recept':'Lägg till eget recept'}</h3><label>Namn<input name="name" required value="${esc(recipe?.name||'')}"></label><label>Portioner<input name="servings" type="number" min="0.1" step="0.1" value="${esc(recipe?.servings??'')}"></label><label>Kategori / taggar<input name="tags" placeholder="t.ex. middag, soppa" value="${esc((recipe?.tags||[]).join(', '))}"></label><label>Ingredienser – en per rad<textarea name="ingredients" rows="7" required>${esc((recipe?.ingredients||[]).map(i=>i?.rawText||'').join('\n'))}</textarea></label><label>Tillagningssteg – ett per rad<textarea name="steps" rows="7" required>${esc((recipe?.steps||[]).join('\n'))}</textarea></label><div class="chips"><button class="primary" type="submit">Spara recept</button><button class="secondary" type="button" data-user-cancel>Avbryt</button></div><p class="status" data-user-status></p></form>`;
     const form=root.querySelector('#userRecipeForm');form.addEventListener('submit',e=>{e.preventDefault();const values=Object.fromEntries(new FormData(form).entries()),status=form.querySelector('[data-user-status]');let result;try{result=saveRecipe(values,recipe?.id||null,editorToken)}catch(e){store.report(e,status);return}if(!result.saved){const first=result.validation?.errors?.[0]?.message||'Receptet kunde inte valideras.';status.textContent=first;return}root.hidden=true;root.innerHTML='';renderList()});
     root.querySelector('[data-user-cancel]')?.addEventListener('click',()=>{root.hidden=true;root.innerHTML=''});
-    root.scrollIntoView({behavior:'smooth',block:'start'});
+    root.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'start'});
   }
-  function showBank(){document.querySelectorAll('main > .view').forEach(v=>v.classList.toggle('active-view',v.id==='recipeBank'));ensureUi();renderList();window.scrollTo({top:0,behavior:'smooth'})}
+  function showBank(){document.querySelectorAll('main > .view').forEach(v=>v.classList.toggle('active-view',v.id==='recipeBank'));ensureUi();renderList();window.scrollTo({top:0,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})}
   const previousOpen=window.openRecipe;
   window.openRecipe=function(id,...args){let recipe;try{recipe=getById(id)}catch(e){store.report(e);return}if(recipe)return renderRecipe(recipe);return typeof previousOpen==='function'?previousOpen.call(this,id,...args):undefined};
   window.MalixUserRecipes=Object.freeze({key:KEY,list:()=>{try{return read().map(r=>({...r}))}catch{return []}},getById,save:saveRecipe,remove:removeRecipe,updateIngredientNutrition,renderList,openEditor});

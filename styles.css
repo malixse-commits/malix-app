@@ -170,3 +170,21 @@
 
 /* 3H.4 knowledge: fixed illustrations, no remote assets or personal scores. */
 .knowledge-cover{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:16px 0}.knowledge-cover[hidden],.knowledge-page[hidden]{display:none}.knowledge-card{font:inherit;text-align:left;background:#fffdf7;border:1px solid #d5dad6;color:#28332d;border-radius:20px;padding:12px;display:grid;gap:8px;min-width:0;cursor:pointer}.knowledge-art{font-size:2.7rem;display:grid;place-items:center;min-height:84px;border-radius:14px}.knowledge-card strong{font-size:1.08rem;overflow-wrap:anywhere}.knowledge-card small{color:#4b5a4f;font-size:.95rem}.knowledge-page{margin:16px 0}.knowledge-page h3{margin-top:16px;scroll-margin-top:6rem}.knowledge-lessons{display:grid;gap:12px}.knowledge-lessons p{margin-bottom:10px}.knowledge-lessons summary{cursor:pointer;min-height:44px;padding:10px 0}.knowledge-card:focus-visible,#everyday :is(button,summary,a):focus-visible{outline:3px solid #254b35;outline-offset:3px}#everyday a{overflow-wrap:anywhere}@media(max-width:480px){.knowledge-cover{grid-template-columns:1fr}.knowledge-card{grid-template-columns:80px minmax(0,1fr);align-items:center}.knowledge-art{grid-row:span 2;min-height:68px}.knowledge-card small{grid-column:2}.knowledge-card strong{align-self:end}}
+
+/* 3H.5: scope to the food area. Header remains in normal flow so it cannot cover
+   focused controls or headings, even with text enlargement. */
+body:has(main > :is(#foodHub,#foodToday,#foodHelpHub,#foodLog,#kitchenHub,#freeShoppingList,#smartKitchen,#recipeBank,#recipe,#weekPlan,#finder,#everyday,#leftovers,#ingredient,#lowEnergy,#foodPlanRecipeHub,#dailyOverview).active-view) .app-header{position:static;align-items:flex-start;gap:12px}
+body:has(main > :is(#foodHub,#foodToday,#foodHelpHub,#foodLog,#kitchenHub,#freeShoppingList,#smartKitchen,#recipeBank,#recipe,#weekPlan,#finder,#everyday,#leftovers,#ingredient,#lowEnergy,#foodPlanRecipeHub,#dailyOverview).active-view) .app-header > div{min-width:0;overflow-wrap:anywhere}
+:is(#foodHub,#foodToday,#foodHelpHub,#foodLog,#kitchenHub,#freeShoppingList,#smartKitchen,#recipeBank,#recipe,#weekPlan,#finder,#everyday,#leftovers,#ingredient,#lowEnergy,#foodPlanRecipeHub,#dailyOverview){min-width:0;overflow-wrap:anywhere}
+:is(#foodHub,#foodToday,#foodHelpHub,#foodLog,#kitchenHub,#freeShoppingList,#smartKitchen,#recipeBank,#recipe,#weekPlan,#finder,#everyday,#leftovers,#ingredient,#lowEnergy,#foodPlanRecipeHub,#dailyOverview) :is(button,input,textarea,select,summary,a,[tabindex]):focus-visible{outline:3px solid #254b35;outline-offset:3px;scroll-margin-block:1rem}
+:is(#foodHub,#foodToday,#foodHelpHub,#foodLog,#kitchenHub,#freeShoppingList,#smartKitchen,#recipeBank,#recipe,#weekPlan,#finder,#everyday,#leftovers,#ingredient,#lowEnergy,#foodPlanRecipeHub,#dailyOverview) :is(h2,h3,h4,form,section,article,.book-results){scroll-margin-top:1rem;min-width:0}
+:is(#foodHub,#foodToday,#foodHelpHub,#foodLog,#kitchenHub,#freeShoppingList,#smartKitchen,#recipeBank,#recipe,#weekPlan,#finder,#everyday,#leftovers,#ingredient,#lowEnergy,#foodPlanRecipeHub,#dailyOverview) :is(input,textarea,select,button){min-width:0;max-width:100%;font-size:inherit;overflow-wrap:anywhere}
+#foodLog #calendarGrid{grid-template-columns:repeat(auto-fit,minmax(min(100%,3.4rem),1fr))}
+#foodLog #calendarGrid button{min-height:44px;white-space:normal;overflow-wrap:anywhere}
+#foodLog [data-history-mode][aria-pressed=true]{border:2px solid #45624f;background:#e4ecdf}
+#freeShoppingList #freeShoppingItems label{flex:1 1 10rem!important;overflow-wrap:anywhere}
+@media(min-width:481px){#everyday .knowledge-cover{grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr))}}
+@media(prefers-reduced-motion:reduce){
+ body:has(main > :is(#foodHub,#foodToday,#foodHelpHub,#foodLog,#kitchenHub,#freeShoppingList,#smartKitchen,#recipeBank,#recipe,#weekPlan,#finder,#everyday,#leftovers,#ingredient,#lowEnergy,#foodPlanRecipeHub,#dailyOverview).active-view){scroll-behavior:auto!important}
+ :is(#foodHub,#foodToday,#foodHelpHub,#foodLog,#kitchenHub,#freeShoppingList,#smartKitchen,#recipeBank,#recipe,#weekPlan,#finder,#everyday,#leftovers,#ingredient,#lowEnergy,#foodPlanRecipeHub,#dailyOverview) *{scroll-behavior:auto!important;transition:none!important;animation:none!important}
+}

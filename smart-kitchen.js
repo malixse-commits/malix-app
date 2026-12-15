@@ -175,6 +175,7 @@
       }
       requireKitchenAccess();store.requireCurrent(token);
       save(st);renderData();
+      const selector=mode==='move'?'[data-plus-stock-move]':'[data-plus-stock-correct]';const next=Array.from(document.querySelectorAll(selector)).find(b=>b.getAttribute(selector.slice(1,-1))===String(id)&&b.getClientRects().length);(next||document.querySelector('[data-kitchen-filter][aria-pressed=true]'))?.focus();
       if(status)status.textContent=mode==='move'?'Varan har flyttats.':'Mängden är korrigerad.';
     }catch(e){store.report(e,'#plusKitchenStatus')}
   }
@@ -195,7 +196,7 @@
     const buying=kitchenMode==='shopping';
     view.querySelector('h2').textContent=buying?'Automatisk PLUS-lista':'Mitt förråd';
     const back=view.querySelector('[data-kitchen-back]');
-    back.dataset.navBack=buying?'freeShoppingList':'kitchenHub';
+    back.dataset.navBack=buying?'freeShoppingList':'kitchenHub';back.dataset.baseBackText=buying?'← Jag ska handla':'← Mitt kök';
     back.textContent=buying?'← Jag ska handla':'← Mitt kök';
     view.querySelector('[data-kitchen-stock-panel]').hidden=!allowed||buying;
     view.querySelector('[data-kitchen-shopping-panel]').hidden=!allowed||!buying;
