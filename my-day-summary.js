@@ -36,23 +36,23 @@ function migrate(d){
  if(!accountReady())return{};
  let current={};
  try{
-  const {raw,all,owner:expectedOwner}=dayMapForWrite();current=all[d]||{};
+  const origin=captureOrigin(d),{raw,all,owner:expectedOwner}=dayMapForWrite();current=all[d]||{};
   if(Object.hasOwn(current,'diary')||current.migrated||!accountReady(true))return current;
   const tr=oldTimeRefs(d);if(!tr.length)return current;
   const entry={...current,diary:tr[0]?.text||'',saved:current.saved||new Date().toISOString(),migrated:true};
   if(locked(d))return {...current,diary:entry.diary};
-  all[d]=entry;writeDayMap(raw,all,true,expectedOwner,d);return entry;
+  all[d]=entry;requireOrigin(origin,d);writeDayMap(raw,all,true,expectedOwner,d);return entry;
  }catch{migrationWarning='Äldre tidsreflektion kunde inte föras över just nu. Tidigare uppgifter har inte tagits bort.';return current}
 }
 function saveReflection(d,fields,origin=null){
  if(origin)requireOrigin(origin,d);
  if(!accountReady())throw new Error('Logga in med rätt konto innan du sparar.');
  if(locked(d))throw new Error('Dagen är låst. Lås upp den om du vill ändra reflektionen.');
- const {raw,all,owner:expectedOwner}=dayMapForWrite(),previous=all[d]||{};
+ const source=origin||captureOrigin(d),{raw,all,owner:expectedOwner}=dayMapForWrite(),previous=all[d]||{};
  // Behåll även äldre kontoägda tidsanteckningar om matformuläret sparas före dagsmigreringen.
  if(!Object.hasOwn(previous,'diary')&&!previous.migrated&&!Object.prototype.hasOwnProperty.call(fields,'diary')){const tr=oldTimeRefs(d);if(tr.length)previous.diary=tr[0]?.text||''}
  all[d]={...previous,...fields,saved:new Date().toISOString()};
- if(origin)requireOrigin(origin,d);writeDayMap(raw,all,false,expectedOwner,d);return all[d]
+ if(origin)requireOrigin(origin,d);if(!sameOrigin(source,d))throw Error('Uppgifterna har ändrats. Inga uppgifter sparades.');writeDayMap(raw,all,false,expectedOwner,d);return all[d]
 }
 window.malixSaveFoodReflection=(values,origin=null)=>{
  const d=localDate();const entry=saveReflection(d,{good:String(values.good||'').trim(),different:String(values.different||'').trim(),keep:String(values.keep||'').trim()},origin);
