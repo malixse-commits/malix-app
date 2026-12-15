@@ -124,6 +124,7 @@ let serial=0;
 async function setup(group){
  const email='test-'+tag+'-'+(++serial)+'@example.invalid',id=await create(email),access=await token(email),seed=fixture();
  if(group==='knowledgeEmpty'){for(const k of Object.keys(seed))delete seed[k]}
+ if(group==='waterRegression'){const key=new Date().toLocaleDateString('sv-SE');seed['malix-water-v1']=JSON.stringify({[key]:200,'2024-01-02':350})}
  if(group==='knowledgeLegacy'){
   const reference={source:'livsmedelsverket',foodNumber:2189,sourceVersion:'2026-07-01',extra:'synthetic-preserve'};
   const item={id:'linked-item',kind:'structured',source:'food-bank',displayFood:'Rapsolja',originalFood:'Rapsolja',amount:1,unit:'msk',nutritionRef:reference,nutritionGrams:14,extra:17};
@@ -211,6 +212,21 @@ async function manual(t,text){await t.p.locator('[data-simple-action=other]').cl
 async function saved(t){await submit(t).click();await t.ready()}
 async function sameStock(t,before){assert.equal(await t.raw(kk),before[kk]);assert.equal(await t.raw(ck),before[ck]);}
 const groups={
+ async waterRegression(t){
+  const {p}=t,key='malix-water-v1',before=await t.snapshot(),date=new Date().toLocaleDateString('sv-SE'),initial=JSON.parse(before[key]);
+  const open=async()=>{await p.locator('#homeButton').click();await p.locator('#home [data-calm-open=foodHub]').click();await p.locator('#foodHub [data-calm-open=foodToday]').click();const host=p.locator('#waterHost');await expect(host).toBeVisible();if(!await host.evaluate(el=>el.open))await host.locator('summary').press('Enter')};
+  const expectWater=async n=>{await expect.poll(async()=>JSON.parse(await t.raw(key))[date]).toBe(n);const state=JSON.parse(await t.raw(key));assert.equal(state['2024-01-02'],350)};
+  await p.setViewportSize({width:390,height:844});await open();await expect(p.locator('#waterSummary')).toContainText('200 ml');await p.locator('#quickWaterButton').press('Enter');await expectWater(400);
+  const more=p.locator('#waterOpen');await more.press('Enter');await expect(more).toHaveAttribute('aria-expanded','true');await expect(p.locator('#waterPanel h3')).toBeFocused();
+  await p.locator('#waterPanel [data-water="-200"]').press('Space');await expectWater(200);await p.locator('#waterPanel [data-water="250"]').press('Enter');await expectWater(450);
+  const form=p.locator('#waterCustom'),input=form.locator('input');await input.fill('330');await input.press('Enter');await expectWater(780);
+  await p.locator('#waterClose').press('Enter');await expect(more).toBeFocused();await expect(p.locator('#waterPanel')).toBeHidden();await expect(more).toHaveAttribute('aria-expanded','false');
+  const after=await t.flush();for(const k of Object.keys(before))if(k!==key)assert.equal(after[k],before[k]);assert.deepEqual(JSON.parse(after[key]),{...initial,[date]:780});
+  await p.reload();await t.ready();await open();await expect(p.locator('#waterSummary')).toContainText('780 ml');await more.press('Enter');await expect(p.locator('#waterPanel h3')).toBeFocused();
+  await p.screenshot({path:path.join(artifacts,'mobile-water-keyboard.png'),fullPage:true});
+  await logout(p);const other='water-switch-'+randomUUID()+'@example.invalid';await create(other);await login(p,other);await open();await expect(p.locator('#waterSummary')).toContainText('0 ml');assert.deepEqual(JSON.parse(await t.raw(key)||'{}'),{});assert.deepEqual(JSON.parse((await row(t.id,t.access)).state[key]),{...initial,[date]:780});
+  passed('3H.4 optional water save, custom amount, correction, keyboard focus, sync, reload and account isolation');
+ },
  async knowledgeEmpty(t){
   const {p}=t,view=p.locator('#everyday'),root=view.locator('#foodKnowledge');
   const keys=[mk,rk,ck,kk,'malix-water-v1','malix-shopping-list-v1'];
@@ -240,9 +256,9 @@ const groups={
    const draft=await p.evaluate(()=>window.malixMealDraftGet(document.querySelector('#mealForm')));assert.deepEqual(draft[0].nutritionRef,baseRef);assert.equal(draft[0].nutritionGrams,14);
    if(plus){await expect(p.locator('#nutritionPlusDraft details')).toHaveJSProperty('open',false);await p.locator('#nutritionPlusDraft summary').click();await expect(p.locator('#nutritionPlusDraft')).toContainText('Rapsolja');await noScores(p.locator('#foodLog'))}
    else await expect(p.locator('#nutritionPlusDraft')).toBeHidden();
-   await menu();await p.locator('#foodHub [data-calm-open=recipeBank]').click();await expect(bank).toBeVisible();await noScores(bank);
+   await menu();await p.locator('#foodHub [data-calm-open=recipeBank]').click();await expect(bank).toBeVisible();await expect(bank.locator('[data-user-open="user-recipe-linked-test"]')).toBeVisible();assert.deepEqual(JSON.parse(await t.raw(rk))[0],baseRecipe);await noScores(bank);
    await p.evaluate(()=>window.openRecipe('stroganoff'));await expect(detail.locator('h2')).toBeVisible();await noScores(detail);await expect(detail.locator('[data-recipe-nutrition-v1]')).toHaveCount(0);await shot((plus?'plus':'free')+'-malix-recipe');
-   await menu();await p.locator('#foodHub [data-calm-open=recipeBank]').click();await bank.locator('[data-user-open="user-recipe-linked-test"]').click();await expect(detail.locator('h2')).toHaveText(baseRecipe.name);await noScores(detail);
+   await menu();await p.locator('#foodHub [data-calm-open=recipeBank]').click();await bank.locator('[data-user-open="user-recipe-linked-test"]').press('Enter');await expect(detail.locator('h2')).toHaveText(baseRecipe.name);await noScores(detail);
    if(plus){await expect(detail.locator('[data-recipe-nutrition-v1] details')).toHaveJSProperty('open',false);await detail.locator('[data-recipe-nutrition-v1] summary').click();await expect(detail.locator('[data-recipe-nutrition-v1]')).toContainText('Rapsolja');await noScores(detail)}else await expect(detail.locator('[data-recipe-nutrition-v1]')).toHaveCount(0);
    await shot((plus?'plus':'free')+'-own-recipe');assert.deepEqual(await t.snapshot(),before);
   }

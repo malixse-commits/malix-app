@@ -149,8 +149,10 @@
   function renderForRecipe(id){
     const root=document.querySelector('#recipeDetail');
     if(!root)return;
-    root.querySelector('[data-recipe-nutrition-v1]')?.remove();
-    if(!isPlus())return;
+    const previous=root.querySelector('[data-recipe-nutrition-v1]'),article=root.querySelector('[data-user-recipe-id]');
+    const owner=localStorage.getItem('malixLocalOwnerV1');
+    if(!isPlus()||!article||article.dataset.userRecipeId!==String(id)||article.dataset.recipeOwner!==owner){previous?.remove();return}
+    const wasOpen=previous?.querySelector('details')?.open===true;previous?.remove();
 
     let userRecipe;try{userRecipe=window.MalixUserRecipes?.getById?.(id)||null}catch{return}
     const recipe=userRecipe||(window.malixRecipeCatalog||[]).find?.(row=>String(row?.id)===String(id));
@@ -164,7 +166,7 @@
     section.style.marginTop='18px';
     section.innerHTML=`<details><summary>Frivilliga ingredienskopplingar (PLUS)</summary><p>Du kan koppla ingredienser till livsmedelsdatabasen om du vill. Det är bara en referens till livsmedlet, inte en bedömning av receptet.</p>${userControlsHtml(userRecipe)}${attributionHtml()}</details>`;
 
-    const article=root.querySelector('.recipe-detail')||root;
+    section.querySelector('details').open=wasOpen;
     const cooked=[...article.querySelectorAll('.panel')].find(node=>node.querySelector('#recipeCookStatus')||node.querySelector('[data-user-cooked]'));
     if(cooked)article.insertBefore(section,cooked);else article.appendChild(section);
 
