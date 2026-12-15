@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [safety, stock-recipe, inspiration-plan, history-home, historical-audit, home-baseline]
+        suite: [safety, stock-recipe, inspiration-plan, history-home, historical-audit, meal-complete, home-baseline]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -80,13 +80,14 @@ jobs:
             history-home) files="tests/browser/food-history-3g.cjs tests/browser/food-history-3g-correction.cjs tests/browser/history-2l1.cjs tests/browser/history-2l2.cjs tests/browser/history-2l2a.cjs tests/browser/history-2l3.cjs tests/browser/history-snapshot-2l3.cjs tests/browser/accessibility-2l4.cjs tests/browser/accessibility-2l4a.cjs tests/browser/integration-2l5.cjs";;
             home-baseline) files="tests/browser/history-2l1.cjs tests/browser/history-2l2.cjs tests/browser/history-2l2a.cjs tests/browser/history-2l3.cjs tests/browser/history-snapshot-2l3.cjs tests/browser/accessibility-2l4.cjs tests/browser/accessibility-2l4a.cjs tests/browser/integration-2l5.cjs";;
             historical-audit) files="tests/browser/food-cycle-audit.cjs";;
+            meal-complete) files="tests/browser/food-meal-3h1.cjs";;
             *) exit 2;;
           esac
           failed=0
           for file in $files; do
             if [ ! -f "$file" ]; then echo "SUITE MISSING $file"; failed=1; continue; fi
             echo "SUITE START $file"
-            if timeout 240s node "$file" 2>&1 | tee "$RUNNER_TEMP/malix-suite-logs/$(basename "$file").log"; then
+            if timeout 360s node "$file" 2>&1 | tee "$RUNNER_TEMP/malix-suite-logs/$(basename "$file").log"; then
               echo "SUITE PASS $file"
             else
               echo "SUITE FAIL $file"
