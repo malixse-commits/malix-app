@@ -1,0 +1,49 @@
+name: My day 4B4 isolated IDB prototype
+on:
+  push:
+    branches: [my-day-review]
+    paths:
+      - '.github/workflows/my-day-idb-4b4.yml'
+      - 'tests/architecture/idb-prototype-4b4.js'
+      - 'tests/architecture/idb-verification-4b4.cjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: malix-my-day-idb-prototype
+  cancel-in-progress: false
+jobs:
+  prototype:
+    if: github.event.repository.private == false && github.ref == 'refs/heads/my-day-review'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: chromium
+            engine: chromium
+          - profile: firefox
+            engine: firefox
+          - profile: webkit
+            engine: webkit
+          - profile: android-emulated
+            engine: chromium
+          - profile: ios-emulated
+            engine: webkit
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Syntax and pinned browser dependencies
+        run: |
+          git rev-parse HEAD
+          node --check tests/architecture/idb-prototype-4b4.js
+          node --check tests/architecture/idb-verification-4b4.cjs
+          npm install --prefix "$RUNNER_TEMP/malix-tools" --no-audit --no-fund --save-exact @playwright/test@1.56.1
+          "$RUNNER_TEMP/malix-tools/node_modules/.bin/playwright" install --with-deps ${{ matrix.engine }}
+      - name: Real browser, isolated synthetic prototype (no app or server access)
+        env:
+          MALIX_BROWSER: ${{ matrix.profile }}
+          MALIX_TEST_TOOLS: ${{ runner.temp }}/malix-tools
+        run: node tests/architecture/idb-verification-4b4.cjs
