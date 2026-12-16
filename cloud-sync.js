@@ -366,13 +366,13 @@
   function startTransactionalIntegration(config){
     if(location.hostname!=='127.0.0.1'||new URL(config.url).origin!=='http://127.0.0.1:54321'||new URL(config.bridge,location.origin).origin!==location.origin||!window.MalixTransactionalStorage||!window.supabase)throw Error('integration-only');
     const sdk=window.supabase.createClient(config.url,config.anonKey,{auth:{persistSession:true,autoRefreshToken:false,detectSessionInUrl:false,storage:sessionStorage}});
-    let proof=null,access=null,generation=0,busy=false,conflict=null;
+    let proof=null,access=null,generation=0,busy=false,conflict=null,expiryTimer=null;
     const store=window.MalixTransactionalStorage.mountForIntegration({name:config.name,session:()=>proof,cloudMerge:mergeSnapshotsV1});
     const fail=code=>Object.assign(Error(code),{code});
     const require=(v,code)=>{if(!v)throw fail(code)};
     const active=()=>proof&&Date.now()<proof.expires;
     const notify=()=>document.dispatchEvent(new CustomEvent('malix-transactional-updated'));
-    function invalidate(){generation++;proof=null;access=null;store.invalidate();notify()}
+    function invalidate(){generation++;clearTimeout(expiryTimer);expiryTimer=null;proof=null;access=null;conflict=null;store.invalidate();notify()}
     function claims(session){const x=session.access_token.split('.')[1];return JSON.parse(atob(x.replace(/-/g,'+').replace(/_/g,'/')))}
     function guard(g){require(g===generation&&active(),'account-or-session')}
     async function bridge(token,action,args={}){
@@ -389,6 +389,7 @@
       const status=await bridge(session.access_token,'status');
       require(g===generation,'account-or-session');
       proof={owner:data.user.id,session:c.session_id,verified:true,expires:c.exp*1000};access=session.access_token;
+      clearTimeout(expiryTimer);expiryTimer=setTimeout(()=>{if(g===generation)invalidate()},Math.max(0,proof.expires-Date.now()));
       return status
     }
     async function openVerified(session,g){
@@ -442,6 +443,11 @@
         conflict=null;return settled.status
       }catch(e){if(['authentication','session','deleted'].includes(e.code)&&g===generation)invalidate();throw e}finally{busy=false}
     }
+    async function suspend(){
+      // Explicit lock, e.g. external auth change: hide immediately and retain
+      // prior account's local state, never silently delete unsynced data.
+      invalidate();const r=await sdk.auth.signOut({scope:'local'});if(r.error)throw fail('logout-failed');return 'locked'
+    }
     async function signOut(){
       require(!busy&&active(),'logout-state');await synchronize();
       const g=generation;busy=true;
@@ -457,7 +463,7 @@
     // activation of any remaining legacy writer. The test boot owns this path.
     window.malixAccountDataReady=()=>!!active()&&store.ready();
     window.malixCommitFoodChanges=()=>{throw fail('unsupported-writer')};
-    window.malixTransactionalCloud=Object.freeze({signIn,restart,refreshSession,migrate,synchronize,signOut,erase,identity:()=>active()?{owner:proof.owner,session:proof.session}:null,conflict:()=>active()&&conflict?.owner===proof.owner&&conflict.session===proof.session?structuredClone(conflict):null});
+    window.malixTransactionalCloud=Object.freeze({signIn,restart,refreshSession,migrate,synchronize,signOut,suspend,erase,identity:()=>active()?{owner:proof.owner,session:proof.session}:null,conflict:()=>active()&&conflict?.owner===proof.owner&&conflict.session===proof.session?structuredClone(conflict):null});
   }
   if(window.MALIX_TRANSACTIONAL_TEST){startTransactionalIntegration(window.MALIX_TRANSACTIONAL_TEST);return;}
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
