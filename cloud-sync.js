@@ -365,14 +365,14 @@
   // Reuse the exact existing mergeSnapshotsV1 policy above.
   function startTransactionalIntegration(config){
     if(location.hostname!=='127.0.0.1'||new URL(config.url).origin!=='http://127.0.0.1:54321'||new URL(config.bridge,location.origin).origin!==location.origin||!window.MalixTransactionalStorage||!window.supabase)throw Error('integration-only');
-    const sdk=window.supabase.createClient(config.url,config.anonKey,{auth:{persistSession:true,autoRefreshToken:false,detectSessionInUrl:false,storage:sessionStorage}});
-    let proof=null,access=null,generation=0,busy=false,conflict=null,expiryTimer=null;
+    const sdk=window.supabase.createClient(config.url,config.anonKey,{auth:{persistSession:true,autoRefreshToken:!config.manualTest,detectSessionInUrl:false,storage:sessionStorage}});
+    let proof=null,access=null,generation=0,busy=false,conflict=null,expiryTimer=null,syncTimer=null,gateOpen=null,refreshing=false;const automatic=!config.manualTest;
     const store=window.MalixTransactionalStorage.mountForIntegration({name:config.name,session:()=>proof,cloudMerge:mergeSnapshotsV1});
     const fail=code=>Object.assign(Error(code),{code});
     const require=(v,code)=>{if(!v)throw fail(code)};
     const active=()=>proof&&Date.now()<proof.expires;
-    const notify=()=>document.dispatchEvent(new CustomEvent('malix-transactional-updated'));
-    function invalidate(){generation++;clearTimeout(expiryTimer);expiryTimer=null;proof=null;access=null;conflict=null;store.invalidate();notify()}
+    const notify=()=>{document.dispatchEvent(new CustomEvent('malix-transactional-updated'));if(automatic){const open=!active()||!store.ready();if(open!==gateOpen){gateOpen=open;if(open)showGate();else hideGate()}}};
+    function invalidate(){generation++;clearTimeout(expiryTimer);clearTimeout(syncTimer);expiryTimer=null;syncTimer=null;proof=null;access=null;conflict=null;store.invalidate();notify()}
     function claims(session){const x=session.access_token.split('.')[1];return JSON.parse(atob(x.replace(/-/g,'+').replace(/_/g,'/')))}
     function guard(g){require(g===generation&&active(),'account-or-session')}
     async function bridge(token,action,args={}){
@@ -395,8 +395,13 @@
     async function openVerified(session,g){
       const status=await verify(session,g);guard(g);
       if(status.phase==='deleted'){await store.clearDeleted({phase:'deleted',owner:proof.owner});invalidate();throw fail('deleted')}
+      if(status.phase==='active'||status.phase==='prepared'){
+        const intent=await store.lifecycleView();guard(g);
+        if(intent?.kind==='erase'){await finishErase(g);return 'deleted'}
+        if(intent?.kind==='logout'){await finishLogout(g);return 'signed-out'}
+      }
       if(status.phase==='active'){
-        const row=await bridge(access,'read');guard(g);await store.resumeVerified(rawRow(row));guard(g);notify();return 'active'
+        const row=await bridge(access,'read');guard(g);await store.resumeVerified(rawRow(row));guard(g);notify();scheduleSync();return 'active'
       }
       notify();return status.phase
     }
@@ -404,8 +409,9 @@
     sdk.auth.onAuthStateChange((ev,session)=>{
       if(ev==='SIGNED_OUT'){invalidate();return}
       if(proof&&session){try{const c=claims(session);if(c.sub!==proof.owner||c.session_id!==proof.session)invalidate()}catch{invalidate()}}
+      if(automatic&&ev==='TOKEN_REFRESHED'&&session)setTimeout(()=>acceptRefresh(session).catch(()=>{}),0);
     });
-    async function signIn(email,password){
+    async function transactionSignIn(email,password){
       require(!busy&&!proof,'sign-in-state');busy=true;const g=++generation;
       try{const r=await sdk.auth.signInWithPassword({email,password});if(r.error)throw fail('authentication');return await openVerified(r.data.session,g)}
       catch(e){if(g===generation)invalidate();throw e}finally{busy=false}
@@ -427,7 +433,7 @@
         const staged=await store.prepareVerified(prepared.candidate,prepared.attempt);guard(g);
         const result=await bridge(access,'activate',{prepared,readback:staged});guard(g);
         await store.resumeVerified(rawRow(result));guard(g);notify();return 'active'
-      }finally{busy=false}
+      }finally{busy=false;scheduleSync()}
     }
     async function synchronize(){
       require(!busy&&active()&&store.ready(),'sync-state');busy=true;const g=generation;
@@ -435,35 +441,94 @@
         const start=await store.syncView();guard(g);const remote=rawRow(await bridge(access,'read'));guard(g);
         require(start.base,'missing-base');
         const result=mergeSnapshotsV1(start.base.raw,start.raw,remote.raw);
-        if(result.status!=='merged'){conflict={owner:proof.owner,session:proof.session,local:start.raw,remote:remote.raw,base:start.base.raw};return 'conflict'}
+        if(result.status!=='merged'){await store.recordConflict(start,remote);guard(g);conflict={owner:proof.owner,session:proof.session,local:start.raw,remote:remote.raw,base:start.base.raw};return 'conflict'}
         const same=stableJson(result.state)===stableJson(remote.raw);
         const accepted=same?remote:rawRow(await bridge(access,'save',{expected:remote.version,state:result.state}));
+        if(same&&!start.dirty&&start.base.version===remote.version)return 'synced';
         guard(g);const settled=await store.settleSync(start,accepted);guard(g);
         if(settled.status==='conflict'){conflict={owner:proof.owner,session:proof.session,local:(await store.syncView()).raw,remote:accepted.raw,base:start.raw};return 'conflict'}
         conflict=null;return settled.status
-      }catch(e){if(['authentication','session','deleted'].includes(e.code)&&g===generation)invalidate();throw e}finally{busy=false}
+      }catch(e){if(g===generation&&e.code==='deleted'){await store.clearDeleted({phase:'deleted',owner:proof.owner});invalidate()}else if(['authentication','session'].includes(e.code)&&g===generation)invalidate();throw e}finally{busy=false}
     }
     async function suspend(){
       // Explicit lock, e.g. external auth change: hide immediately and retain
       // prior account's local state, never silently delete unsynced data.
       invalidate();const r=await sdk.auth.signOut({scope:'local'});if(r.error)throw fail('logout-failed');return 'locked'
     }
-    async function signOut(){
-      require(!busy&&active(),'logout-state');await synchronize();
+    async function finishLogout(g){
+      guard(g);await store.releaseClean();guard(g);
+      const r=await sdk.auth.signOut({scope:'local'});if(r.error)throw fail('logout-failed');
+      invalidate();return 'signed-out'
+    }
+    async function transactionSignOut(){
+      require(!busy&&active(),'logout-state');const result=await synchronize();
+      require(result==='synced','unsynced-or-conflict');
       const g=generation;busy=true;
-      try{guard(g);await store.releaseClean();guard(g);const r=await sdk.auth.signOut({scope:'local'});if(r.error)throw fail('logout-failed');invalidate();return 'signed-out'}
+      try{guard(g);await store.beginLifecycle('logout');guard(g);notify();return await finishLogout(g)}
       finally{busy=false}
+    }
+    async function finishErase(g){
+      guard(g);const receipt=await bridge(access,'erase');guard(g);
+      await store.clearDeleted({phase:receipt.phase,owner:proof.owner});guard(g);
+      await sdk.auth.signOut({scope:'local'});invalidate();return 'deleted'
     }
     async function erase(){
       require(!busy&&active(),'delete-state');busy=true;const g=generation;
-      try{const receipt=await bridge(access,'erase');guard(g);await store.clearDeleted({phase:receipt.phase,owner:proof.owner});guard(g);await sdk.auth.signOut({scope:'local'});invalidate();return 'deleted'}
+      try{await store.beginLifecycle('erase');guard(g);notify();return await finishErase(g)}
       finally{busy=false}
+    }
+    function scheduleSync(delay=300){
+      if(!automatic||busy||!active()||!store.ready()||syncTimer!==null||!navigator.onLine)return;
+      syncTimer=setTimeout(async()=>{syncTimer=null;if(busy||!active()||!store.ready())return;
+        try{const result=await synchronize();if(result==='local-pending')scheduleSync()}catch(e){if(e.code==='stale')scheduleSync(1000)}
+      },delay)
+    }
+    async function acceptRefresh(session){
+      if(!automatic||busy||refreshing)return;refreshing=true;const g=generation;
+      try{
+        const c=claims(session);
+        if(proof&&proof.owner===c.sub&&proof.session===c.session_id){
+          const status=await verify(session,g);guard(g);
+          if(status.phase==='deleted'){await store.clearDeleted({phase:'deleted',owner:proof.owner});invalidate();return}
+          notify()
+        }else if(!proof){await openVerified(session,g)}
+        scheduleSync()
+      }catch(e){if(g===generation&&['authentication','session','deleted','foreign-local-state'].includes(e.code))invalidate()}
+      finally{refreshing=false}
+    }
+    async function wake(){
+      if(!automatic||busy||refreshing||!navigator.onLine)return;
+      try{
+        const r=await sdk.auth.getSession();if(r.error||!r.data.session){if(proof)invalidate();return}
+        await acceptRefresh(r.data.session)
+      }catch{}
+    }
+    if(automatic){
+      // Existing login gate markup, not a second visual design. Account creation
+      // and password recovery remain disabled in this isolated integration.
+      showGate();gateOpen=true;
+      document.addEventListener('click',async e=>{
+        const target=e.target;
+        if(target.closest('[data-gate-signin]')){
+          const g=gate(),email=g.querySelector('[data-gate-email]')?.value.trim(),password=g.querySelector('[data-gate-password]')?.value||'';
+          if(!email||!password){setStatus('Fyll i e-post och lösenord.');return}
+          try{setStatus('Loggar in…');await transactionSignIn(email,password)}catch{setStatus('Kontot kunde inte verifieras.')}
+        }else if(target.closest('[data-gate-signup],[data-gate-forgot]'))setStatus('Den funktionen är inte ansluten i testmiljön.')
+        else if(target.closest('[data-cloud-pull],[data-cloud-push]')){try{await synchronize()}catch{}}
+        else if(target.closest('[data-cloud-logout]')){try{await transactionSignOut()}catch{setStatus('Synkningen måste slutföras innan utloggning.')}}
+        else if(target.closest('[data-cloud-delete]')&&window.confirm('Radera dina synkade uppgifter?')){try{await erase()}catch{setStatus('Raderingen behöver återupptas.')}}
+      });
+      document.addEventListener('malix-transactional-updated',()=>{if(!busy)scheduleSync()});
+      window.addEventListener('online',wake);window.addEventListener('focus',wake);
+      document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')wake()});
+      setInterval(wake,5000);
+      setTimeout(()=>restart().catch(()=>{}),0)
     }
     // No implicit migration, no localStorage app writes, no automatic
     // activation of any remaining legacy writer. The test boot owns this path.
     window.malixAccountDataReady=()=>!!active()&&store.ready();
     window.malixCommitFoodChanges=()=>{throw fail('unsupported-writer')};
-    window.malixTransactionalCloud=Object.freeze({signIn,restart,refreshSession,migrate,synchronize,signOut,suspend,erase,identity:()=>active()?{owner:proof.owner,session:proof.session}:null,conflict:()=>active()&&conflict?.owner===proof.owner&&conflict.session===proof.session?structuredClone(conflict):null});
+    window.malixTransactionalCloud=Object.freeze({signIn:transactionSignIn,restart,refreshSession,migrate,synchronize,signOut:transactionSignOut,suspend,erase,conflicts:()=>store.listConflicts(),identity:()=>active()?{owner:proof.owner,session:proof.session}:null,conflict:()=>active()&&conflict?.owner===proof.owner&&conflict.session===proof.session?structuredClone(conflict):null});
   }
   if(window.MALIX_TRANSACTIONAL_TEST){startTransactionalIntegration(window.MALIX_TRANSACTIONAL_TEST);return;}
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
