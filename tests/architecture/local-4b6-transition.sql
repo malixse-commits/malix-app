@@ -7,11 +7,11 @@ create table malix_4b6_private.transition (
  user_id uuid primary key references auth.users(id) on delete cascade,
  phase text not null check(phase in ('prepared','active','legacy','deleted')),
  attempt uuid, legacy_version timestamptz, legacy_base jsonb, candidate jsonb,
- activated_version timestamptz
+ activated_version timestamptz, legacy_session uuid
 );
 alter table malix_4b6_private.transition enable row level security;
 revoke all on malix_4b6_private.transition from public, anon, authenticated;
-grant select(user_id,phase) on malix_4b6_private.transition to authenticated;
+grant select(user_id,phase,legacy_session) on malix_4b6_private.transition to authenticated;
 create policy own_phase on malix_4b6_private.transition for select to authenticated using ((select auth.uid())=user_id);
 create table malix_4b6_private.imports (
  user_id uuid not null references auth.users(id) on delete cascade,
@@ -30,14 +30,15 @@ revoke all on malix_4b6_private.imports,malix_4b6_private.checkpoints from publi
 -- row locks. Gateway transactions acquire it first too. No client header trust.
 create function malix_4b6_private.legacy_fence() returns trigger
 language plpgsql security invoker set search_path='' as $$
-declare uid uuid; p text;
+declare uid uuid; p text; allowed_session uuid;
 begin
  if current_user='postgres' then return null; end if;
  uid:=auth.uid();
  if uid is null then raise exception '4b6 unauthorized' using errcode='42501';end if;
  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(uid::text,41606));
- select phase into p from malix_4b6_private.transition where user_id=uid;
+ select phase,legacy_session into p,allowed_session from malix_4b6_private.transition where user_id=uid;
  if coalesce(p,'legacy') not in ('legacy','prepared') then raise exception '4b6 legacy fenced' using errcode='42501';end if;
+ if allowed_session is not null and (auth.jwt()->>'session_id') is distinct from allowed_session::text then raise exception '4b6 rollback session fenced' using errcode='42501';end if;
  return null;
 end $$;
 revoke all on function malix_4b6_private.legacy_fence() from public, anon, authenticated;
@@ -123,9 +124,10 @@ begin
   if t.phase is distinct from 'active' or cp.seq is distinct from (c->>'seq')::bigint or cp.manifest is distinct from c->'manifest' or newrow.updated_at is distinct from (c->>'expected')::timestamptz or cp.bundle->'state'->'raw' is distinct from c->'verified_raw' then
    return jsonb_build_object('ok',false,'code','rollback-stale');
   end if;
+  if (c->>'rollback_session')::uuid is null or (c->>'rollback_session')::uuid=sid or not exists(select 1 from auth.sessions s where s.id=(c->>'rollback_session')::uuid and s.user_id=uid) then return jsonb_build_object('ok',false,'code','rollback-session');end if;
   update public.user_app_state set state=c->'verified_raw' where user_id=uid returning * into oldrow;
   delete from public.malix_4b5_state where user_id=uid;
-  update malix_4b6_private.transition set phase='legacy',candidate=null,legacy_base=null,legacy_version=null,activated_version=null where user_id=uid;
+  update malix_4b6_private.transition set phase='legacy',candidate=null,legacy_base=null,legacy_version=null,activated_version=null,legacy_session=(c->>'rollback_session')::uuid where user_id=uid;
   return jsonb_build_object('ok',true,'phase','legacy','state',oldrow.state,'version',oldrow.updated_at);
  elsif action='erase' then
   delete from public.malix_4b5_state where user_id=uid;
@@ -133,7 +135,7 @@ begin
   delete from malix_4b6_private.imports where user_id=uid;
   delete from malix_4b6_private.checkpoints where user_id=uid;
   insert into malix_4b6_private.transition(user_id,phase) values(uid,'deleted')
-   on conflict(user_id) do update set phase='deleted',attempt=null,legacy_version=null,legacy_base=null,candidate=null,activated_version=null;
+   on conflict(user_id) do update set phase='deleted',attempt=null,legacy_version=null,legacy_base=null,candidate=null,activated_version=null,legacy_session=null;
   return jsonb_build_object('ok',true,'phase','deleted');
  end if;
  return jsonb_build_object('ok',false,'code','unknown-action');

@@ -77,10 +77,10 @@ function gateway({api,anon,db,merge}){
   const {digest,...payload}=bundle;must(hash(payload)===digest&&digest===m.digest&&eq(bundle,trusted.bundle),'backup-integrity');
   return {token:m.token,digest};
  }
- async function rollback(token,checkpoint,bundle,readback){
-  const id=await identity(token);await verifyBackup(token,checkpoint,bundle);const m=unseal(checkpoint.manifest);
+ async function rollback(token,checkpoint,bundle,readback,legacyToken){
+  const id=await identity(token),legacy=await identity(legacyToken);must(legacy.uid===id.uid&&legacy.sid!==id.sid,'rollback-session');await verifyBackup(token,checkpoint,bundle);const m=unseal(checkpoint.manifest);
   must(eq(readback,bundle.state.raw),'rollback-readback');
-  return checked(command(id,{action:'rollback',seq:checkpoint.seq,manifest:checkpoint.manifest,expected:m.expected,verified_raw:readback}));
+  return checked(command(id,{action:'rollback',seq:checkpoint.seq,manifest:checkpoint.manifest,expected:m.expected,verified_raw:readback,rollback_session:legacy.sid}));
  }
  async function erase(token){return checked(command(await identity(token),{action:'erase'}))}
  return {identity,prepare,activate,status,save,issueImport,importLegacy,checkpoint,latest,verifyBackup,rollback,erase,sql};

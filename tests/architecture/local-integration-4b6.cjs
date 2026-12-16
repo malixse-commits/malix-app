@@ -191,11 +191,17 @@ async function run(){
  const restoreCtx=await context(),restorePage=await restoreCtx.newPage();await restorePage.goto(newOrigin);
  const restored=await restorePage.evaluate(async({backup,expected})=>{const s={owner:backup.state.owner,session:'rollback-test',verified:true};const st=Malix4B4Synthetic.factory({name:'malix-4b4-synthetic-rollback-4b6'});return (await st.restore(s,backup,expected)).raw},{backup:newestBackup,expected});
  sameRaw(restored,newest.raw);
- const roll=await gw.rollback(aToken,cp,newestBackup,restored);assert.equal(roll.phase,'legacy');
+ // Authorize only the actual fresh rollback client's session. Previously
+ // loaded clients remain fenced even after the legacy server row is active.
+ const preRollback=await restoreCtx.newPage();await oldLogin(preRollback,emails[0]);
+ const legacyToken=await preRollback.evaluate(()=>{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(/^sb-.*-auth-token$/.test(k)){const x=JSON.parse(localStorage.getItem(k));if(x?.access_token)return x.access_token}}throw Error('missing actual legacy session')});
+ assert.equal((await gw.identity(legacyToken)).uid,aId);await preRollback.close();
+ await fail(()=>gw.rollback(aToken,cp,newestBackup,restored,bToken),'rollback-session');
+ const roll=await gw.rollback(aToken,cp,newestBackup,restored,legacyToken);assert.equal(roll.phase,'legacy');
  assert.equal(await row('malix_4b5_state',aId,aToken),null);
  await fail(()=>gw.save(aToken,saved.version,newest.raw),'stale');
- const staleOld=await json(await write('user_app_state',aId,aToken,original,aRace.updated_at),'stale legacy write after rollback');assert.equal(staleOld.length,0);
- const legacyPage=await restoreCtx.newPage();await restoreLegacy(legacyPage,aId,restored,roll.version,roll.state);await oldLogin(legacyPage,emails[0]);
+ const staleOld=await write('user_app_state',aId,aToken,original,roll.version);assert.equal(staleOld.status,403);
+ const legacyPage=await restoreCtx.newPage();await restoreLegacy(legacyPage,aId,restored,roll.version,roll.state);await legacyPage.goto(oldOrigin);await expect(legacyPage.locator('#malixAuthGate')).toBeHidden({timeout:30000});await legacyPage.waitForFunction(()=>window.malixAccountDataReady?.(true)===true,{},{timeout:20000});
  sameRaw(await rawOld(legacyPage),restored);
  const next=add(restored,'old-after-rollback');await legacyPage.evaluate(({TIME,raw})=>localStorage.setItem(TIME,raw[TIME]),{TIME,raw:next});
  // Genuine legacy cloud-sync auto push, not a harness POST.
