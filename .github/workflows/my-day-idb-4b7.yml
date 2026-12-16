@@ -1,0 +1,54 @@
+name: My day 4B7 actual modules IDB integration
+on:
+  push:
+    branches: [my-day-review]
+    paths:
+      - '.github/workflows/my-day-idb-4b7.yml'
+      - 'storage-transaction.js'
+      - 'my-time-mobile.js'
+      - 'my-day-summary.js'
+      - 'tests/browser/my-day-idb-4b7.cjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: malix-my-day-idb-4b7
+  cancel-in-progress: false
+jobs:
+  module:
+    if: github.event.repository.private == false && github.ref == 'refs/heads/my-day-review'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: chromium
+            engine: chromium
+          - profile: firefox
+            engine: firefox
+          - profile: webkit
+            engine: webkit
+          - profile: android-emulated
+            engine: chromium
+          - profile: ios-emulated
+            engine: webkit
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Pinned tools
+        run: |
+          git rev-parse HEAD
+          node --check storage-transaction.js
+          node --check my-time-mobile.js
+          node --check my-day-summary.js
+          node --check tests/browser/my-day-idb-4b7.cjs
+          npm install --prefix "$RUNNER_TEMP/malix-tools" --no-audit --no-fund --save-exact @playwright/test@1.56.1
+          "$RUNNER_TEMP/malix-tools/node_modules/.bin/playwright" install --with-deps ${{ matrix.engine }}
+      - name: Real module UI with authoritative IDB and synthetic session
+        env:
+          MALIX_TEST_TOOLS: ${{ runner.temp }}/malix-tools
+          MALIX_BROWSER: ${{ matrix.profile }}
+        run: node tests/browser/my-day-idb-4b7.cjs
