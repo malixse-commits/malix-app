@@ -22,9 +22,8 @@ function parse(raw,k,def,shape){let v;try{v=own(raw,k)?JSON.parse(raw[k]):copy(d
 const rows=x=>Array.isArray(x)&&x.every(obj),dayMap=x=>obj(x)&&Object.values(x).every(obj);
 function set(raw,k,v){raw[k]=JSON.stringify(v)}
 function locks(raw,d,kind){
- const tl=parse(raw,TL,{},obj),fl=parse(raw,FL,{},obj);
+ const tl=parse(raw,TL,{},obj);if(kind==='time')return !!tl[d];const fl=parse(raw,FL,{},obj);
  const food=fl[d]?.locked===false?false:raw['malix-day-finalized-'+d]==='true'||!!fl[d];
- if(kind==='time')return !!tl[d];
  return !!tl[d]||food;
 }
 function legacySnapshot(storage=localStorage){
@@ -32,6 +31,9 @@ function legacySnapshot(storage=localStorage){
  return {raw,owner:storage.getItem(OWNER),meta:storage.getItem(META),journal:storage.getItem(JOURNAL),ownerless:storage.getItem(OLD),logout:storage.getItem(LOGOUT)};
 }
 const sameLegacy=(a,b)=>same(a.raw,b.raw)&&['owner','meta','journal','ownerless','logout'].every(k=>a[k]===b[k]);
+const sourceCopy=src=>{const {ownerless,...rest}=src;return copy(rest)};
+const sameSource=(a,b)=>same(a.raw,b.raw)&&['owner','meta','journal','logout'].every(k=>a[k]===b[k]);
+function sourceOwned(source,s){try{if(!source)return false;verifiedLegacy(s,source);return true}catch{return false}}
 function verifiedLegacy(s,src){
  check(sessionOK(s),'unverified-session');check(rawMap(src.raw),'invalid-source');
  check(src.journal===null,'legacy-journal-pending');
@@ -90,6 +92,7 @@ function factory({name,idb=globalThis.indexedDB,timeout=3000}={}){
   });
  }
  function auth(r,s,t=null){check(r?.mode==='active','no-active-state');check(sameSession(s,r),'account-or-session');if(t)check(tokenEqual(t,tokenOf(r)),'stale');check(rawMap(r.raw),'invalid-active');return r}
+ function requireToken(r,s,t){auth(r,s);check(tokenEqual(t,tokenOf(r)),'stale');return r}
  function view(r){return {token:tokenOf(r),raw:copy(r.raw),base:copy(r.base),dirty:r.dirty}}
  function next(r){return {...r,revision:r.revision+1}}
  async function migrate(s,{quiescent=false,fault=null}={}){
@@ -98,10 +101,10 @@ function factory({name,idb=globalThis.indexedDB,timeout=3000}={}){
   return run('readwrite',(r,source)=>{
    // This is a conservative check, NOT a proof of fencing an old app process.
    check(sameLegacy(src,legacySnapshot()),'legacy-changed');
-   if(r){auth(r,s);check(source&&sameLegacy(source,src),'legacy-diverged');return {result:{...view(r),already:true}}}
+   if(r){auth(r,s);check(sourceOwned(source,s)&&sameSource(source,src),'legacy-diverged');return {result:{...view(r),already:true}}}
    check(!source,'unexpected-source');
    const active={mode:'active',owner:s.owner,session:s.session,epoch:epoch(),revision:1,raw:copy(src.raw),base:meta?{legacyMeta:src.meta}:null,dirty:true};
-   return {active,source:copy(src),result:{...view(active),already:false}};
+   return {active,source:sourceCopy(src),result:{...view(active),already:false}};
   },{fault});
  }
  function read(s){return run('readonly',r=>({result:view(auth(r,s))}))}
@@ -136,32 +139,32 @@ function factory({name,idb=globalThis.indexedDB,timeout=3000}={}){
  }
  function mutate(s,t,ops,options={}){
   check(Array.isArray(ops)&&ops.length>0,'bad-operation');
-  return run('readwrite',r=>{auth(r,s,t);const a=next(r);a.raw=copy(r.raw);for(const op of ops)apply(a.raw,op);a.dirty=true;return {active:a,result:view(a)}},options)
+  return run('readwrite',r=>{requireToken(r,s,t);const a=next(r);a.raw=copy(r.raw);for(const op of ops)apply(a.raw,op);a.dirty=true;return {active:a,result:view(a)}},options)
  }
  // Receipts are test-model inputs. The real adapter must independently verify
  // server owner/version and merge decisions before this local transaction.
  function acknowledge(s,t,receipt){
-  return run('readwrite',r=>{auth(r,s,t);check(receipt?.owner===r.owner&&typeof receipt.version==='string'&&same(receipt.raw,r.raw),'bad-remote-receipt');const a={...next(r),base:{version:receipt.version,raw:copy(receipt.raw)},dirty:false};return {active:a,result:view(a)}})
+  return run('readwrite',r=>{requireToken(r,s,t);check(receipt?.owner===r.owner&&typeof receipt.version==='string'&&same(receipt.raw,r.raw),'bad-remote-receipt');const a={...next(r),base:{version:receipt.version,raw:copy(receipt.raw)},dirty:false};return {active:a,result:view(a)}})
  }
  function applyRemote(s,t,receipt){
-  return run('readwrite',r=>{auth(r,s,t);check(receipt?.owner===r.owner&&typeof receipt.version==='string'&&rawMap(receipt.raw),'bad-remote-receipt');check(!r.dirty,'local-conflict');const a={...next(r),raw:copy(receipt.raw),base:{version:receipt.version,raw:copy(receipt.raw)},dirty:false};return {active:a,result:view(a)}})
+  return run('readwrite',r=>{requireToken(r,s,t);check(receipt?.owner===r.owner&&typeof receipt.version==='string'&&rawMap(receipt.raw),'bad-remote-receipt');check(!r.dirty,'local-conflict');check(receipt.expectedBase===r.base?.version,'stale-remote-base');const a={...next(r),raw:copy(receipt.raw),base:{version:receipt.version,raw:copy(receipt.raw)},dirty:false};return {active:a,result:view(a)}})
  }
  function exportBackup(s,t){
-  return run('readonly',(r,source)=>{auth(r,s,t);return {result:{format:'malix-4b4-synthetic-v1',state:copy(r),source:copy(source??null)}}})
+  return run('readonly',(r,source)=>{requireToken(r,s,t);return {result:{format:'malix-4b4-synthetic-v1',state:copy(r),source:sourceOwned(source,s)?copy(source):null}}})
  }
  function rollbackPlan(s,t,{quiescent=false}={}){
   check(quiescent,'legacy-writers-not-fenced');
-  return run('readonly',(r,source)=>{auth(r,s,t);check(source&&sameLegacy(source,legacySnapshot()),'legacy-diverged');return {result:{requiresExternalFence:true,activatesLegacy:false,latest:copy(r.raw),owner:r.owner,token:tokenOf(r),base:copy(r.base),original:copy(source.raw)}}})
+  return run('readonly',(r,source)=>{requireToken(r,s,t);check(sourceOwned(source,s)&&sameSource(source,legacySnapshot()),'legacy-diverged');return {result:{requiresExternalFence:true,activatesLegacy:false,latest:copy(r.raw),owner:r.owner,token:tokenOf(r),base:copy(r.base),original:copy(source.raw)}}})
  }
  function restore(s,bundle,expected){
   check(sessionOK(s)&&bundle?.format==='malix-4b4-synthetic-v1','bad-backup');
   const saved=bundle.state;check(saved?.mode==='active'&&saved.owner===s.owner&&rawMap(saved.raw)&&tokenEqual(expected,tokenOf(saved)),'bad-backup');
-  check(bundle.source===null||rawMap(bundle.source?.raw),'bad-backup');
+  check(bundle.source===null||sourceOwned(bundle.source,s)&&rawMap(bundle.source.raw)&&!own(bundle.source,'ownerless'),'bad-backup');
   return run('readwrite',(r,source)=>{check(!r&&!source,'restore-target-not-empty');
    const a={...copy(saved),session:s.session,epoch:epoch(),revision:1};return {active:a,...(bundle.source?{source:copy(bundle.source)}:{}),result:view(a)}});
  }
  function logout(s,t,receipt){
-  return run('readwrite',r=>{auth(r,s,t);check(!r.dirty&&receipt?.owner===r.owner&&receipt.version===r.base?.version&&same(receipt.raw,r.raw),'unsynced');return {active:{mode:'logged-out',epoch:epoch(),revision:r.revision+1},result:{ok:true}}})
+  return run('readwrite',r=>{requireToken(r,s,t);check(!r.dirty&&receipt?.owner===r.owner&&receipt.version===r.base?.version&&same(receipt.raw,r.raw),'unsynced');return {active:{mode:'logged-out',epoch:epoch(),revision:r.revision+1},result:{ok:true}}})
  }
  function startEmpty(s){
   check(sessionOK(s),'unverified-session');return run('readwrite',r=>{check(r?.mode==='logged-out','not-logged-out');const a={mode:'active',owner:s.owner,session:s.session,epoch:epoch(),revision:1,raw:{},base:null,dirty:false};return {active:a,result:view(a)}})
@@ -169,7 +172,7 @@ function factory({name,idb=globalThis.indexedDB,timeout=3000}={}){
  // Only model the new active DB deletion after an independently verified
  // remote-delete receipt. Never erase original localStorage in this prototype.
  function erase(s,t,receipt){
-  return run('readwrite',r=>{auth(r,s,t);check(receipt?.owner===r.owner&&receipt.deleted===true,'bad-delete-receipt');return {active:{mode:'logged-out',epoch:epoch(),revision:r.revision+1},removeSource:true,result:{ok:true,legacyRetained:true}}})
+  return run('readwrite',(r,source)=>{requireToken(r,s,t);check(receipt?.owner===r.owner&&receipt.deleted===true,'bad-delete-receipt');return {active:{mode:'logged-out',epoch:epoch(),revision:r.revision+1},removeSource:sourceOwned(source,s),result:{ok:true,legacyRetained:true}}})
  }
  return Object.freeze({migrate,read,mutate,acknowledge,applyRemote,exportBackup,rollbackPlan,restore,logout,startEmpty,erase,close});
 }
