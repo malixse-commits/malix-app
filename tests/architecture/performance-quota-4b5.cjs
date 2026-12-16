@@ -38,7 +38,7 @@ async function measure(years){
     t=performance.now();const body=JSON.stringify(v.raw);const decoded=JSON.parse(body);v=await store.acknowledge(A,v.token,{owner:A.owner,version:'synthetic-'+i,raw:decoded});sync.push(performance.now()-t);
    }
    const t2=performance.now(),backup=await store.exportBackup(A,v.token),exportMs=performance.now()-t2;
-   const estimate=await navigator.storage.estimate(),heap=performance.memory?.usedJSHeapSize??null;
+   const estimate=typeof navigator.storage?.estimate==='function'?await navigator.storage.estimate():{},heap=performance.memory?.usedJSHeapSize??null;
    return {migrationMs,add,edit,read,sync,exportMs,estimate,heap,backup,token:v.token,raw:v.raw};
   },{A,TIME,DAY});
   const b=await c.newPage();await b.goto(origin);await b.evaluate(name=>window.store=Malix4B4Synthetic.factory({name}),name);
