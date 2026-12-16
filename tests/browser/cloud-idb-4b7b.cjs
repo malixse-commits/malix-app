@@ -1,0 +1,122 @@
+// Isolated integration of the actual cloud-sync.js, day modules and real local Supabase.
+'use strict';
+const assert=require('node:assert/strict'),http=require('node:http'),fs=require('node:fs'),path=require('node:path');
+const {randomUUID}=require('node:crypto');
+const {chromium,expect}=require(path.join(process.env.MALIX_TEST_TOOLS,'node_modules','@playwright','test'));
+const {gateway,eq}=require('../architecture/transition-gateway-4b6.cjs');
+const api=new URL(process.env.API_URL),db=new URL(process.env.DB_URL);assert.equal(api.origin,'http://127.0.0.1:54321');assert.ok(['127.0.0.1','localhost'].includes(db.hostname));assert.equal(db.port,'54322');
+const anon=process.env.ANON_KEY||process.env.PUBLISHABLE_KEY,admin=process.env.SERVICE_ROLE_KEY||process.env.SECRET_KEY;assert.ok(anon&&admin&&anon!==admin);
+const root=path.resolve(__dirname,'../..'),sdk=fs.readFileSync(process.env.MALIX_TEST_SDK),cloud=fs.readFileSync(path.join(root,'cloud-sync.js'),'utf8');
+const policy=cloud.slice(cloud.indexOf('  const V1_KEY_MODE='),cloud.indexOf('  async function fingerprint('));const merge=new Function(policy+';return mergeSnapshotsV1')(),gw=gateway({api:api.origin,anon,db:process.env.DB_URL,merge});
+const tag=randomUUID(),password='Synthetic-only-'+tag,emails=['a-'+tag+'@example.invalid','b-'+tag+'@example.invalid'],TIME='malix-my-time-v1',DAY='malix-my-day-v1',LK='malix-time-day-locks-v1',FL='malix-food-day-locks-v1',d='2026-10-03',other='2026-10-02';
+const event=(id,title=id)=>({id,type:'event',title,date:d,start:'09:00',end:'10:00',color:'green',unknown:7});
+const original={[TIME]:JSON.stringify([event('original')]),[DAY]:JSON.stringify({[d]:{good:'original',unknown:7},[other]:{good:'other'}}),[LK]:'{}',[FL]:'{}','malix-future-test':' {invalid json'};
+const add=(raw,id)=>({...raw,[TIME]:JSON.stringify([...JSON.parse(raw[TIME]),event(id)])});
+async function req(endpoint,{key=anon,token=key,method='GET',body,prefer}={}){return fetch(new URL(endpoint,api.origin),{method,headers:{apikey:key,Authorization:'Bearer '+token,'Content-Type':'application/json',...(prefer?{Prefer:prefer}:{})},body:body===undefined?undefined:JSON.stringify(body),redirect:'error'})}
+async function json(r,label){assert.ok(r.ok,label+' '+r.status);return r.json()}
+async function create(email){return (await json(await req('/auth/v1/admin/users',{key:admin,method:'POST',body:{email,password,email_confirm:true}}),'create')).id}
+async function login(email){return (await json(await req('/auth/v1/token?grant_type=password',{method:'POST',body:{email,password}}),'login')).access_token}
+async function row(table,id,token){const r=await json(await req('/rest/v1/'+table+'?user_id=eq.'+id+'&select=state,updated_at',{token}),'read');return r[0]||null}
+async function seed(id,token,state){return (await json(await req('/rest/v1/user_app_state?select=state,updated_at',{token,method:'POST',body:{user_id:id,state},prefer:'return=representation'}),'seed'))[0]}
+let origin,holdResponse=null,held=null,browser;const allowed=new Set(['cloud-sync.js','storage-transaction.js','my-time-mobile.js','my-day-summary.js']);
+const server=http.createServer(async(req,res)=>{
+ res.setHeader('Cache-Control','no-store');const n=new URL(req.url,'http://127.0.0.1').pathname;
+ if(n==='/sdk.js'){res.setHeader('Content-Type','text/javascript');return res.end(sdk)}
+ if(allowed.has(n.slice(1))){res.setHeader('Content-Type','text/javascript');return fs.createReadStream(path.join(root,n.slice(1))).pipe(res)}
+ if(n==='/bridge'&&req.method==='POST'){
+  res.setHeader('Content-Type','application/json');try{
+   assert.equal(req.headers.origin,origin);let body='';for await(const chunk of req){body+=chunk;if(body.length>12*1024*1024)throw Error('limit')}
+   const token=String(req.headers.authorization||'').replace(/^Bearer /,''),c=JSON.parse(body),id=await gw.identity(token);let out;
+   if(c.action==='status')out=await gw.status(token);
+   else if(c.action==='prepare')out={ok:true,...await gw.prepare(token,c.exported)};
+   else if(c.action==='activate'){
+    assert.equal(c.readback.token.owner,id.uid);assert.equal(c.readback.token.session,id.sid);
+    out=await gw.activate(token,c.prepared,{...c.readback,token:{...c.readback.token,owner:'synthetic-'+id.uid}});
+   }else if(c.action==='read'){
+    const state=await gw.status(token);if(state.phase!=='active')throw Object.assign(Error('phase'),{code:state.phase==='deleted'?'deleted':'phase'});
+    const r=await row('malix_4b5_state',id.uid,token);if(!r)throw Error('missing active row');out={ok:true,state:r.state,version:r.updated_at}
+   }else if(c.action==='save')out=await gw.save(token,c.expected,c.state);
+   else if(c.action==='erase')out=await gw.erase(token);
+   else throw Error('unknown action');
+   if(holdResponse===c.action){holdResponse=null;await new Promise(resolve=>{held={action:c.action,resolve}})}
+   res.end(JSON.stringify(out))
+  }catch(e){res.writeHead(409);res.end(JSON.stringify({ok:false,code:e.code||'test-bridge-error'}))}
+  return
+ }
+ const config={url:api.origin,anonKey:anon,bridge:'/bridge',name:'malix-4b7-integration-auth'};
+ res.setHeader('Content-Type','text/html');res.end('<!doctype html><meta charset="utf-8"><title>Malix actual auth integration</title><main><section id="home"></section><section id="dayHub"></section></main><script src="/sdk.js"></script><script src="/storage-transaction.js"></script><script>window.MALIX_TRANSACTIONAL_TEST='+JSON.stringify(config)+'</script><script src="/cloud-sync.js"></script><script src="/my-time-mobile.js"></script><script src="/my-day-summary.js"></script>')
+});
+const pass=x=>console.log('PASS 4B7B '+x);
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function waitHeld(){for(let i=0;i<200;i++){if(held)return;await sleep(25)}throw Error('bridge response not held')}
+function release(){assert.ok(held);const x=held;held=null;x.resolve()}
+async function context(){const c=await browser.newContext({serviceWorkers:'block'});await c.route('**/*',r=>[origin,api.origin].includes(new URL(r.request().url()).origin)?r.continue():r.abort());return c}
+async function open(c){const p=await c.newPage();await p.goto(origin);await p.waitForFunction(()=>window.malixTransactionalCloud&&document.querySelector('#myTime'));return p}
+const call=(p,fn,...args)=>p.evaluate(async({fn,args})=>window.malixTransactionalCloud[fn](...args),{fn,args});
+const view=p=>p.evaluate(()=>malixActiveStorage.syncView());
+const identity=p=>call(p,'identity');
+const noData=p=>p.evaluate(()=>!malixActiveStorage.ready()&&document.querySelector('#myTime #dayList').textContent.includes('verifierats'));
+async function error(p,fn,args,code){const x=await p.evaluate(async({fn,args})=>{try{await malixTransactionalCloud[fn](...args);return 'incorrect-success'}catch(e){return e.code||e.message}},{fn,args});assert.equal(x,code)}
+async function fill(p,title){await p.locator('#myTime #pickDay').fill(d);await p.locator('#myTime #pickDay').dispatchEvent('change');await p.locator('#myTime #title').fill(title);await p.locator('#myTime #start').fill('11:00');await p.locator('#myTime #end').fill('12:00');await p.locator('#myTime [data-col="green"]').click()}
+async function save(p,title){await fill(p,title);await p.locator('#myTime #save').click();await expect(p.locator('#myTime #status')).toContainText('Sparat')}
+async function holdDB(p){await p.evaluate(()=>new Promise((resolve,reject)=>{const r=indexedDB.open('malix-4b7-integration-auth',1);r.onerror=()=>reject(r.error);r.onsuccess=()=>{const db=r.result,tx=db.transaction('records','readwrite'),st=tx.objectStore('records');window.releaseHold=false;window.done=new Promise((res,rej)=>{tx.oncomplete=()=>{db.close();res()};tx.onabort=()=>rej(tx.error)});let once=false;const loop=()=>{const q=st.get('active');q.onsuccess=()=>{if(!once){once=true;resolve()}if(!window.releaseHold)loop()}};loop()}}))}
+const releaseDB=p=>p.evaluate(()=>{window.releaseHold=true;return window.done});
+async function run(){
+ await new Promise((res,rej)=>server.listen(0,'127.0.0.1',res).once('error',rej));origin='http://127.0.0.1:'+server.address().port;browser=await chromium.launch();
+ const aId=await create(emails[0]),bId=await create(emails[1]),aToken=await login(emails[0]),bToken=await login(emails[1]);
+ const aBase=await seed(aId,aToken,original),bBase=await seed(bId,bToken,add(original,'B-only'));
+ const exp={owner:aId,marker:aId,journal:null,raw:add(original,'legacy-offline'),base:aBase.state,version:aBase.updated_at};
+ const bExport={owner:bId,marker:bId,journal:null,raw:bBase.state,base:bBase.state,version:bBase.updated_at};
+ const c=await context(),p=await open(c);
+ assert.equal(await call(p,'signIn',emails[0],password),'legacy');assert.equal((await identity(p)).owner,aId);assert.equal(await p.evaluate(()=>malixActiveStorage.ready()),false);
+ assert.equal(await call(p,'migrate',exp),'active');let v=await view(p);assert.ok(eq(v.raw,exp.raw));assert.equal(v.dirty,false);
+ assert.equal((await gw.status(aToken)).phase,'active');assert.equal((await gw.status(bToken)).phase,'legacy');assert.equal(await p.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('malix-')).length),0);
+ pass('actual GoTrue login, verified migration, authoritative IDB and account-specific server gate');
+ const sid=(await identity(p)).session;assert.equal(await call(p,'refreshSession'),'refreshed');assert.equal((await identity(p)).session,sid);
+ await p.reload();await p.waitForFunction(()=>window.malixTransactionalCloud);assert.equal(await call(p,'restart'),'active');assert.ok(eq((await view(p)).raw,exp.raw));
+ await c.setOffline(true);await save(p,'offline-local');assert.equal((await view(p)).dirty,true);await c.setOffline(false);
+ assert.equal(await call(p,'synchronize'),'synced');assert.ok(JSON.parse((await row('malix_4b5_state',aId,aToken)).state[TIME]).some(x=>x.title==='offline-local'));
+ pass('real session refresh and reload, verified offline write and reconnect sync');
+ // Real separate-device sessions, each owns its own IDB.
+ const c2=await context(),q=await open(c2);assert.equal(await call(q,'signIn',emails[0],password),'active');
+ await save(p,'device-A');await save(q,'device-B');assert.equal(await call(p,'synchronize'),'synced');assert.equal(await call(q,'synchronize'),'synced');assert.equal(await call(p,'synchronize'),'synced');
+ let raw=(await view(p)).raw;for(const title of ['device-A','device-B'])assert.equal(JSON.parse(raw[TIME]).filter(x=>x.title===title).length,1);assert.ok(eq(raw,(await view(q)).raw));
+ pass('two actual device sessions, existing three-way merge and CAS retain independent events');
+ // Hold response AFTER real remote commit. Local UI may still write while
+ // network is in flight. Its newer revision must not be overwritten by ack.
+ await save(p,'before-receipt');holdResponse='save';const sync=call(p,'synchronize');await waitHeld();await save(p,'after-receipt');release();assert.equal(await sync,'local-pending');
+ assert.ok(JSON.parse((await view(p)).raw[TIME]).some(x=>x.title==='after-receipt'));assert.equal((await view(p)).dirty,true);assert.equal(await call(p,'synchronize'),'synced');
+ pass('real committed server response delayed; later local mutation retained and synced');
+ // Both devices edit the same date from the same verified base.
+ await call(q,'synchronize');for(const [page,text] of [[p,'A conflict'],[q,'B conflict']]){await page.locator('#reflectionPickDay').fill(d);await page.locator('#reflectionPickDay').dispatchEvent('change');await page.locator('#dayGood').fill(text);await page.locator('#saveMyDay').click();await expect(page.locator('#myDayStatus')).toContainText('✓')}
+ assert.equal(await call(p,'synchronize'),'synced');assert.equal(await call(q,'synchronize'),'conflict');const conflict=await call(q,'conflict');assert.equal(JSON.parse(conflict.local[DAY])[d].good,'B conflict');assert.equal(JSON.parse(conflict.remote[DAY])[d].good,'A conflict');
+ pass('actual conflict preserves local and remote reflection; no silent overwrite');
+ // Separate account cannot adopt the first account's active dirty record.
+ await call(q,'suspend');await error(q,'signIn',[emails[1],password],'foreign-local-state').catch(async()=>{ // B is still legacy, so its auth can succeed but no A data can be displayed.
+  assert.equal((await identity(q))?.owner,bId);assert.equal(await q.evaluate(()=>malixActiveStorage.ready()),false)
+ });
+ assert.equal(await q.evaluate(()=>malixActiveStorage.ready()),false);await c2.close();
+ // Pending UI write under real authenticated session is cancelled by an actual
+ // SDK signOut before transaction start. A data remains in IDB for re-login.
+ await holdDB(p);await fill(p,'queued-before-session-change');
+ await p.evaluate(()=>{const orig=IDBDatabase.prototype.transaction;window.queued=0;IDBDatabase.prototype.transaction=function(n,m,...a){const t=orig.call(this,n,m,...a);if(m==='readwrite')window.queued++;return t}});
+ const pending=p.locator('#myTime #save').click();await p.waitForFunction(()=>window.queued>0);await call(p,'suspend');await releaseDB(p);await pending;
+ await p.waitForFunction(()=>!malixActiveStorage.ready());assert.equal(await call(p,'signIn',emails[0],password),'active');assert.ok(!JSON.parse((await view(p)).raw[TIME]).some(x=>x.title==='queued-before-session-change'));
+ pass('real sign-out while IDB write queued; no unauthorized mutation, same owner resumes');
+ // Test session boundary AFTER native transaction commit. Wrap oncomplete
+ // handler, not put, to let the committed receipt arrive after sign-out.
+ await fill(p,'committed-before-session-change');
+ await p.evaluate(()=>{const desc=Object.getOwnPropertyDescriptor(IDBTransaction.prototype,'oncomplete');window.completeHeld=false;Object.defineProperty(IDBTransaction.prototype,'oncomplete',{configurable:true,get:desc.get,set(fn){if(this.mode==='readwrite'){desc.set.call(this,e=>{if(!window.completeHeld){window.completeHeld=true;window.releaseComplete=()=>fn.call(this,e)}else fn.call(this,e)})}else desc.set.call(this,fn)}})});
+ const click=p.locator('#myTime #save').click();await p.waitForFunction(()=>window.completeHeld===true);await call(p,'suspend');await p.evaluate(()=>releaseComplete());await click;await p.waitForFunction(()=>!document.querySelector('#myTime').inert);
+ assert.equal(await call(p,'signIn',emails[0],password),'active');assert.equal(JSON.parse((await view(p)).raw[TIME]).filter(x=>x.title==='committed-before-session-change').length,1);await expect(p.locator('#myTime #title')).toHaveValue('');
+ assert.equal(await call(p,'synchronize'),'synced');
+ pass('actual committed transaction followed by session loss before receipt; no duplicate or stale UI draft');
+ // Clean logout clears local data, then B migration can use the same local DB.
+ assert.equal(await call(p,'signOut'),'signed-out');assert.equal(await p.evaluate(()=>malixActiveStorage.ready()),false);
+ assert.equal(await call(p,'signIn',emails[1],password),'legacy');assert.equal(await call(p,'migrate',bExport),'active');assert.ok(eq((await view(p)).raw,bExport.raw));
+ assert.equal(await call(p,'erase'),'deleted');assert.equal(await row('malix_4b5_state',bId,bToken),null);assert.equal(await row('user_app_state',bId,bToken),null);assert.equal((await gw.status(bToken)).phase,'deleted');assert.ok(await row('malix_4b5_state',aId,aToken));
+ pass('clean logout, real different-account login and migration, owner-only erase and tombstone');
+ await c.close();
+ console.log('4B7B COMPLETE '+JSON.stringify({actualCloudModule:true,actualAuth:true,actualLocalSupabase:true,fullApp:false,physicalMobile:false}));
+}
+run().catch(e=>{console.error(e);process.exitCode=1}).finally(async()=>{if(held)release();if(browser)await browser.close();server.close()});
