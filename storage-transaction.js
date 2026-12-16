@@ -63,7 +63,7 @@ function ensureChangeScope(raw,k,parsed,d){
   }
  }
 }
-function create({name,session,idb=globalThis.indexedDB}){
+function create({name,session,idb=globalThis.indexedDB,cloudMerge=null}){
  check(typeof session==='function'&&typeof name==='string'&&name.startsWith('malix-4b7-integration-'),'integration-only');
  let db=null,opening=null,projection=null,closed=false;
  const versions=new WeakMap();
@@ -95,7 +95,13 @@ function create({name,session,idb=globalThis.indexedDB}){
    tx.onerror=e=>{const x=e.target?.error||tx.error;cause=cause||error(x?.name==='QuotaExceededError'?'quota':'transaction-error','Uppgifterna kunde inte sparas. Försök igen.')};
    tx.onabort=()=>reject(cause||error(tx.error?.name==='QuotaExceededError'?'quota':'abort','Uppgifterna kunde inte sparas. Din text finns kvar.'));
    tx.oncomplete=()=>{
-    if(!sameAccount(session(),committed)){projection=null;reject(error('account-or-session'));return}
+    if(!sameAccount(session(),committed)){
+     projection=null;
+     // A committed write is not a failed write. Return only its original
+     // receipt, never another account's data, and do not publish its view.
+     if(mode==='readwrite'&&committed){try{channel?.postMessage({revision:committed.revision,epoch:committed.epoch})}catch{}resolve(result);return}
+     reject(error('account-or-session'));return
+    }
     project(committed);
     if(mode==='readwrite'){
      try{channel?.postMessage({revision:committed.revision,epoch:committed.epoch})}catch{}
@@ -114,7 +120,7 @@ function create({name,session,idb=globalThis.indexedDB}){
    };
   });
  }
- function ensure(){check(projection&&sameAccount(session(),projection),'account-or-session');return projection}
+ function ensure(){check(projection&&projection.mode==='active'&&sameAccount(session(),projection),'account-or-session');return projection}
  function bootstrap(raw){
   check(rawOK(raw),'invalid-source');
   return run('readwrite',(r,s)=>{
@@ -124,6 +130,52 @@ function create({name,session,idb=globalThis.indexedDB}){
   });
  }
  function refresh(){return run('readonly',(r,s)=>{authorized(r,s);return{record:r,result:token(r)}})}
+ // Called only by the authenticated cloud coordinator in the isolated mount.
+ // Rebinding cannot adopt a different owner's record, including dirty data.
+ function resumeVerified(remote){
+  check(remote&&rawOK(remote.raw)&&typeof remote.version==='string','invalid-remote');
+  const v=copy(remote);
+  return run('readwrite',(r,s)=>{
+   if(r&&r.mode!=='empty'){
+    check(r.owner===s.owner&&r.mode==='active'&&rawOK(r.raw),'foreign-local-state');
+    const next={...r,session:s.session,revision:r.revision+1};
+    return{record:next,result:token(next),write:true}
+   }
+   const next={mode:'active',owner:s.owner,session:s.session,epoch:crypto.randomUUID(),revision:1,raw:v.raw,base:v,dirty:false};
+   return{record:next,result:token(next),write:true}
+  })
+ }
+ function syncView(){return run('readonly',(r,s)=>{authorized(r,s);return{record:r,result:{token:token(r),raw:copy(r.raw),base:copy(r.base),dirty:r.dirty}}})}
+ function settleSync(start,remote){
+  check(typeof cloudMerge==='function'&&rawOK(start?.raw)&&rawOK(remote?.raw)&&typeof remote.version==='string','invalid-sync');
+  const a=copy(start),b=copy(remote);
+  return run('readwrite',(r,s)=>{
+   authorized(r,s);check(a.token.owner===r.owner&&a.token.session===r.session&&a.token.epoch===r.epoch,'stale-receipt');
+   check(JSON.stringify(r.base)===JSON.stringify(a.base),'stale-receipt');
+   // The remote result corresponds to the captured snapshot. Any new local
+   // changes are merged against that exact snapshot, never overwritten.
+   const merged=cloudMerge(a.raw,r.raw,b.raw);
+   if(merged.status!=='merged')return{record:r,result:{status:'conflict'},write:false};
+   check(rawOK(merged.state),'invalid-remote');
+   const next={...r,revision:r.revision+1,raw:merged.state,base:b,dirty:!exact(merged.state,b.raw)};
+   return{record:next,result:{status:next.dirty?'local-pending':'synced',token:token(next)},write:true}
+  })
+ }
+ function releaseClean(){
+  return run('readwrite',(r,s)=>{
+   authorized(r,s);check(!r.dirty&&r.base&&exact(r.raw,r.base.raw),'unsynced');
+   // An owner-free tombstone has no app data. It is not a second store.
+   const next={mode:'empty',owner:s.owner,session:s.session,epoch:r.epoch,revision:r.revision+1,raw:{},base:null,dirty:false};
+   return{record:next,result:{released:true},write:true}
+  }).then(x=>{projection=null;return x})
+ }
+ function clearDeleted(receipt){
+  check(receipt?.phase==='deleted'&&receipt.owner===session()?.owner,'invalid-delete-receipt');
+  return run('readwrite',(r,s)=>{
+   authorized(r,s);const next={mode:'empty',owner:s.owner,session:s.session,epoch:r.epoch,revision:r.revision+1,raw:{},base:null,dirty:false};
+   return{record:next,result:{released:true},write:true}
+  }).then(x=>{projection=null;return x})
+ }
  function get(k){if(k==='malixLocalOwnerV1')return ensure().owner;check(keyOK(k),'invalid-key');return value(ensure().raw,k)}
  function capture(k){const r=ensure();check(keyOK(k),'invalid-key');return {key:k,raw:value(r.raw,k),owner:r.owner,version:token(r)}}
  function captureMany(keys){const r=ensure();return {owner:r.owner,version:token(r),raw:keys.map(k=>{check(keyOK(k),'invalid-key');return[k,value(r.raw,k)]})}}
@@ -160,8 +212,12 @@ function create({name,session,idb=globalThis.indexedDB}){
   for(const d of dependencies)requireCurrent(d);
   return commit({version:t.version,expected:[t,...dependencies.filter(d=>d.key!==k)].map(d=>[d.key,d.raw]),changes:[[k,JSON.stringify(v)]],date,lockPolicy});
  }
- const api=Object.freeze({bootstrap,refresh,get,capture,captureMany,current,requireCurrent,read,token:v=>versions.get(v),commit,writeDay,owner:()=>{const s=session();return ownerOK(s)?s.owner:null},ready:()=>{try{ensure();return true}catch{return false}},snapshot:()=>copy(ensure().raw),version:()=>token(ensure()),close(){closed=true;projection=null;channel?.close();db?.close();db=null}});
- if(channel)channel.onmessage=()=>{refresh().then(()=>document.dispatchEvent(new CustomEvent('malix-transactional-updated'))).catch(()=>{projection=null;document.dispatchEvent(new CustomEvent('malix-transactional-updated'))})};
+ const api=Object.freeze({bootstrap,refresh,resumeVerified,syncView,settleSync,releaseClean,clearDeleted,invalidate(){projection=null},get,capture,captureMany,current,requireCurrent,read,token:v=>versions.get(v),commit,writeDay,owner:()=>{const s=session();return ownerOK(s)?s.owner:null},ready:()=>{try{ensure();return true}catch{return false}},snapshot:()=>copy(ensure().raw),version:()=>token(ensure()),close(){closed=true;projection=null;channel?.close();db?.close();db=null}});
+ let readGeneration=0;
+ const refreshVisible=()=>{if(closed||!ownerOK(session()))return;const generation=++readGeneration;refresh().then(()=>{if(generation===readGeneration)document.dispatchEvent(new CustomEvent('malix-transactional-updated'))}).catch(()=>{if(generation===readGeneration){projection=null;document.dispatchEvent(new CustomEvent('malix-transactional-updated'))}})};
+ if(channel)channel.onmessage=refreshVisible;
+ window.addEventListener('focus',refreshVisible);
+ document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')refreshVisible()});
  return api;
 }
 // Explicit integration mount only, disallowed alongside the ordinary legacy
