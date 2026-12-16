@@ -1,0 +1,30 @@
+name: My day 4B6 native migration quota
+on:
+  push:
+    branches: [my-day-review]
+    paths:
+      - '.github/workflows/my-day-quota-4b6.yml'
+      - 'tests/architecture/migration-quota-4b6.cjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  quota:
+    if: github.event.repository.private == false && github.ref == 'refs/heads/my-day-review'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Pinned tools
+        run: |
+          git rev-parse HEAD
+          node --check tests/architecture/migration-quota-4b6.cjs
+          npm install --prefix "$RUNNER_TEMP/malix-tools" --no-audit --no-fund --save-exact @playwright/test@1.56.1
+          "$RUNNER_TEMP/malix-tools/node_modules/.bin/playwright" install --with-deps firefox
+      - name: Native migration quota, bounded disposable profiles
+        env:
+          MALIX_TEST_TOOLS: ${{ runner.temp }}/malix-tools
+        run: node tests/architecture/migration-quota-4b6.cjs
