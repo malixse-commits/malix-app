@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/workflows/my-day-idb-4b7.yml'
       - 'storage-transaction.js'
+      - 'cloud-sync.js'
+      - 'tests/browser/cloud-idb-4b7b.cjs'
       - 'my-time-mobile.js'
       - 'my-day-summary.js'
       - 'tests/browser/my-day-idb-4b7.cjs'

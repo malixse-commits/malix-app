@@ -45,8 +45,8 @@ jobs:
           supabase init --help
           supabase init
           # Constrain only this disposable auth server's JWT lifetime.
-          sed -i -E 's/^jwt_expiry = [0-9]+/jwt_expiry = 300/' supabase/config.toml
-          grep '^jwt_expiry = 300$' supabase/config.toml
+          sed -i -E 's/^jwt_expiry = [0-9]+/jwt_expiry = 120/' supabase/config.toml
+          grep '^jwt_expiry = 120$' supabase/config.toml
           supabase migration new --help
           supabase migration new malix_test_baseline
           cp "$GITHUB_WORKSPACE/supabase-schema.sql" supabase/migrations/*_malix_test_baseline.sql

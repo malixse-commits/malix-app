@@ -130,7 +130,7 @@ async function run(){
  await c.close();
  // Actual existing login view and automatic synchronization. Use fresh accounts
  // and contexts, so prior explicit test assertions are retained unchanged.
- const ae='auto-'+tag+'@example.invalid',aid=await create(ae),at=await login(ae),ab=await seed(aid,at,original);
+ const ae='auto-'+tag+'@example.invalid',aid=await create(ae);let at=await login(ae);const ab=await seed(aid,at,original);
  const ac=await context(),ap=await open(ac,true);
  await ap.locator('[data-gate-email]').fill(ae);await ap.locator('[data-gate-password]').fill(password);await ap.locator('[data-gate-signin]').click();
  await ap.waitForFunction(()=>malixTransactionalCloud.identity()!==null);
@@ -145,6 +145,27 @@ async function run(){
  await ap.reload();await ap.waitForFunction(()=>window.malixTransactionalCloud&&malixActiveStorage.ready());
  assert.ok(JSON.parse((await view(ap)).raw[TIME]).some(x=>x.title==='auto-offline'));
  pass('existing login view, automatic push, offline reconnect and automatic restart');
+ const browserToken=page=>page.evaluate(()=>{for(let i=0;i<sessionStorage.length;i++){const k=sessionStorage.key(i);if(/^sb-.*-auth-token$/.test(k)){const v=JSON.parse(sessionStorage.getItem(k));if(v.access_token)return v.access_token}}throw Error('missing SDK session')});
+ const jwt=t=>JSON.parse(Buffer.from(t.split('.')[1],'base64url'));
+ const first=await browserToken(ap),firstClaim=jwt(first);assert.ok(firstClaim.exp-Math.floor(Date.now()/1000)<150);
+ await ap.waitForFunction(first=>{for(let i=0;i<sessionStorage.length;i++){const k=sessionStorage.key(i);if(/^sb-.*-auth-token$/.test(k)){const v=JSON.parse(sessionStorage.getItem(k));if(v.access_token&&v.access_token!==first&&malixActiveStorage.ready())return true}}return false},first,{timeout:150000});
+ const renewed=await browserToken(ap);assert.notEqual(renewed,first);assert.equal(jwt(renewed).session_id,firstClaim.session_id);
+ assert.equal((await identity(ap)).session,firstClaim.session_id);
+ at=await login(ae);await save(ap,'auto-renewed');await serverHas('auto-renewed');
+ pass('actual SDK automatic token renewal without explicit refresh; same session and automatic cloud write');
+ await ac.setOffline(true);await save(ap,'offline-until-real-expiry');const expirySeconds=jwt(await browserToken(ap)).exp;
+ await ap.waitForFunction(()=>malixTransactionalCloud.identity()===null&&!malixActiveStorage.ready(),null,{timeout:150000});
+ assert.ok(Date.now()/1000>=expirySeconds);const oldAuth=await req('/auth/v1/user',{token:renewed});assert.ok(!oldAuth.ok);
+ await expect(ap.locator('#malixAuthGate')).toBeVisible();
+ await ac.setOffline(false);await ap.waitForFunction(()=>malixActiveStorage.ready()&&malixTransactionalCloud.identity()!==null,null,{timeout:45000});
+ at=await login(ae);await serverHas('offline-until-real-expiry');
+ assert.ok(JSON.parse((await view(ap)).raw[TIME]).some(x=>x.title==='offline-until-real-expiry'));
+ pass('real access-token expiry while offline gates data, automatic renewal on reconnect retains unsynced write');
+ const victim=await browserToken(ap);const revoked=await req('/auth/v1/logout?scope=local',{token:victim,method:'POST'});assert.ok(revoked.ok);
+ await ap.waitForFunction(()=>!malixActiveStorage.ready()&&malixTransactionalCloud.identity()===null,null,{timeout:30000});
+ await ap.locator('[data-gate-email]').fill(ae);await ap.locator('[data-gate-password]').fill(password);await ap.locator('[data-gate-signin]').click();
+ await ap.waitForFunction(()=>malixActiveStorage.ready(),null,{timeout:30000});assert.ok(JSON.parse((await view(ap)).raw[TIME]).some(x=>x.title==='auto-renewed'));
+ at=await login(ae);pass('actual external session revocation detected automatically; fresh login resumes same owner');
  // Server erasure commits before the HTTP response is delivered. Close the
  // document at that exact boundary; durable local intent must survive.
  holdResponse='erase';const deletion=call(ap,'erase').catch(()=>null);await waitHeld();assert.equal((await gw.status(at)).phase,'deleted');
