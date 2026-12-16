@@ -361,5 +361,104 @@
     }catch(error){console.error(error);blockAuthentication(error)}
     finally{authBusy=false;if(pendingLocal&&user&&!explicitlyLoggedOut())schedulePush();notifyAccountReady()}
   }
+  // 4B.7b: explicit isolated integration boot, not enabled by index.html.
+  // Reuse the exact existing mergeSnapshotsV1 policy above.
+  function startTransactionalIntegration(config){
+    if(location.hostname!=='127.0.0.1'||new URL(config.url).origin!=='http://127.0.0.1:54321'||new URL(config.bridge,location.origin).origin!==location.origin||!window.MalixTransactionalStorage||!window.supabase)throw Error('integration-only');
+    const sdk=window.supabase.createClient(config.url,config.anonKey,{auth:{persistSession:true,autoRefreshToken:false,detectSessionInUrl:false,storage:sessionStorage}});
+    let proof=null,access=null,generation=0,busy=false,conflict=null;
+    const store=window.MalixTransactionalStorage.mountForIntegration({name:config.name,session:()=>proof,cloudMerge:mergeSnapshotsV1});
+    const fail=code=>Object.assign(Error(code),{code});
+    const require=(v,code)=>{if(!v)throw fail(code)};
+    const active=()=>proof&&Date.now()<proof.expires;
+    const notify=()=>document.dispatchEvent(new CustomEvent('malix-transactional-updated'));
+    function invalidate(){generation++;proof=null;access=null;store.invalidate();notify()}
+    function claims(session){const x=session.access_token.split('.')[1];return JSON.parse(atob(x.replace(/-/g,'+').replace(/_/g,'/')))}
+    function guard(g){require(g===generation&&active(),'account-or-session')}
+    async function bridge(token,action,args={}){
+      const response=await fetch(config.bridge,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action,...args}),cache:'no-store',redirect:'error'});
+      const data=await response.json();if(!response.ok||!data.ok)throw fail(data.code||'server-error');return data
+    }
+    function rawRow(r){require(r&&typeof r.version==='string'&&r.state&&typeof r.state==='object'&&!Array.isArray(r.state),'invalid-remote');return{version:r.version,raw:r.state}}
+    async function verify(session,g){
+      require(session?.access_token,'signed-out');
+      const {data,error}=await sdk.auth.getUser(session.access_token);
+      if(error)throw fail('authentication');
+      const c=claims(session);
+      require(g===generation&&data.user?.id===c.sub&&typeof c.session_id==='string'&&c.exp*1000>Date.now(),'authentication');
+      const status=await bridge(session.access_token,'status');
+      require(g===generation,'account-or-session');
+      proof={owner:data.user.id,session:c.session_id,verified:true,expires:c.exp*1000};access=session.access_token;
+      return status
+    }
+    async function openVerified(session,g){
+      const status=await verify(session,g);guard(g);
+      if(status.phase==='deleted'){await store.clearDeleted({phase:'deleted',owner:proof.owner});invalidate();throw fail('deleted')}
+      if(status.phase==='active'){
+        const row=await bridge(access,'read');guard(g);await store.resumeVerified(rawRow(row));guard(g);notify();return 'active'
+      }
+      notify();return status.phase
+    }
+    // Supabase auth callbacks must not await SDK calls while its lock is held.
+    sdk.auth.onAuthStateChange((ev,session)=>{
+      if(ev==='SIGNED_OUT'){invalidate();return}
+      if(proof&&session){try{const c=claims(session);if(c.sub!==proof.owner||c.session_id!==proof.session)invalidate()}catch{invalidate()}}
+    });
+    async function signIn(email,password){
+      require(!busy&&!proof,'sign-in-state');busy=true;const g=++generation;
+      try{const r=await sdk.auth.signInWithPassword({email,password});if(r.error)throw fail('authentication');return await openVerified(r.data.session,g)}
+      catch(e){if(g===generation)invalidate();throw e}finally{busy=false}
+    }
+    async function restart(){
+      require(!busy&&!proof,'restart-state');busy=true;const g=++generation;
+      try{const r=await sdk.auth.getSession();if(r.error||!r.data.session)throw fail('authentication');return await openVerified(r.data.session,g)}
+      catch(e){if(g===generation)invalidate();throw e}finally{busy=false}
+    }
+    async function refreshSession(){
+      require(!busy&&proof,'refresh-state');busy=true;const g=generation,previous=proof;
+      try{const r=await sdk.auth.refreshSession();if(r.error)throw fail('authentication');const status=await verify(r.data.session,g);guard(g);require(previous.owner===proof.owner&&previous.session===proof.session,'session-changed');if(status.phase==='deleted'){await store.clearDeleted({phase:'deleted',owner:proof.owner});invalidate();throw fail('deleted')}notify();return 'refreshed'}
+      catch(e){if(g===generation)invalidate();throw e}finally{busy=false}
+    }
+    async function migrate(exported){
+      require(!busy&&active(),'migration-state');busy=true;const g=generation;
+      try{
+        const prepared=await bridge(access,'prepare',{exported});guard(g);
+        const staged=await store.prepareVerified(prepared.candidate,prepared.attempt);guard(g);
+        const result=await bridge(access,'activate',{prepared,readback:staged});guard(g);
+        await store.resumeVerified(rawRow(result));guard(g);notify();return 'active'
+      }finally{busy=false}
+    }
+    async function synchronize(){
+      require(!busy&&active()&&store.ready(),'sync-state');busy=true;const g=generation;
+      try{
+        const start=await store.syncView();guard(g);const remote=rawRow(await bridge(access,'read'));guard(g);
+        require(start.base,'missing-base');
+        const result=mergeSnapshotsV1(start.base.raw,start.raw,remote.raw);
+        if(result.status!=='merged'){conflict={owner:proof.owner,session:proof.session,local:start.raw,remote:remote.raw,base:start.base.raw};return 'conflict'}
+        const same=stableJson(result.state)===stableJson(remote.raw);
+        const accepted=same?remote:rawRow(await bridge(access,'save',{expected:remote.version,state:result.state}));
+        guard(g);const settled=await store.settleSync(start,accepted);guard(g);
+        if(settled.status==='conflict'){conflict={owner:proof.owner,session:proof.session,local:(await store.syncView()).raw,remote:accepted.raw,base:start.raw};return 'conflict'}
+        conflict=null;return settled.status
+      }catch(e){if(['authentication','session','deleted'].includes(e.code)&&g===generation)invalidate();throw e}finally{busy=false}
+    }
+    async function signOut(){
+      require(!busy&&active(),'logout-state');await synchronize();
+      const g=generation;busy=true;
+      try{guard(g);await store.releaseClean();guard(g);const r=await sdk.auth.signOut({scope:'local'});if(r.error)throw fail('logout-failed');invalidate();return 'signed-out'}
+      finally{busy=false}
+    }
+    async function erase(){
+      require(!busy&&active(),'delete-state');busy=true;const g=generation;
+      try{const receipt=await bridge(access,'erase');guard(g);await store.clearDeleted({phase:receipt.phase,owner:proof.owner});guard(g);await sdk.auth.signOut({scope:'local'});invalidate();return 'deleted'}
+      finally{busy=false}
+    }
+    // No implicit migration, no localStorage app writes, no automatic
+    // activation of any remaining legacy writer. The test boot owns this path.
+    window.malixAccountDataReady=()=>!!active()&&store.ready();
+    window.malixCommitFoodChanges=()=>{throw fail('unsupported-writer')};
+    window.malixTransactionalCloud=Object.freeze({signIn,restart,refreshSession,migrate,synchronize,signOut,erase,identity:()=>active()?{owner:proof.owner,session:proof.session}:null,conflict:()=>active()&&conflict?.owner===proof.owner&&conflict.session===proof.session?structuredClone(conflict):null});
+  }
+  if(window.MALIX_TRANSACTIONAL_TEST){startTransactionalIntegration(window.MALIX_TRANSACTIONAL_TEST);return;}
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
 })();
