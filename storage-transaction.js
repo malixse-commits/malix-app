@@ -12,7 +12,7 @@ const rawOK=x=>obj(x)&&Object.entries(x).every(([k,v])=>keyOK(k)&&typeof v==='st
 const message='Uppgifterna har ändrats eller kontot är inte redo. Din text finns kvar.';
 const error=(code,msg=message)=>Object.assign(new Error(msg),{code});
 const check=(x,c,m)=>{if(!x)throw error(c,m)};
-const ownerOK=s=>obj(s)&&typeof s.owner==='string'&&s.owner.length>0&&typeof s.session==='string'&&s.session.length>0&&s.verified===true;
+const ownerOK=s=>obj(s)&&typeof s.owner==='string'&&s.owner.length>0&&typeof s.session==='string'&&s.session.length>0&&s.verified===true&&(s.expires===undefined||Number.isFinite(s.expires)&&Date.now()<s.expires);
 const token=r=>({owner:r.owner,session:r.session,epoch:r.epoch,revision:r.revision});
 const sameToken=(a,b)=>a&&b&&a.owner===b.owner&&a.session===b.session&&a.epoch===b.epoch&&a.revision===b.revision;
 const sameAccount=(s,r)=>ownerOK(s)&&s.owner===r?.owner&&s.session===r?.session;
@@ -143,6 +143,7 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null}){
      const next={...r,mode:'active',session:s.session,revision:r.revision+1,base:v,dirty:false};
      return{record:next,result:token(next),write:true}
     }
+    if(r.session===s.session)return{record:r,result:token(r),write:false};
     const next={...r,session:s.session,revision:r.revision+1};
     return{record:next,result:token(next),write:true}
    }
@@ -165,6 +166,7 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null}){
   return run('readwrite',(r,s)=>{
    authorized(r,s);check(a.token.owner===r.owner&&a.token.session===r.session&&a.token.epoch===r.epoch,'stale-receipt');
    check(JSON.stringify(r.base)===JSON.stringify(a.base),'stale-receipt');
+   if(r.base&&b.version===r.base.version)check(exact(b.raw,r.base.raw),'stale-receipt');
    // The remote result corresponds to the captured snapshot. Any new local
    // changes are merged against that exact snapshot, never overwritten.
    const merged=cloudMerge(a.raw,r.raw,b.raw);
@@ -185,7 +187,7 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null}){
  function clearDeleted(receipt){
   check(receipt?.phase==='deleted'&&receipt.owner===session()?.owner,'invalid-delete-receipt');
   return run('readwrite',(r,s)=>{
-   check(r?.owner===s.owner&&['active','prepared','empty'].includes(r.mode),'foreign-local-state');const next={mode:'empty',owner:s.owner,session:s.session,epoch:r.epoch,revision:r.revision+1,raw:{},base:null,dirty:false};
+   check(!r||r.owner===s.owner&&['active','prepared','empty'].includes(r.mode),'foreign-local-state');const next={mode:'empty',owner:s.owner,session:s.session,epoch:r?.epoch||crypto.randomUUID(),revision:(r?.revision||0)+1,raw:{},base:null,dirty:false};
    return{record:next,result:{released:true},write:true}
   }).then(x=>{projection=null;return x})
  }
