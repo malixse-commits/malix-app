@@ -46,38 +46,7 @@ jobs:
           supabase init
           # Constrain only this disposable auth server's JWT lifetime.
           sed -i -E 's/^jwt_expiry = [0-9]+/jwt_expiry = 300/' supabase/config.toml
-          grep '^jwt_expiry = 300 supabase/config.toml
-          supabase migration new --help
-          supabase migration new malix_test_baseline
-          cp "$GITHUB_WORKSPACE/supabase-schema.sql" supabase/migrations/*_malix_test_baseline.sql
-          cat "$GITHUB_WORKSPACE/tests/architecture/local-4b5-schema.sql" "$GITHUB_WORKSPACE/tests/architecture/local-4b6-transition.sql" >> supabase/migrations/*_malix_test_baseline.sql
-          supabase start --help
-          supabase start
-          supabase status --help
-          supabase status -o env > "$RUNNER_TEMP/malix-local.env"
-          chmod 600 "$RUNNER_TEMP/malix-local.env"
-      - name: Install Chromium and actual app SDK
-        run: |
-          playwright install --with-deps chromium
-          curl --fail --silent --show-error --location --max-time 60 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2' -o "$RUNNER_TEMP/malix-supabase.js"
-      - name: Actual cloud module and real local Supabase with authoritative IDB
-        run: |
-          set -euo pipefail
-          set -a
-          source "$RUNNER_TEMP/malix-local.env"
-          set +a
-          export MALIX_TEST_SDK="$RUNNER_TEMP/malix-supabase.js"
-          node tests/browser/cloud-idb-4b7b.cjs
-      - name: Stop disposable database
-        if: always()
-        run: |
-          if [ -f "$RUNNER_TEMP/malix-local-db/supabase/config.toml" ] && command -v supabase >/dev/null; then
-            cd "$RUNNER_TEMP/malix-local-db"
-            supabase stop --help
-            supabase stop --no-backup
-          fi
-          rm -f "$RUNNER_TEMP/malix-local.env" "$RUNNER_TEMP/malix-supabase.js"
- supabase/config.toml
+          grep '^jwt_expiry = 300$' supabase/config.toml
           supabase migration new --help
           supabase migration new malix_test_baseline
           cp "$GITHUB_WORKSPACE/supabase-schema.sql" supabase/migrations/*_malix_test_baseline.sql
