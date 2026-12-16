@@ -72,7 +72,7 @@ function factory({name,idb=globalThis.indexedDB,timeout=3000,version=1,onBegin=n
    const stop=e=>{failure=e;try{tx.abort()}catch{}};
    tx.oncomplete=()=>{completed=true;resolve(result)};
    tx.onabort=()=>reject(failure||err(tx.error?.name==='QuotaExceededError'?'quota':'transaction-abort',tx.error?.message));
-   tx.onerror=()=>{if(!failure)failure=err(tx.error?.name==='QuotaExceededError'?'quota':'transaction-error',tx.error?.message)};
+   tx.onerror=e=>{const cause=e.target?.error||tx.error;if(!failure)failure=err(cause?.name==='QuotaExceededError'?'quota':'transaction-error',cause?.message)};
    const a=store.get('active'),b=store.get('source');
    b.onsuccess=()=>{try{
     const out=fn(a.result,b.result);check(!out?.then,'async-transaction-callback');
