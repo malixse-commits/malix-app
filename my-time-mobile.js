@@ -2,6 +2,8 @@
 const K='malix-my-time-v1',LK='malix-time-day-locks-v1';
 const tx=window.malixActiveStorage,store=tx||window.malixFoodStorage,owner=()=>tx?tx.owner():localStorage.getItem('malixLocalOwnerV1');
 const raw=k=>tx?tx.get(k):localStorage.getItem(k);
+const identity=()=>tx?tx.sessionIdentity():owner();
+const sameSession=v=>!tx||v?.time?.version?.owner+':'+v?.time?.version?.session===identity();
 const ready=(strict=false)=>tx?tx.ready():window.malixAccountDataReady?.(strict)===true;
 const D=(d=new Date())=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
 const dateOK=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&D(new Date(d+'T12:00'))===d;
@@ -22,7 +24,7 @@ function writable(v,d){current(v);if(!dateOK(d))throw Error('Datumet kunde inte 
 function init(){
  const home=document.querySelector('#home'),main=document.querySelector('main');
  if(!home||!main)return;if(document.querySelector('#myTime'))return;
- let selected=D(),col='',edit=null,dirty=false,formVersion=null,viewVersion=null,viewOwner=null,followState=null,pending=false;
+ let selected=D(),col='',edit=null,dirty=false,formVersion=null,viewVersion=null,viewOwner=null,viewIdentity=null,followState=null,pending=false;
  const drafts=new Map(),s=document.createElement('section');s.id='myTime';s.className='view';
  s.innerHTML="<button class=\"back\" type=\"button\" data-back>← Min dag</button><p class=\"eyebrow\">Planera dagen</p><h2>🗓️ Kalender & min tid</h2><p class=\"subtitle\">Dela upp dagen i fyrkanter efter vad tiden är till för. Färgerna hjälper dig att se aktivitet, förberedelse, utrymme utan krav och beredskap.</p><section class=\"panel calm\"><h3 id=\"dayHead\"></h3><p class=\"note\">Du kan gå tillbaka till en tidigare dag så länge du inte har låst den.</p><label>Visa dag<input id=\"pickDay\" type=\"date\"></label><div id=\"dayList\"></div></section><section class=\"panel calm\" id=\"addPanel\" style=\"margin-top:16px\"><h3 id=\"formHead\">Lägg till en fyrkant</h3><label>Vad ska du göra?<input id=\"title\"></label><div style=\"display:grid;grid-template-columns:1fr 1fr;gap:10px\"><label>Börjar<input id=\"start\" type=\"time\"></label><label>Slutar<input id=\"end\" type=\"time\"></label></div><p><strong>Vilken sorts tid är det?</strong></p><div class=\"chips\"><button type=\"button\" data-col=\"red\">🟥 Röd tid</button><button type=\"button\" data-col=\"yellow\">🟨 Gul tid</button><button type=\"button\" data-col=\"green\">🟩 Grön tid</button><button type=\"button\" data-col=\"blue\">🟦 Jour/beredskap</button></div><p class=\"note\">🟥 det du gör eller genomför · 🟨 förberedelse, övergång eller något som gör nästa steg lättare · 🟩 utrymme utan krav · 🟦 jour/beredskap som kan ligga parallellt med annan tid. Fyrkanterna beskriver hur du ordnar din tid – inte hur du känner dig.</p><button type=\"button\" class=\"primary\" id=\"save\">Spara</button> <button type=\"button\" class=\"secondary\" id=\"cancel\" style=\"display:none\">Avbryt</button><p id=\"status\" class=\"status\"></p></section><section id=\"follow\" class=\"panel calm\" style=\"display:none;margin-top:16px\"></section><section class=\"panel calm\" style=\"margin-top:16px\"><h3>🌙 Avsluta dagen</h3><p class=\"note\">Lås först när du känner dig klar. En olåst dag kan du gå tillbaka till senare och fylla på.</p><button type=\"button\" class=\"primary\" id=\"lock\">🔒 Avsluta och lås den här dagen</button><p id=\"lockStatus\" class=\"status\"></p></section><details class=\"panel calm\" style=\"margin-top:16px\"><summary><strong>📅 Min vecka →</strong></summary><div style=\"margin-top:12px\"><p class=\"note\">En snabb överblick över hur tiden är planerad. Reflektioner och sammanfattningar finns under Reflektion & återblick.</p><div id=\"week\"></div></div></details><details class=\"panel calm\" style=\"margin-top:16px\"><summary><strong>📖 Tidigare låsta dagar →</strong></summary><div style=\"margin-top:12px\"><div id=\"history\"></div></div></details><section class=\"panel calm\" style=\"margin-top:16px\"><h3>🟥🟨🟩🟦 Fyrkanterna i Min tid</h3><p>🟥 det jag gör · 🟨 det som förbereder eller underlättar · 🟩 utrymme utan krav · 🟦 jour och beredskap.</p><p><a class=\"primary\" href=\"https://malix.se/samtal-online/verktyg-for-vardagen/\" target=\"_blank\" rel=\"noopener\">Läs mer →</a></p></section>";
  main.appendChild(s);
@@ -40,7 +42,7 @@ function init(){
  function clearForm(){edit=null;col='';dirty=false;formVersion=null;q('#title').value='';q('#start').value='';q('#end').value='';q('#formHead').textContent='Lägg till en fyrkant';q('#save').textContent='Spara';q('#cancel').style.display='none';q('#status').textContent='';all('[data-col]').forEach(x=>x.classList.remove('selected'))}
  function mark(){dirty=true;q('#cancel').style.display='inline-block'}
  function restore(v){if(!v)return;edit=v.edit;col=v.col;dirty=v.dirty;formVersion=v.formVersion;q('#title').value=v.title;q('#start').value=v.start;q('#end').value=v.end;q('#formHead').textContent=edit?'Ändra fyrkanten':'Lägg till en fyrkant';q('#save').textContent=edit?'Spara ändring':'Spara';q('#cancel').style.display='inline-block';all('[data-col]').forEach(x=>x.classList.toggle('selected',x.dataset.col===col))}
- function checkOwner(){const now=owner();if(now!==viewOwner||!now){drafts.clear();hideFollow();clearForm();viewVersion=null;viewOwner=now;selected=D();q('#pickDay').value=selected}}
+ function checkOwner(){const now=owner(),id=identity();if(id!==viewIdentity||now!==viewOwner||!now){drafts.clear();hideFollow();clearForm();viewVersion=null;viewOwner=now;viewIdentity=id;selected=D();q('#pickDay').value=selected}}
  function refreshOrigin(){
    const old=formVersion,d=selected,o=viewOwner;
    q('#status').textContent='Uppgifterna har ändrats. Din text finns kvar. ';
@@ -49,7 +51,7 @@ function init(){
    q('#status').append(b)
  }
  function render(){
-  if(pending)return;
+  if(pending){if(tx&&identity()!==viewIdentity){checkOwner();q('#dayList').textContent='Dina uppgifter visas när kontot har verifierats.';q('#week').textContent='';q('#history').textContent='';q('#addPanel').style.display='none'}return;}
   checkOwner();let v;
    q('#dayHead').textContent=(selected===D()?'Idag · ':'')+new Date(selected+'T12:00').toLocaleDateString('sv-SE',{weekday:'long',day:'numeric',month:'long'});
    try{v=read()}catch(e){viewVersion=null;q('#dayList').textContent=e.message;q('#week').textContent='';q('#history').textContent='';q('#lock').disabled=true;q('#addPanel').style.display=ready()&&viewOwner?'block':'none';if(!ready())q('#follow').style.display='none';bindSave();return}
@@ -60,13 +62,13 @@ function init(){
      const d=selected,del=Object.hasOwn(b.dataset,'del'),id=del?b.dataset.del:b.dataset.ed;
      b.onclick=async()=>{try{
         if(pending||!b.isConnected||viewVersion!==v||selected!==d)throw Error(stale);writable(v,d);const row=rowById(v.rows,id);if(row.date!==d)throw Error(stale);
-       if(del){const rows=v.rows.filter(x=>x!==row);writable(v,d);if(tx)await commitTime(K,rows,v,d);else store.write(K,rows,v.time);if(owner()!==v.owner||selected!==d){render();return}if(edit&&same(edit.id,id))clearForm();hideFollow();render();notify();return}
+       if(del){const rows=v.rows.filter(x=>x!==row);writable(v,d);if(tx)await commitTime(K,rows,v,d);else store.write(K,rows,v.time);if(owner()!==v.owner||!sameSession(v)||selected!==d){render();return}if(edit&&same(edit.id,id))clearForm();hideFollow();render();notify();return}
        if(dirty){msg('Du har osparade uppgifter. Spara eller välj Avbryt innan du öppnar en annan fyrkant.');return}
        edit={id:row.id,original:JSON.stringify(row)};formVersion=v;q('#title').value=String(row.title??'');q('#start').value=String(row.start??'');q('#end').value=String(row.end??'');col=String(row.color??'');mark();all('[data-col]').forEach(z=>z.classList.toggle('selected',z.dataset.col===col));q('#formHead').textContent='Ändra fyrkanten';q('#save').textContent='Spara ändring';q('#status').textContent='Fyrkanten är öppnad för ändring.';q('#addPanel').scrollIntoView({behavior:'smooth',block:'start'})
      }catch(e){if(tx)await recoverOrigin();if(owner()===v.owner&&selected===d)msg(e,locked?'#lockStatus':'#status')}}}
    q('#addPanel').style.display=locked?'none':'block';const oldLock=q('#lock'),lock=oldLock.cloneNode(true);oldLock.replaceWith(lock);
    lock.disabled=locked;lock.textContent=locked?'🔒 Dagen är låst':'🔒 Avsluta och lås den här dagen';q('#lockStatus').textContent=locked?'Den här dagen är avslutad.':'';
-   const d=selected;lock.onclick=async()=>{try{if(pending||!lock.isConnected||viewVersion!==v||selected!==d)throw Error(stale);writable(v,d);const locks={...v.locks,[d]:{lockedAt:new Date().toISOString()}};writable(v,d);if(tx)await commitTime(LK,locks,v,d);else store.write(LK,locks,v.lock);if(owner()!==v.owner||selected!==d){render();return}hideFollow();render();document.dispatchEvent(new CustomEvent('malix-day-lock-changed',{detail:{date:d,locked:true}}))}catch(e){if(tx)await recoverOrigin();if(owner()===v.owner&&selected===d)msg(e,'#lockStatus')}};
+   const d=selected;lock.onclick=async()=>{try{if(pending||!lock.isConnected||viewVersion!==v||selected!==d)throw Error(stale);writable(v,d);const locks={...v.locks,[d]:{lockedAt:new Date().toISOString()}};writable(v,d);if(tx)await commitTime(LK,locks,v,d);else store.write(LK,locks,v.lock);if(owner()!==v.owner||!sameSession(v)||selected!==d){render();return}hideFollow();render();document.dispatchEvent(new CustomEvent('malix-day-lock-changed',{detail:{date:d,locked:true}}))}catch(e){if(tx)await recoverOrigin();if(owner()===v.owner&&selected===d)msg(e,'#lockStatus')}};
    if(locked)q('#follow').style.display='none';
    else if(followState&&followState.date===selected&&followState.owner===viewOwner)q('#follow').style.display='block';
    renderWeek(v);renderHistory(v);bindSave();
@@ -92,7 +94,7 @@ function init(){
        const id='follow-'+encodeURIComponent(String(parent.id))+'-'+side;
        if(ctx.version.rows.some(x=>same(x.id,id)||(same(x.followFor,parent.id)&&x.followSide===side)))throw Error('Den här följdtiden är redan tillagd.');
        const title=(side==='before'?'Förbereda inför ':color==='green'?'Grön tid efter ':'Landa efter ')+parent.title;
-       const rows=[...ctx.version.rows,{id,type:'event',title,date:ctx.date,start:C(a),end:C(z),color,followFor:String(parent.id),followSide:side}];writable(ctx.version,ctx.date);if(tx)await commitTime(K,rows,ctx.version,ctx.date);else store.write(K,rows,ctx.version.time);if(owner()!==ctx.owner||selected!==ctx.date){render();return}render();ctx.version=viewVersion;f.querySelector('#fs').textContent=side==='before'?'Förberedelsetiden är tillagd.':'Tiden efteråt är tillagd.';notify()
+       const rows=[...ctx.version.rows,{id,type:'event',title,date:ctx.date,start:C(a),end:C(z),color,followFor:String(parent.id),followSide:side}];writable(ctx.version,ctx.date);if(tx)await commitTime(K,rows,ctx.version,ctx.date);else store.write(K,rows,ctx.version.time);if(owner()!==ctx.owner||!sameSession(ctx.version)||selected!==ctx.date){render();return}render();ctx.version=viewVersion;f.querySelector('#fs').textContent=side==='before'?'Förberedelsetiden är tillagd.':'Tiden efteråt är tillagd.';notify()
      }catch(e){if(tx)await recoverOrigin();if(f.contains(b))f.querySelector('#fs').textContent=e.message}
    }
    f.querySelectorAll('[data-b]').forEach(b=>b.onclick=()=>add(b,'before'));f.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>add(b,'after'));f.scrollIntoView({behavior:'smooth',block:'start'})
@@ -111,7 +113,7 @@ function init(){
        const id=old?.id??(globalThis.crypto?.randomUUID?.()||Date.now()+Math.random());if(!old&&v.rows.some(x=>same(x.id,id)))throw Error('Fyrkanten kunde inte få en säker identitet.');
        const item={...(old||{}),id,type:'event',title,date:d,start:a,end:b,color:col},rows=old?v.rows.map(x=>x===old?item:x):[...v.rows,item];
        writable(v,d);if(tx)await commitTime(K,rows,v,d);else store.write(K,rows,v.time);
-        if(owner()!==v.owner||selected!==d){render();return}
+        if(owner()!==v.owner||!sameSession(v)||selected!==d){render();return}
         if(tx&&(q('#title').value!==title||q('#start').value!==a||q('#end').value!==b||col!==item.color)){render();msg('Registreringen sparades. Din nya text finns kvar.');return}
         clearForm();hideFollow();render();q('#status').textContent=old?'Ändringen är sparad.':overlap?'Sparat. Fyrkanten överlappar en annan tid.':'Sparat.';if(item.color==='red')follow(item);notify()
      }catch(e){if(tx)await recoverOrigin();else if(!button.isConnected)return;if(formVersion&&owner()===formVersion.owner&&ready()&&(formVersion.time.raw!==raw(K)||formVersion.lock.raw!==raw(LK)||(tx&&!tx.current(formVersion.time)))){refreshOrigin()}else if(ready())msg(e)}
