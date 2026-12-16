@@ -80,7 +80,7 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null}){
    r.onsuccess=()=>{if(done||closed){r.result.close();fail(error('closed'));return}done=true;clearTimeout(timer);db=r.result;db.onversionchange=()=>{db?.close();db=null;projection=null};db.onclose=()=>{db=null;projection=null};res(db)};
   }).finally(()=>{opening=null});return opening;
  }
- function authorized(r,s){check(sameAccount(s,r)&&sameAccount(session(),r),'account-or-session');check(r.mode==='active'&&rawOK(r.raw),'invalid-state');return r}
+ function authorized(r,s){check(sameAccount(s,r)&&sameAccount(session(),r),'account-or-session');check(r.mode==='active'&&!r.lifecycle&&rawOK(r.raw),'invalid-state');return r}
  function project(r){
   if(!sameAccount(session(),r)){projection=null;return}
   // A stale read completion must not regress a newer local projection.
@@ -120,7 +120,7 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null}){
    };
   });
  }
- function ensure(){check(projection&&projection.mode==='active'&&sameAccount(session(),projection),'account-or-session');return projection}
+ function ensure(){check(projection&&projection.mode==='active'&&!projection.lifecycle&&sameAccount(session(),projection),'account-or-session');return projection}
  function bootstrap(raw){
   check(rawOK(raw),'invalid-source');
   return run('readwrite',(r,s)=>{
@@ -154,9 +154,42 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null}){
  function prepareVerified(raw,attempt){
   check(rawOK(raw)&&typeof attempt==='string','invalid-source');const source=copy(raw);
   return run('readwrite',(r,s)=>{
-   if(r&&r.mode!=='empty'){check(r.owner===s.owner&&r.mode==='prepared'&&r.attempt===attempt&&exact(r.raw,source),'existing-authority')}
+   if(r&&r.mode!=='empty'){check(!r.lifecycle&&r.owner===s.owner&&r.mode==='prepared'&&r.attempt===attempt&&exact(r.raw,source),'existing-authority')}
    const next={mode:'prepared',owner:s.owner,session:s.session,epoch:r?.mode==='prepared'?r.epoch:crypto.randomUUID(),revision:(r?.revision||0)+1,raw:source,attempt,base:null,dirty:true};
    return{record:next,result:{token:token(next),raw:copy(next.raw)},write:true}
+  })
+ }
+ // Conflict copies are part of the same authoritative record, not a second
+ // active data source. Preserve exact historical versions, even if remote
+ // changes later. Only an authenticated matching owner/session may read them.
+ function recordConflict(start,remote){
+  check(rawOK(start?.raw)&&rawOK(start?.base?.raw)&&rawOK(remote?.raw)&&typeof remote.version==='string','invalid-conflict');
+  const a=copy(start),b=copy(remote);
+  return run('readwrite',(r,s)=>{
+   authorized(r,s);check(a.token.owner===r.owner&&a.token.session===r.session&&a.token.epoch===r.epoch,'stale-receipt');
+   const entries=r.conflicts||[],same=entries.find(x=>exact(x.local,a.raw)&&exact(x.remote,b.raw)&&exact(x.base,a.base.raw)&&x.remoteVersion===b.version);
+   if(same)return{record:r,result:{id:same.id},write:false};
+   const entry={id:crypto.randomUUID(),owner:r.owner,local:a.raw,remote:b.raw,base:a.base.raw,remoteVersion:b.version,createdAt:new Date().toISOString()};
+   const next={...r,revision:r.revision+1,conflicts:[...entries,entry]};
+   return{record:next,result:{id:entry.id},write:true}
+  })
+ }
+ function listConflicts(){return run('readonly',(r,s)=>{authorized(r,s);return{record:r,result:copy(r.conflicts||[])}})}
+ function lifecycleView(){
+  return run('readonly',(r,s)=>{
+   if(!r||r.mode==='empty')return{record:{owner:s.owner,session:s.session,mode:'empty'},result:null};
+   check(r.owner===s.owner,'foreign-local-state');
+   return{record:{...r,session:s.session},result:copy(r.lifecycle||null)}
+  })
+ }
+ function beginLifecycle(kind){
+  check(['erase','logout'].includes(kind),'invalid-lifecycle');
+  return run('readwrite',(r,s)=>{
+   check(r?.owner===s.owner&&['active','prepared'].includes(r.mode)&&r.session===s.session,'account-or-session');
+   if(r.lifecycle){check(r.lifecycle.kind===kind,'lifecycle-pending');return{record:r,result:r.lifecycle,write:false}}
+   if(kind==='logout')check(r.mode==='active'&&!r.dirty&&r.base&&exact(r.raw,r.base.raw)&&!(r.conflicts||[]).length,'unsynced-or-conflict');
+   const next={...r,revision:r.revision+1,lifecycle:{kind,id:crypto.randomUUID()}};
+   return{record:next,result:next.lifecycle,write:true}
   })
  }
  function syncView(){return run('readonly',(r,s)=>{authorized(r,s);return{record:r,result:{token:token(r),raw:copy(r.raw),base:copy(r.base),dirty:r.dirty}}})}
@@ -170,7 +203,11 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null}){
    // The remote result corresponds to the captured snapshot. Any new local
    // changes are merged against that exact snapshot, never overwritten.
    const merged=cloudMerge(a.raw,r.raw,b.raw);
-   if(merged.status!=='merged')return{record:r,result:{status:'conflict'},write:false};
+   if(merged.status!=='merged'){
+    const entry={id:crypto.randomUUID(),owner:r.owner,local:copy(r.raw),remote:b.raw,base:a.raw,remoteVersion:b.version,createdAt:new Date().toISOString()};
+    const next={...r,revision:r.revision+1,conflicts:[...(r.conflicts||[]),entry]};
+    return{record:next,result:{status:'conflict'},write:true}
+   }
    check(rawOK(merged.state),'invalid-remote');
    const next={...r,revision:r.revision+1,raw:merged.state,base:b,dirty:!exact(merged.state,b.raw)};
    return{record:next,result:{status:next.dirty?'local-pending':'synced',token:token(next)},write:true}
@@ -178,7 +215,7 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null}){
  }
  function releaseClean(){
   return run('readwrite',(r,s)=>{
-   authorized(r,s);check(!r.dirty&&r.base&&exact(r.raw,r.base.raw),'unsynced');
+   check(r?.owner===s.owner&&r.mode==='active'&&(!r.lifecycle||r.lifecycle.kind==='logout'),'account-or-session');check(!r.dirty&&r.base&&exact(r.raw,r.base.raw)&&!(r.conflicts||[]).length,'unsynced');
    // An owner-free tombstone has no app data. It is not a second store.
    const next={mode:'empty',owner:s.owner,session:s.session,epoch:r.epoch,revision:r.revision+1,raw:{},base:null,dirty:false};
    return{record:next,result:{released:true},write:true}
@@ -227,7 +264,7 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null}){
   for(const d of dependencies)requireCurrent(d);
   return commit({version:t.version,expected:[t,...dependencies.filter(d=>d.key!==k)].map(d=>[d.key,d.raw]),changes:[[k,JSON.stringify(v)]],date,lockPolicy});
  }
- const api=Object.freeze({bootstrap,refresh,resumeVerified,prepareVerified,syncView,settleSync,releaseClean,clearDeleted,invalidate(){projection=null},get,capture,captureMany,current,requireCurrent,read,token:v=>versions.get(v),commit,writeDay,owner:()=>{const s=session();return ownerOK(s)?s.owner:null},sessionIdentity:()=>{const s=session();return ownerOK(s)?s.owner+':'+s.session:null},ready:()=>{try{ensure();return true}catch{return false}},snapshot:()=>copy(ensure().raw),version:()=>token(ensure()),close(){closed=true;projection=null;channel?.close();db?.close();db=null}});
+ const api=Object.freeze({bootstrap,refresh,resumeVerified,prepareVerified,syncView,settleSync,recordConflict,listConflicts,lifecycleView,beginLifecycle,releaseClean,clearDeleted,invalidate(){projection=null},get,capture,captureMany,current,requireCurrent,read,token:v=>versions.get(v),commit,writeDay,owner:()=>{const s=session();return ownerOK(s)?s.owner:null},sessionIdentity:()=>{const s=session();return ownerOK(s)?s.owner+':'+s.session:null},ready:()=>{try{ensure();return true}catch{return false}},snapshot:()=>copy(ensure().raw),version:()=>token(ensure()),close(){closed=true;projection=null;channel?.close();db?.close();db=null}});
  let readGeneration=0;
  const refreshVisible=()=>{if(closed||!ownerOK(session()))return;const generation=++readGeneration;refresh().then(()=>{if(generation===readGeneration)document.dispatchEvent(new CustomEvent('malix-transactional-updated'))}).catch(()=>{if(generation===readGeneration){projection=null;document.dispatchEvent(new CustomEvent('malix-transactional-updated'))}})};
  if(channel)channel.onmessage=refreshVisible;
