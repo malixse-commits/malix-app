@@ -71,13 +71,28 @@ async function quota(){
    const usage=await navigator.storage.estimate();return {failure,retained,usage,payloadChars:large.length,originalTime:localStorage.getItem('malix-my-time-v1')};
   },A);console.log('NATIVE QUOTA 4B5 '+JSON.stringify(report));
   assert.equal(report.failure?.code,'quota','real browser quota must fail; no injected failure accepted');assert.equal(report.retained,true);assert.equal(report.originalTime,'[]');
-  // Also test migration rollback on a distinct constrained origin/profile.
-  const p2=await c.newPage();await p2.goto(origin);const migration=await p2.evaluate(async A=>{
-   const parts=[];for(let i=0;i<36;i++){const bytes=crypto.getRandomValues(new Uint8Array(65536));parts.push(btoa(String.fromCharCode(...bytes)))}const raw=parts.join('');
-   localStorage.setItem('malix-quota-migration',raw);const s=Malix4B4Synthetic.factory({name:'malix-4b4-synthetic-native-quota-migration'});
-   let failure=null;try{await s.migrate(A,{quiescent:true})}catch(e){failure={code:e.code||e.name,message:e.message}}
-   let empty=false;try{await s.read(A)}catch(e){empty=e.code==='no-active-state'}return {failure,empty,retained:localStorage.getItem('malix-quota-migration')===raw};
-  },A);console.log('NATIVE MIGRATION QUOTA 4B5 '+JSON.stringify(migration));assert.equal(migration.failure?.code,'quota');assert.equal(migration.empty,true);assert.equal(migration.retained,true);
+  // Separate profile: write original legacy data under normal quota, then
+  // restart with a bounded real browser quota, simulating a device that has
+  // less storage available when it attempts the migration.
+  const migrationDir=fs.mkdtempSync(path.join(os.tmpdir(),'malix-4b5-migration-quota-'));let mc;
+  try{
+   mc=await firefox.launchPersistentContext(migrationDir,{headless:true});
+   const q=mc.pages()[0]||await mc.newPage();await q.goto(origin);
+   const seeded=await q.evaluate(async A=>{
+    const parts=[];for(let i=0;i<36;i++){const bytes=crypto.getRandomValues(new Uint8Array(65536));parts.push(btoa(String.fromCharCode(...bytes)))}const raw=parts.join('');
+    localStorage.setItem('malixLocalOwnerV1',A.owner);localStorage.setItem('malix-quota-migration',raw);
+    const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw))),x=>x.toString(16).padStart(2,'0')).join('');return {length:raw.length,digest};
+   },A);await mc.close();mc=null;
+   mc=await firefox.launchPersistentContext(migrationDir,{headless:true,firefoxUserPrefs:{'dom.quotaManager.temporaryStorage.fixedLimit':2048}});
+   const p2=mc.pages()[0]||await mc.newPage();await p2.goto(origin);
+   const migration=await p2.evaluate(async({A,seeded})=>{
+    const raw=localStorage.getItem('malix-quota-migration');if(!raw||raw.length!==seeded.length)throw Error('legacy source missing after constrained restart');
+    const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw))),x=>x.toString(16).padStart(2,'0')).join('');if(digest!==seeded.digest)throw Error('legacy source digest mismatch');
+    const s=Malix4B4Synthetic.factory({name:'malix-4b4-synthetic-native-quota-migration'});
+    let failure=null;try{await s.migrate(A,{quiescent:true})}catch(e){failure={code:e.code||e.name,message:e.message}}
+    let empty=false;try{await s.read(A)}catch(e){empty=e.code==='no-active-state'}return {failure,empty,retained:localStorage.getItem('malix-quota-migration')===raw,sourceBytes:raw.length};
+   },{A,seeded});console.log('NATIVE MIGRATION QUOTA 4B5 '+JSON.stringify(migration));assert.equal(migration.failure?.code,'quota');assert.equal(migration.empty,true);assert.equal(migration.retained,true);
+  }finally{if(mc)await mc.close();fs.rmSync(migrationDir,{recursive:true,force:true})}
  }finally{if(c)await c.close();fs.rmSync(dir,{recursive:true,force:true})}
 }
 async function run(){
