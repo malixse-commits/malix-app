@@ -302,9 +302,9 @@ async function runLifecycle(){
   async interruptedLogout(){
    await withFixture('interrupted-logout',true,async(f,c,p)=>{
     const victim=await accessToken(p);assert.ok(victim);
-    let heldRoute=null,unlock=null,once=false;
+    let heldRoute=null,unlock=null,once=false,logoutRequests=0;
     await p.route('**/auth/v1/logout*',async route=>{
-     if(once)return route.continue();once=true;heldRoute=route;
+     logoutRequests++;console.log('LOGOUT TRACE network request '+logoutRequests);if(once)return route.continue();once=true;heldRoute=route;
      await new Promise(r=>unlock=r);try{await route.abort()}catch{}
     });
     let pending;
@@ -312,9 +312,12 @@ async function runLifecycle(){
     assert.ok(pending);for(let i=0;i<100&&!heldRoute;i++)await sleep(50);assert.ok(heldRoute);
     const marker=await durable(p);assert.equal(marker.mode,'empty');assert.equal(marker.lifecycle.kind,'logout');assert.deepEqual(marker.raw,{});
     assert.equal((await gw.status(victim)).phase,'active');
+    console.log('LOGOUT TRACE before reload '+JSON.stringify({record:describe(marker),sessionPresent:!!(await accessToken(p))}));
     await p.reload();unlock();await pending.catch(()=>null);
+    console.log('LOGOUT TRACE after reload '+JSON.stringify({record:describe(await durable(p)),sessionPresent:!!(await accessToken(p)),requests:logoutRequests}));
     const deadline=Date.now()+30000;let revoked=false;
     do{try{await gw.status(victim)}catch(e){if(['session','authentication'].includes(e.code)){revoked=true;break}throw e}await sleep(100)}while(Date.now()<deadline);
+    console.log('LOGOUT TRACE final '+JSON.stringify({revoked,record:describe(await durable(p)),sessionPresent:!!(await accessToken(p)),requests:logoutRequests,identity:!!(await identity(p))}));
     assert.equal(revoked,true);await p.waitForFunction(()=>malixTransactionalCloud.identity()===null);
     const local=await durable(p);assert.equal(local.mode,'empty');assert.deepEqual(local.raw,{});assert.equal(await p.evaluate(()=>malixActiveStorage.ready()),false);
     assert.ok(await row('malix_4b5_state',f.id,f.token))

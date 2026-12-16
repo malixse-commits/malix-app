@@ -379,6 +379,10 @@
       const response=await fetch(config.bridge,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action,...args}),cache:'no-store',redirect:'error'});
       const data=await response.json();if(!response.ok||!data.ok)throw fail(data.code||'server-error');return data
     }
+    async function confirmActive(g){
+      guard(g);const current=await bridge(access,'status');guard(g);
+      require(current.phase!=='deleted','deleted');require(current.phase==='active','phase');return current
+    }
     function rawRow(r){require(r&&typeof r.version==='string'&&r.state&&typeof r.state==='object'&&!Array.isArray(r.state),'invalid-remote');return{version:r.version,raw:r.state}}
     async function verify(session,g){
       require(session?.access_token,'signed-out');
@@ -432,8 +436,9 @@
         const prepared=await bridge(access,'prepare',{exported});guard(g);
         const staged=await store.prepareVerified(prepared.candidate,prepared.attempt);guard(g);
         const result=await bridge(access,'activate',{prepared,readback:staged});guard(g);
-        await store.resumeVerified(rawRow(result));guard(g);notify();return 'active'
-      }finally{busy=false;scheduleSync()}
+        // Activation receipt can be delayed past a newer server tombstone.
+        await confirmActive(g);await store.resumeVerified(rawRow(result));guard(g);notify();return 'active'
+      }catch(e){if(g===generation&&e.code==='deleted'){await store.clearDeleted({phase:'deleted',owner:proof.owner});invalidate()}throw e}finally{busy=false;scheduleSync()}
     }
     async function synchronize(){
       require(!busy&&active()&&store.ready(),'sync-state');busy=true;const g=generation;
@@ -444,6 +449,10 @@
         if(result.status!=='merged'){await store.recordConflict(start,remote);guard(g);conflict={owner:proof.owner,session:proof.session,local:start.raw,remote:remote.raw,base:start.base.raw};return 'conflict'}
         const same=stableJson(result.state)===stableJson(remote.raw);
         const accepted=same?remote:rawRow(await bridge(access,'save',{expected:remote.version,state:result.state}));
+        // Do not settle a delayed successful server reply after an account
+        // tombstone. The server remains the authority for deletion, while
+        // the local transaction still compares owner/session/epoch/base.
+        await confirmActive(g);
         if(same&&!start.dirty&&start.base.version===remote.version)return 'synced';
         guard(g);const settled=await store.settleSync(start,accepted);guard(g);
         if(settled.status==='conflict'){conflict={owner:proof.owner,session:proof.session,local:(await store.syncView()).raw,remote:accepted.raw,base:start.raw};return 'conflict'}
