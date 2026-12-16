@@ -1,0 +1,47 @@
+name: My day 4B3 architecture probe
+on:
+  push:
+    branches: [my-day-review]
+    paths:
+      - '.github/workflows/my-day-architecture-4b3.yml'
+      - 'tests/architecture/web-locks-4b3.cjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: malix-my-day-architecture-probe
+  cancel-in-progress: false
+jobs:
+  probe:
+    if: github.event.repository.private == false && github.ref == 'refs/heads/my-day-review'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: chromium
+            engine: chromium
+          - profile: firefox
+            engine: firefox
+          - profile: webkit
+            engine: webkit
+          - profile: android-emulated
+            engine: chromium
+          - profile: ios-emulated
+            engine: webkit
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install pinned test dependency and browser
+        run: |
+          git rev-parse HEAD
+          node --check tests/architecture/web-locks-4b3.cjs
+          npm install --prefix "$RUNNER_TEMP/malix-tools" --no-audit --no-fund --save-exact @playwright/test@1.56.1
+          "$RUNNER_TEMP/malix-tools/node_modules/.bin/playwright" install --with-deps ${{ matrix.engine }}
+      - name: Isolated browser probe (not application validation)
+        env:
+          MALIX_BROWSER: ${{ matrix.profile }}
+          MALIX_TEST_TOOLS: ${{ runner.temp }}/malix-tools
+        run: node tests/architecture/web-locks-4b3.cjs
