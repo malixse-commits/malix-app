@@ -112,11 +112,11 @@ async function flush(t,p=t.p,keys=[TIME,DAY,LOCK]){
  await eventually(async()=>{const r=(await row(t.id,t.access))?.state;return keys.every(k=>r?.[k]===expected[k])},'cloud contains exact local bytes');
  return expected;
 }
-async function setup(){
+async function setup(seed=fixture){
  const email='test-4b2-'+tag+'-'+(++serial)+'@example.invalid',id=await create(email),access=await token(email);
- assert.ok((await req('/rest/v1/user_app_state',{token:access,method:'POST',body:{user_id:id,state:fixture}})).ok);
+ assert.ok((await req('/rest/v1/user_app_state',{token:access,method:'POST',body:{user_id:id,state:seed}})).ok);
  const c=await context(),p=await c.newPage();p.on('dialog',d=>d.dismiss());await login(p,email);
- assert.deepEqual(await read(p,TIME),initial);assert.deepEqual(await read(p,DAY),initialDays);return {email,id,access,c,p};
+ assert.equal(await raw(p,TIME),seed[TIME]);assert.equal(await raw(p,DAY),seed[DAY]);return {email,id,access,c,p};
 }
 async function fault(p,key,action){
  await p.evaluate(k=>{const orig=Storage.prototype.setItem;window.__faultHits=0;window.__undoFault=()=>{Storage.prototype.setItem=orig;return window.__faultHits};Storage.prototype.setItem=function(name,value){if(this===localStorage&&name===k){window.__faultHits++;throw new DOMException('synthetic quota','QuotaExceededError')}return orig.call(this,name,value)}},key);
@@ -169,6 +169,17 @@ const groups={
    passed('4B2 real logout/login with two unsaved drafts; neither account inherits or saves other draft');
   }finally{await other.c.close()}
  },
+ async legacyDevices(t){
+  const {p}=t;const c2=await context(),q=await c2.newPage();q.on('dialog',d=>d.dismiss());
+  try{
+   await login(q,t.email);await open(p,'myTime');await open(q,'myTime');await fill(p,'A med äldre data');await fill(q,'B med äldre data');
+   await c2.route(api.origin+'/**',r=>r.abort());await time(q).locator('#save').click();const b=await raw(q,TIME);assert.equal(JSON.parse(b).at(-1).title,'B med äldre data');assert.deepEqual(JSON.parse(b).slice(0,3),initial);
+   await time(p).locator('#save').click();const a=await raw(p,TIME);assert.equal(JSON.parse(a).at(-1).title,'A med äldre data');assert.deepEqual(JSON.parse(a).slice(0,3),initial);await flush(t);
+   await c2.unroute(api.origin+'/**');await settings(q);await q.locator('[data-cloud-push]').click();await eventually(async()=>/Synkningen är pausad|skiljer sig från molnet/i.test(await q.locator('[data-cloud-status]').first().textContent()||''),'legacy concurrent data conflict');
+   assert.equal((await row(t.id,t.access)).state[TIME],a);assert.equal(await raw(q,TIME),b);
+   passed('4B2 independent device writes with legacy rows pause conservatively and preserve both versions');
+  }finally{await c2.close()}
+ },
  async devices(t){
   const {p}=t;const c2=await context(),q=await c2.newPage();q.on('dialog',d=>d.dismiss());
   try{
@@ -177,10 +188,10 @@ const groups={
    await time(p).locator('#save').click();const a=await read(p,TIME);assert.equal(a.at(-1).title,'A tidsändring');await flush(t);
    await c2.unroute(api.origin+'/**');await settings(q);await q.locator('[data-cloud-push]').click();
    await eventually(async()=>{const r=JSON.parse((await row(t.id,t.access)).state[TIME]);return r.some(x=>x.title==='A tidsändring')&&r.some(x=>x.title==='B tidsändring')},'independent event IDs merged');
-   const merged=JSON.parse((await row(t.id,t.access)).state[TIME]);assert.equal(merged.length,5);for(const x of initial)assert.deepEqual(merged.find(y=>y.type===x.type&&y.id===x.id),x);
-   passed('4B2 offline concurrent independent events merge without discarding legacy records');
+   const merged=JSON.parse((await row(t.id,t.access)).state[TIME]);assert.equal(merged.length,3);assert.deepEqual(merged.find(y=>y.id===event.id),event);
+   passed('4B2 offline concurrent independent events with unique identities merge without discarding metadata');
    // Both devices start from the merged version, then edit the same identity.
-   await settings(p);await p.locator('[data-cloud-pull]').click();await eventually(async()=>JSON.parse(await raw(p,TIME)).length===5,'A receives merged time');await ready(p);await ready(q);
+   await settings(p);await p.locator('[data-cloud-pull]').click();await eventually(async()=>JSON.parse(await raw(p,TIME)).length===3,'A receives merged time');await ready(p);await ready(q);
    await open(p,'myTime');await open(q,'myTime');
    await time(p).locator('[data-ed="legacy-event"]').click();await time(q).locator('[data-ed="legacy-event"]').click();await time(p).locator('#title').fill('A ändrar samma');await time(q).locator('#title').fill('B ändrar samma');
    await c2.route(api.origin+'/**',r=>r.abort());await time(q).locator('#save').click();const b2=await raw(q,TIME);assert.equal(JSON.parse(b2).find(x=>x.id===event.id).title,'B ändrar samma');
@@ -220,12 +231,22 @@ const groups={
   console.log('BOUNDARY TIME '+JSON.stringify({survived,status:result.status,draft:result.draft}));
   assert.ok(survived,'Intervening write lost after version check; storage setter scheduling seam, not proof of actual two-tab incident');
   passed('4B2 time check/write boundary preserves intervening data');
+ },
+ async reflectionBoundary(t){
+  const {p}=t;await open(p,'reflectionOverview');await p.locator('#dayGood').fill('Min egen ändring');
+  const result=await p.evaluate(({DAY,date})=>{
+   const fresh=JSON.parse(localStorage.getItem(DAY));fresh['2026-10-02']={...fresh['2026-10-02'],extra:'Mellanliggande skrivning'};const newer=JSON.stringify(fresh);
+   const orig=Storage.prototype.setItem;let hit=0;
+   try{Storage.prototype.setItem=function(k,v){if(this===localStorage&&k===DAY&&!hit){hit++;orig.call(this,k,newer)}return orig.call(this,k,v)};document.querySelector('#saveMyDay').click();return {hit,survived:JSON.parse(localStorage.getItem(DAY))['2026-10-02'].extra==='Mellanliggande skrivning',status:document.querySelector('#myDayStatus').textContent}}
+   finally{Storage.prototype.setItem=orig}
+  },{DAY,date});assert.equal(result.hit,1);console.log('BOUNDARY REFLECTION '+JSON.stringify(result));assert.ok(result.survived,'Intervening reflection write lost after version check in deterministic scheduling seam');
+  passed('4B2 reflection check/write boundary preserves intervening date');
  }
 };
 async function run(){
  await new Promise((resolve,reject)=>server.listen(0,'127.0.0.1',resolve).once('error',reject));origin='http://127.0.0.1:'+server.address().port;browser=await chromium.launch();
  const failures=[];
- for(const [name,fn] of Object.entries(groups)){let t;try{t=await setup();await fn(t);console.log('GROUP PASS '+name)}catch(e){failures.push(name);console.error('GROUP FAIL '+name,e)}finally{if(t)await t.c.close()}}
+ for(const [name,fn] of Object.entries(groups)){let t;try{t=await setup(name==='devices'?{...fixture,[TIME]:JSON.stringify([event])}:fixture);await fn(t);console.log('GROUP PASS '+name)}catch(e){failures.push(name);console.error('GROUP FAIL '+name,e)}finally{if(t)await t.c.close()}}
  console.log('4B2 GROUPS '+(Object.keys(groups).length-failures.length)+'/'+Object.keys(groups).length+' '+JSON.stringify(failures));
  if(failures.length)throw Error('Failed groups: '+failures.join(', '));
 }
