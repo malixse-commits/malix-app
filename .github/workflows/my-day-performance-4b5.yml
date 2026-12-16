@@ -1,0 +1,48 @@
+name: My day 4B5 prototype performance and quota
+on:
+  push:
+    branches: [my-day-review]
+    paths:
+      - '.github/workflows/my-day-performance-4b5.yml'
+      - 'tests/architecture/performance-quota-4b5.cjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bench:
+    if: github.event.repository.private == false && github.ref == 'refs/heads/my-day-review'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: chromium
+            engine: chromium
+          - profile: firefox
+            engine: firefox
+          - profile: webkit
+            engine: webkit
+          - profile: android-emulated
+            engine: chromium
+          - profile: ios-emulated
+            engine: webkit
+          - profile: native-quota
+            engine: firefox
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Pinned tools
+        run: |
+          git rev-parse HEAD
+          node --check tests/architecture/performance-quota-4b5.cjs
+          npm install --prefix "$RUNNER_TEMP/malix-tools" --no-audit --no-fund --save-exact @playwright/test@1.56.1
+          "$RUNNER_TEMP/malix-tools/node_modules/.bin/playwright" install --with-deps ${{ matrix.engine }}
+      - name: Benchmark and separate bounded native quota probe
+        env:
+          MALIX_TEST_TOOLS: ${{ runner.temp }}/malix-tools
+          MALIX_BROWSER: ${{ matrix.profile == 'native-quota' && 'firefox' || matrix.profile }}
+          MALIX_NATIVE_QUOTA: ${{ matrix.profile == 'native-quota' && '1' || '0' }}
+        run: node tests/architecture/performance-quota-4b5.cjs
