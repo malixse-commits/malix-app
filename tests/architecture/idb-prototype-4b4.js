@@ -44,7 +44,7 @@ function verifiedLegacy(s,src){
  // marker is NOT proof that that separately stored historical reflection belongs to it.
  return meta;
 }
-function factory({name,idb=globalThis.indexedDB,timeout=3000}={}){
+function factory({name,idb=globalThis.indexedDB,timeout=3000,version=1,onBegin=null}={}){
  check(['127.0.0.1','localhost','[::1]'].includes(location.hostname)&&name?.startsWith('malix-4b4-synthetic-'),'prototype-only');
  let db=null,opening=null;
  const open=()=>{if(db)return Promise.resolve(db);if(opening)return opening;
@@ -53,7 +53,7 @@ function factory({name,idb=globalThis.indexedDB,timeout=3000}={}){
    let req,settled=false;
    const fail=e=>{if(settled)return;settled=true;clearTimeout(timer);reject(e)};
    const timer=setTimeout(()=>fail(err('open-timeout')),timeout);
-   try{req=idb.open(name,1)}catch(e){fail(err('open-error',e.message));return}
+   try{req=idb.open(name,version)}catch(e){fail(err('open-error',e.message));return}
    req.onupgradeneeded=()=>{if(settled){req.transaction.abort();return}if(!req.result.objectStoreNames.contains('records'))req.result.createObjectStore('records')};
    req.onblocked=()=>fail(err('open-blocked'));
    req.onerror=()=>fail(err('open-error',req.error?.message));
@@ -68,7 +68,7 @@ function factory({name,idb=globalThis.indexedDB,timeout=3000}={}){
   const conn=await open();
   return new Promise((resolve,reject)=>{
    let tx,store,failure=null,result,completed=false;
-   try{tx=conn.transaction('records',mode);store=tx.objectStore('records')}catch(e){reject(err('transaction-open',e.message));return}
+   try{tx=conn.transaction('records',mode);store=tx.objectStore('records');onBegin?.(mode)}catch(e){reject(err('transaction-open',e.message));return}
    const stop=e=>{failure=e;try{tx.abort()}catch{}};
    tx.oncomplete=()=>{completed=true;resolve(result)};
    tx.onabort=()=>reject(failure||err(tx.error?.name==='QuotaExceededError'?'quota':'transaction-abort',tx.error?.message));
