@@ -143,8 +143,9 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null}){
      const next={...r,mode:'active',session:s.session,revision:r.revision+1,base:v,dirty:false};
      return{record:next,result:token(next),write:true}
     }
+    if(r.lifecycle)check(r.lifecycle.kind==='logout'&&r.session!==s.session&&!r.dirty,'lifecycle-pending');
     if(r.session===s.session)return{record:r,result:token(r),write:false};
-    const next={...r,session:s.session,revision:r.revision+1};
+    const next={...r,session:s.session,revision:r.revision+1,lifecycle:null};
     return{record:next,result:token(next),write:true}
    }
    const next={mode:'active',owner:s.owner,session:s.session,epoch:crypto.randomUUID(),revision:1,raw:v.raw,base:v,dirty:false};
@@ -177,9 +178,11 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null}){
  function listConflicts(){return run('readonly',(r,s)=>{authorized(r,s);return{record:r,result:copy(r.conflicts||[])}})}
  function lifecycleView(){
   return run('readonly',(r,s)=>{
-   if(!r||r.mode==='empty')return{record:{owner:s.owner,session:s.session,mode:'empty'},result:null};
+   const hidden={owner:s.owner,session:s.session,mode:'empty'};
+   if(!r)return{record:hidden,result:null};
+   if(r.mode==='empty')return{record:hidden,result:r.owner===s.owner&&r.session===s.session?copy(r.lifecycle||null):null};
    check(r.owner===s.owner,'foreign-local-state');
-   return{record:{...r,session:s.session},result:copy(r.lifecycle||null)}
+   return{record:hidden,result:r.lifecycle?.kind==='logout'&&r.session!==s.session?null:copy(r.lifecycle||null)}
   })
  }
  function beginLifecycle(kind){
@@ -215,9 +218,10 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null}){
  }
  function releaseClean(){
   return run('readwrite',(r,s)=>{
-   check(r?.owner===s.owner&&r.mode==='active'&&(!r.lifecycle||r.lifecycle.kind==='logout'),'account-or-session');check(!r.dirty&&r.base&&exact(r.raw,r.base.raw)&&!(r.conflicts||[]).length,'unsynced');
+   check(r?.owner===s.owner&&r.session===s.session&&['active','empty'].includes(r.mode)&&(!r.lifecycle||r.lifecycle.kind==='logout'),'account-or-session');
+   if(r.mode==='empty')return{record:r,result:{released:true},write:false};check(!r.dirty&&r.base&&exact(r.raw,r.base.raw)&&!(r.conflicts||[]).length,'unsynced');
    // An owner-free tombstone has no app data. It is not a second store.
-   const next={mode:'empty',owner:s.owner,session:s.session,epoch:r.epoch,revision:r.revision+1,raw:{},base:null,dirty:false};
+   const next={mode:'empty',owner:s.owner,session:s.session,epoch:r.epoch,revision:r.revision+1,raw:{},base:null,dirty:false,lifecycle:r.lifecycle||null};
    return{record:next,result:{released:true},write:true}
   }).then(x=>{projection=null;return x})
  }
