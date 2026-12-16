@@ -1,0 +1,146 @@
+/* Malix shared transactional local storage, 4B.7.
+ * First integration slice. The ordinary app must NOT activate this until
+ * every writer and auth/cloud lifecycle are integrated and reviewed.
+ * No localStorage fallback or shadow copy. A memory projection is read-only,
+ * refreshed from the authoritative IndexedDB record; all writes validate there.
+ */
+(()=>{
+'use strict';
+const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k),obj=x=>!!x&&typeof x==='object'&&!Array.isArray(x),copy=x=>structuredClone(x);
+const keyOK=k=>typeof k==='string'&&k.startsWith('malix-')&&!k.startsWith('malix-cloud-meta')&&k!=='malix-explicit-logout-v1';
+const rawOK=x=>obj(x)&&Object.entries(x).every(([k,v])=>keyOK(k)&&typeof v==='string');
+const message='Uppgifterna har ändrats eller kontot är inte redo. Din text finns kvar.';
+const error=(code,msg=message)=>Object.assign(new Error(msg),{code});
+const check=(x,c,m)=>{if(!x)throw error(c,m)};
+const ownerOK=s=>obj(s)&&typeof s.owner==='string'&&s.owner.length>0&&typeof s.session==='string'&&s.session.length>0&&s.verified===true;
+const token=r=>({owner:r.owner,session:r.session,epoch:r.epoch,revision:r.revision});
+const sameToken=(a,b)=>a&&b&&a.owner===b.owner&&a.session===b.session&&a.epoch===b.epoch&&a.revision===b.revision;
+const sameAccount=(s,r)=>ownerOK(s)&&s.owner===r?.owner&&s.session===r?.session;
+const value=(raw,k)=>own(raw,k)?raw[k]:null;
+const exact=(a,b)=>rawOK(a)&&rawOK(b)&&Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>a[k]===b[k]);
+const LK='malix-time-day-locks-v1',FL='malix-food-day-locks-v1',DAY='malix-my-day-v1',TIME='malix-my-time-v1';
+const shapes={
+ [TIME]:x=>Array.isArray(x)&&x.every(obj),
+ [DAY]:x=>obj(x)&&Object.values(x).every(obj),
+ [LK]:obj,[FL]:obj,
+ 'malix-meals':x=>Array.isArray(x)&&x.every(obj),
+ 'malix-cooked-recipes':x=>Array.isArray(x)&&x.every(obj),
+ 'malix-user-recipes-v1':x=>Array.isArray(x)&&x.every(obj),
+ 'malix-recipe-favorites-v1':x=>Array.isArray(x)&&x.every(obj),
+ 'malix-week-plan-v1':x=>Array.isArray(x)&&x.every(obj),
+ 'malix-shopping-list-v1':x=>Array.isArray(x)&&x.every(obj),
+ 'malix-inventory-v1':x=>Array.isArray(x)&&x.every(obj)
+};
+const dateOK=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&!Number.isNaN(Date.parse(d+'T12:00:00Z'))&&new Date(d+'T12:00:00Z').toISOString().slice(0,10)===d;
+function parse(raw,k,def){let v;try{v=value(raw,k)===null?copy(def):JSON.parse(raw[k])}catch{throw error('invalid-raw','Sparade uppgifter kunde inte läsas säkert. Inga uppgifter ändrades.')}check(shapes[k]?.(v),'invalid-shape','Sparade uppgifter kunde inte läsas säkert. Inga uppgifter ändrades.');return v}
+function locked(raw,d,kind){
+ check(dateOK(d),'invalid-date');const t=parse(raw,LK,{});
+ if(kind==='time')return !!t[d];
+ const f=parse(raw,FL,{}),entry=f[d];
+ return !!t[d]||(entry?.locked===false?false:value(raw,'malix-day-finalized-'+d)==='true'||!!entry);
+}
+function create({name,session,idb=globalThis.indexedDB}){
+ check(typeof session==='function'&&typeof name==='string'&&name.startsWith('malix-4b7-integration-'),'integration-only');
+ let db=null,opening=null,projection=null,closed=false;
+ const versions=new WeakMap();
+ let channel=null;
+ try{channel=typeof BroadcastChannel==='function'?new BroadcastChannel(name):null}catch{}
+ function open(){
+  check(!closed,'closed');if(db)return Promise.resolve(db);if(opening)return opening;
+  if(!idb||typeof idb.open!=='function')return Promise.reject(error('unavailable','Säker lagring är inte tillgänglig. Inga uppgifter sparades.'));
+  opening=new Promise((res,rej)=>{
+   let r,done=false;const fail=e=>{if(done)return;done=true;clearTimeout(timer);rej(e)},timer=setTimeout(()=>fail(error('open-timeout')),4000);
+   try{r=idb.open(name,1)}catch(e){fail(error('open-failed',e.message));return}
+   r.onupgradeneeded=()=>{if(done){r.transaction.abort();return}r.result.createObjectStore('records')};
+   r.onblocked=()=>fail(error('open-blocked'));r.onerror=()=>fail(error('open-failed',r.error?.message));
+   r.onsuccess=()=>{if(done||closed){r.result.close();fail(error('closed'));return}done=true;clearTimeout(timer);db=r.result;db.onversionchange=()=>{db?.close();db=null;projection=null};db.onclose=()=>{db=null;projection=null};res(db)};
+  }).finally(()=>{opening=null});return opening;
+ }
+ function authorized(r,s){check(sameAccount(s,r)&&sameAccount(session(),r),'account-or-session');check(r.mode==='active'&&rawOK(r.raw),'invalid-state');return r}
+ function project(r){
+  if(!sameAccount(session(),r)){projection=null;return}
+  // A stale read completion must not regress a newer local projection.
+  if(projection&&projection.epoch===r.epoch&&projection.revision>r.revision)return;
+  projection=copy(r);
+ }
+ async function run(mode,fn){
+  const s=copy(session());check(ownerOK(s),'unverified-session');const conn=await open();
+  return new Promise((resolve,reject)=>{
+   let tx,st,result,committed,cause;
+   try{tx=conn.transaction('records',mode);st=tx.objectStore('records')}catch(e){reject(error('transaction-open',e.message));return}
+   tx.onerror=e=>{const x=e.target?.error||tx.error;cause=cause||error(x?.name==='QuotaExceededError'?'quota':'transaction-error','Uppgifterna kunde inte sparas. Försök igen.')};
+   tx.onabort=()=>reject(cause||error(tx.error?.name==='QuotaExceededError'?'quota':'abort','Uppgifterna kunde inte sparas. Din text finns kvar.'));
+   tx.oncomplete=()=>{
+    if(!sameAccount(session(),committed)){projection=null;reject(error('account-or-session'));return}
+    project(committed);
+    if(mode==='readwrite'){try{channel?.postMessage({revision:committed.revision,epoch:committed.epoch})}catch{}}
+    resolve(result);
+   };
+   const r=st.get('active');r.onsuccess=()=>{
+    try{
+     check(sameAccount(session(),s),'account-or-session');
+     const out=fn(r.result,s);committed=out.record;result=out.result;
+     if(out.write){st.put(out.record,'active')}
+    }catch(e){cause=e;try{tx.abort()}catch{}}
+   };
+  });
+ }
+ function ensure(){check(projection&&sameAccount(session(),projection),'account-or-session');return projection}
+ function bootstrap(raw){
+  check(rawOK(raw),'invalid-source');
+  return run('readwrite',(r,s)=>{
+   if(r){authorized(r,s);check(exact(r.raw,raw),'existing-authority');return{record:r,result:token(r),write:false}}
+   const next={mode:'active',owner:s.owner,session:s.session,epoch:crypto.randomUUID(),revision:1,raw:copy(raw),base:null,dirty:true};
+   return {record:next,result:token(next),write:true};
+  });
+ }
+ function refresh(){return run('readonly',(r,s)=>{authorized(r,s);return{record:r,result:token(r)}})}
+ function get(k){if(k==='malixLocalOwnerV1')return ensure().owner;check(keyOK(k),'invalid-key');return value(ensure().raw,k)}
+ function capture(k){const r=ensure();check(keyOK(k),'invalid-key');return {key:k,raw:value(r.raw,k),owner:r.owner,version:token(r)}}
+ function captureMany(keys){const r=ensure();return {owner:r.owner,version:token(r),raw:keys.map(k=>{check(keyOK(k),'invalid-key');return[k,value(r.raw,k)]})}}
+ function current(t){try{return !!t&&sameToken(t.version,token(ensure()))&&t.owner===ensure().owner&&get(t.key)===t.raw}catch{return false}}
+ function requireCurrent(t){check(current(t),'stale')}
+ function read(k){const t=capture(k),v=parse(ensure().raw,k,[DAY,LK,FL].includes(k)?{}:[]);versions.set(v,t);return v}
+ function commit({version,expected,changes,date,lockPolicy}){
+  check(Array.isArray(expected)&&Array.isArray(changes)&&changes.length>0,'invalid-operation');
+  const frozen=copy({version,expected,changes,date,lockPolicy});
+  // Every changed key must also have an exact expected raw value. A whole
+  // record revision protects unrelated writers and the account/lock boundary.
+  return run('readwrite',(r,s)=>{
+   authorized(r,s);check(sameToken(frozen.version,token(r)),'stale');
+   const expectedMap=new Map(frozen.expected);
+   check(expectedMap.size===frozen.expected.length&&frozen.expected.every(([k,v])=>keyOK(k)&&value(r.raw,k)===v),'stale');
+   check(frozen.lockPolicy==='time'||frozen.lockPolicy==='day','invalid-policy');
+   check(!locked(r.raw,frozen.date,frozen.lockPolicy),'day-locked','Dagen är låst. Inga uppgifter ändrades.');
+   const next={...r,revision:r.revision+1,dirty:true,raw:copy(r.raw)},seen=new Set();
+   for(const [k,v] of frozen.changes){
+    check(keyOK(k)&&expectedMap.has(k)&&!seen.has(k)&&typeof v==='string','invalid-change');seen.add(k);
+    // Initial integration intentionally authorizes only the real day module
+    // write paths. Other modules are not activated in this isolated mount.
+    check(frozen.lockPolicy==='time'?[TIME,LK].includes(k):k===DAY,'unsupported-writer');
+    let parsed;try{parsed=JSON.parse(v)}catch{throw error('invalid-raw')}
+    check(shapes[k]?.(parsed),'invalid-shape');next.raw[k]=v;
+   }
+   return {record:next,result:token(next),write:true};
+  });
+ }
+ function writeDay(k,v,t,dependencies,date,lockPolicy){
+  requireCurrent(t);check(t.key===k&&shapes[k]?.(v),'invalid-change');
+  for(const d of dependencies)requireCurrent(d);
+  return commit({version:t.version,expected:[t,...dependencies.filter(d=>d.key!==k)].map(d=>[d.key,d.raw]),changes:[[k,JSON.stringify(v)]],date,lockPolicy});
+ }
+ const api=Object.freeze({bootstrap,refresh,get,capture,captureMany,current,requireCurrent,read,token:v=>versions.get(v),commit,writeDay,owner:()=>{try{return ensure().owner}catch{return null}},ready:()=>{try{ensure();return true}catch{return false}},snapshot:()=>copy(ensure().raw),version:()=>token(ensure()),close(){closed=true;projection=null;channel?.close();db?.close();db=null}});
+ if(channel)channel.onmessage=()=>{refresh().then(()=>document.dispatchEvent(new CustomEvent('malix-transactional-updated'))).catch(()=>{projection=null;document.dispatchEvent(new CustomEvent('malix-transactional-updated'))})};
+ return api;
+}
+// Explicit integration mount only, disallowed alongside the ordinary legacy
+// cloud/app initialization. No production boot/config activates it.
+function mountForIntegration(options){
+ check(['127.0.0.1','localhost','[::1]'].includes(location.hostname)&&!window.MALIX_CLOUD&&!window.malixFoodStorage&&!window.malixActiveStorage,'integration-only');
+ // The test runner must supply data through bootstrap from a verified fixture;
+ // it must not leave a second active localStorage copy.
+ for(let i=0;i<localStorage.length;i++)check(!keyOK(localStorage.key(i)),'legacy-active');
+ const api=create(options);Object.defineProperty(window,'malixActiveStorage',{value:api,writable:false,configurable:false});return api;
+}
+window.MalixTransactionalStorage=Object.freeze({mountForIntegration});
+})();
