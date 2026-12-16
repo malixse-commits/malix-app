@@ -39,6 +39,30 @@ function locked(raw,d,kind){
  const f=parse(raw,FL,{}),entry=f[d];
  return !!t[d]||(entry?.locked===false?false:value(raw,'malix-day-finalized-'+d)==='true'||!!entry);
 }
+function ensureChangeScope(raw,k,parsed,d){
+ const before=parse(raw,k,[DAY,LK,FL].includes(k)?{}:[]);
+ if(k===TIME){
+  const outside=a=>a.filter(x=>x.type!=='event'||x.date!==d);
+  check(JSON.stringify(outside(before))===JSON.stringify(outside(parsed)),'outside-date');
+  const ids=new Set();
+  for(const x of parsed.filter(x=>x.type==='event'&&x.date===d)){
+   check((typeof x.id==='string'&&x.id.length>0)||(typeof x.id==='number'&&Number.isFinite(x.id)),'invalid-id');
+   check(!ids.has(String(x.id)),'duplicate-id');ids.add(String(x.id));
+  }
+ }else{
+  const outside=o=>Object.fromEntries(Object.entries(o).filter(([key])=>key!==d));
+  check(JSON.stringify(outside(before))===JSON.stringify(outside(parsed)),'outside-date');
+  if(k===LK)check(!before[d]&&obj(parsed[d])&&typeof parsed[d].lockedAt==='string','invalid-lock');
+  if(k===DAY){
+   const old=before[d]||{},next=parsed[d];
+   check(obj(next),'invalid-shape');
+   for(const [key,v] of Object.entries(old)){
+    if(!['good','different','need','keep','diary','saved','migrated'].includes(key))
+     check(own(next,key)&&JSON.stringify(next[key])===JSON.stringify(v),'unknown-field');
+   }
+  }
+ }
+}
 function create({name,session,idb=globalThis.indexedDB}){
  check(typeof session==='function'&&typeof name==='string'&&name.startsWith('malix-4b7-integration-'),'integration-only');
  let db=null,opening=null,projection=null,closed=false;
@@ -73,7 +97,12 @@ function create({name,session,idb=globalThis.indexedDB}){
    tx.oncomplete=()=>{
     if(!sameAccount(session(),committed)){projection=null;reject(error('account-or-session'));return}
     project(committed);
-    if(mode==='readwrite'){try{channel?.postMessage({revision:committed.revision,epoch:committed.epoch})}catch{}}
+    if(mode==='readwrite'){
+     try{channel?.postMessage({revision:committed.revision,epoch:committed.epoch})}catch{}
+     // BroadcastChannel does not notify its own sender. Other modules in
+     // this same document must also refresh their committed read projection.
+     document.dispatchEvent(new CustomEvent('malix-transactional-updated'));
+    }
     resolve(result);
    };
    const r=st.get('active');r.onsuccess=()=>{
@@ -111,6 +140,8 @@ function create({name,session,idb=globalThis.indexedDB}){
    const expectedMap=new Map(frozen.expected);
    check(expectedMap.size===frozen.expected.length&&frozen.expected.every(([k,v])=>keyOK(k)&&value(r.raw,k)===v),'stale');
    check(frozen.lockPolicy==='time'||frozen.lockPolicy==='day','invalid-policy');
+   const required=frozen.lockPolicy==='time'?[TIME,LK]:[DAY,TIME,LK,FL,'malix-day-finalized-'+frozen.date];
+   check(required.every(k=>expectedMap.has(k)),'missing-dependency');
    check(!locked(r.raw,frozen.date,frozen.lockPolicy),'day-locked','Dagen är låst. Inga uppgifter ändrades.');
    const next={...r,revision:r.revision+1,dirty:true,raw:copy(r.raw)},seen=new Set();
    for(const [k,v] of frozen.changes){
@@ -119,7 +150,7 @@ function create({name,session,idb=globalThis.indexedDB}){
     // write paths. Other modules are not activated in this isolated mount.
     check(frozen.lockPolicy==='time'?[TIME,LK].includes(k):k===DAY,'unsupported-writer');
     let parsed;try{parsed=JSON.parse(v)}catch{throw error('invalid-raw')}
-    check(shapes[k]?.(parsed),'invalid-shape');next.raw[k]=v;
+    check(shapes[k]?.(parsed),'invalid-shape');ensureChangeScope(r.raw,k,parsed,frozen.date);next.raw[k]=v;
    }
    return {record:next,result:token(next),write:true};
   });
