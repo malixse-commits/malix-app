@@ -31,7 +31,7 @@ const dayPick=async p=>{await p.locator('#reflectionPickDay').fill(d);await p.lo
 async function fillTime(p,title,color='green'){await timePick(p);await p.locator('#myTime #title').fill(title);await p.locator('#myTime #start').fill('11:00');await p.locator('#myTime #end').fill('12:00');await p.locator('#myTime [data-col="'+color+'"]').click()}
 const saveTime=p=>p.locator('#myTime #save').click();
 const saveDay=p=>p.locator('#saveMyDay').click();
-const noLegacy=async p=>assert.equal(await p.evaluate(()=>Array.from({length:localStorage.length},(_,i)=>localStorage.key(i)).filter(k=>k.startsWith('malix-')).length),0);
+const noLegacy=async p=>assert.equal(await p.evaluate(()=>localStorage.length),0);
 async function hold(p,name){
  await p.evaluate(name=>new Promise((resolve,reject)=>{const r=indexedDB.open(name,1);r.onerror=()=>reject(r.error);r.onsuccess=()=>{const db=r.result,tx=db.transaction('records','readwrite'),st=tx.objectStore('records');window.releaseHold=false;window.holderDone=new Promise((res,rej)=>{tx.oncomplete=()=>{db.close();res()};tx.onabort=()=>{db.close();rej(tx.error)}});let ready=false;function loop(){const q=st.get('active');q.onsuccess=()=>{if(!ready){ready=true;resolve()}if(!window.releaseHold)loop()}}loop()}}),name)
 }
@@ -57,8 +57,8 @@ const groups={
    await a.locator('#myTime [data-ed="legacy"]').click();await a.locator('#myTime #title').fill('Ändrad');await saveTime(a);await expect(a.locator('#myTime #status')).toContainText('sparad');
    v=await read(a);assert.deepEqual(JSON.parse(v[TIME]).find(x=>x.id==='legacy').unknown,{keep:7});
    await a.locator('#myTime [data-del="legacy"]').click();await expect(a.locator('#myTime [data-del="legacy"]')).toHaveCount(0);
-   await dayPick(a);await a.locator('#dayGood').fill(' Ny reflektion <&> \n 😀 ');await a.locator('#dayNeed').fill('Behov utan krav');await saveDay(a);await expect(a.locator('#myDayStatus')).toContainText('✓');
-   v=await read(a);const r=JSON.parse(v[DAY]);assert.equal(r[d].good,' Ny reflektion <&> \n 😀 ');assert.equal(r[d].unknown,7);assert.equal(r[other].extra,'bevara');assert.equal(v['malix-future-test'],fixture['malix-future-test']);
+   await dayPick(a);await a.locator('#dayGood').fill('\n Ny reflektion <&> \n 😀 ');await a.locator('#dayNeed').fill('Behov utan krav');await saveDay(a);await expect(a.locator('#myDayStatus')).toContainText('✓');
+   v=await read(a);const r=JSON.parse(v[DAY]);assert.equal(r[d].good,'\n Ny reflektion <&> \n 😀 ');await expect(a.locator('#dayGood')).toHaveValue('\n Ny reflektion <&> \n 😀 ');assert.equal(r[d].unknown,7);assert.equal(r[other].extra,'bevara');assert.equal(v['malix-future-test'],fixture['malix-future-test']);
    await a.locator('#myTime #lock').click();await expect(a.locator('#myTime #lock')).toBeDisabled();assert.ok(JSON.parse((await read(a))[LK])[d]);await noLegacy(a);
   })
  },
@@ -116,13 +116,29 @@ const groups={
    await a.evaluate(A=>{window.session={...A,session:'new-session-A'}},A);assert.equal(await a.evaluate(()=>store.ready()),false);await noLegacy(a)
   },{pages:2})
  },
+ async dependencyGuard(){
+  await withContext(async({a})=>{
+   const codes=await a.evaluate(async({TIME,DAY,LK,d,other})=>{
+    const v=store.version(),time=store.capture(TIME),lock=store.capture(LK),day=store.capture(DAY);
+    const wrongDay=JSON.parse(day.raw);wrongDay[other].extra='not authorized';
+    const raw=store.captureMany([DAY,TIME,LK,'malix-food-day-locks-v1','malix-day-finalized-'+d]);
+    const absent=async x=>{try{await store.commit(x);return 'incorrect-success'}catch(e){return e.code}};
+    return [
+     await absent({version:v,expected:[[TIME,time.raw]],changes:[[TIME,time.raw]],date:d,lockPolicy:'time'}),
+     await absent({version:v,expected:raw.raw,changes:[[DAY,JSON.stringify(wrongDay)]],date:d,lockPolicy:'day'}),
+     await absent({version:v,expected:[[TIME,time.raw],[LK,lock.raw]],changes:[[TIME,time.raw]],date:'2026-02-31',lockPolicy:'time'})
+    ]
+   },{TIME,DAY,LK,d,other});
+   assert.deepEqual(codes,['missing-dependency','outside-date','invalid-date']);assert.deepEqual(await read(a),fixture);await noLegacy(a)
+  })
+ },
  async abort(){
   await withContext(async({a,ps,name})=>{
    const b=ps[1];await fillTime(a,'Utkast efter transaktionsfel');
    // Real IDB abort after the request is queued. Intercept put in the
    // current app realm and abort its own transaction before oncomplete.
-   await a.evaluate(()=>{const original=IDBObjectStore.prototype.put;window.restorePut=()=>IDBObjectStore.prototype.put=original;IDBObjectStore.prototype.put=function(...args){const r=original.apply(this,args);if(this.name==='records'&&args[1]==='active')this.transaction.abort();return r}});
-   await saveTime(a);await a.waitForFunction(()=>document.querySelector('#myTime').inert===false);await expect(a.locator('#myTime #title')).toHaveValue('Utkast efter transaktionsfel');await expect(a.locator('#myTime #status')).not.toContainText('Sparat.');
+   await a.evaluate(()=>{const original=IDBObjectStore.prototype.put;window.__abortHits=0;window.restorePut=()=>IDBObjectStore.prototype.put=original;IDBObjectStore.prototype.put=function(...args){const r=original.apply(this,args);if(this.name==='records'&&args[1]==='active'){window.__abortHits++;this.transaction.abort()}return r}});
+   await saveTime(a);await a.waitForFunction(()=>window.__abortHits===1&&!document.querySelector('#myTime').inert);await expect(a.locator('#myTime #status')).toContainText('kunde inte sparas');await expect(a.locator('#myTime #title')).toHaveValue('Utkast efter transaktionsfel');await expect(a.locator('#myTime #status')).not.toContainText('Sparat.');
    await a.evaluate(()=>restorePut());await refresh(b);assert.deepEqual(await read(b),fixture);await saveTime(a);await expect(a.locator('#myTime #status')).toContainText('Sparat');await noLegacy(a)
   },{pages:2})
  }
