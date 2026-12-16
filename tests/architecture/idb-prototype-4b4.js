@@ -31,6 +31,8 @@ function legacySnapshot(storage=localStorage){
  return {raw,owner:storage.getItem(OWNER),meta:storage.getItem(META),journal:storage.getItem(JOURNAL),ownerless:storage.getItem(OLD),logout:storage.getItem(LOGOUT)};
 }
 const sameLegacy=(a,b)=>same(a.raw,b.raw)&&['owner','meta','journal','ownerless','logout'].every(k=>a[k]===b[k]);
+const stable=v=>Array.isArray(v)?'['+v.map(stable).join(',')+']':obj(v)?'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+stable(v[k])).join(',')+'}':JSON.stringify(v);
+async function checksum(v){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(stable(v)))),b=>b.toString(16).padStart(2,'0')).join('')}
 const sourceCopy=src=>{const {ownerless,...rest}=src;return copy(rest)};
 const sameSource=(a,b)=>same(a.raw,b.raw)&&['owner','meta','journal','logout'].every(k=>a[k]===b[k]);
 function sourceOwned(source,s){try{if(!source)return false;verifiedLegacy(s,source);return true}catch{return false}}
@@ -44,7 +46,7 @@ function verifiedLegacy(s,src){
  // marker is NOT proof that that separately stored historical reflection belongs to it.
  return meta;
 }
-function factory({name,idb=globalThis.indexedDB,timeout=3000,version=1,onBegin=null}={}){
+function factory({name,idb=globalThis.indexedDB,timeout=3000,version=1,onBegin=null,mergePolicy=null}={}){
  check(['127.0.0.1','localhost','[::1]'].includes(location.hostname)&&name?.startsWith('malix-4b4-synthetic-'),'prototype-only');
  let db=null,opening=null;
  const open=()=>{if(db)return Promise.resolve(db);if(opening)return opening;
@@ -143,22 +145,33 @@ function factory({name,idb=globalThis.indexedDB,timeout=3000,version=1,onBegin=n
  }
  // Receipts are test-model inputs. The real adapter must independently verify
  // server owner/version and merge decisions before this local transaction.
+ function reconcile(s,t,receipt){
+  return run('readwrite',r=>{
+   requireToken(r,s,t);check(typeof mergePolicy==='function','merge-unavailable');
+   check(receipt?.owner===r.owner&&typeof receipt.version==='string'&&typeof receipt.remoteBeforeVersion==='string'&&receipt.expectedBase===r.base?.version&&rawMap(r.base?.raw)&&rawMap(receipt.remoteBefore)&&rawMap(receipt.raw),'bad-remote-receipt');
+   const merged=mergePolicy(r.base.raw,r.raw,receipt.remoteBefore);
+   check(merged?.status==='merged','local-conflict');check(same(merged.state,receipt.raw),'bad-merge-receipt');
+   const a={...next(r),raw:copy(receipt.raw),base:{version:receipt.version,raw:copy(receipt.raw)},dirty:false};return {active:a,result:view(a)};
+  })
+ }
  function acknowledge(s,t,receipt){
   return run('readwrite',r=>{requireToken(r,s,t);check(receipt?.owner===r.owner&&typeof receipt.version==='string'&&same(receipt.raw,r.raw),'bad-remote-receipt');const a={...next(r),base:{version:receipt.version,raw:copy(receipt.raw)},dirty:false};return {active:a,result:view(a)}})
  }
  function applyRemote(s,t,receipt){
   return run('readwrite',r=>{requireToken(r,s,t);check(receipt?.owner===r.owner&&typeof receipt.version==='string'&&rawMap(receipt.raw),'bad-remote-receipt');check(!r.dirty,'local-conflict');check(receipt.expectedBase===r.base?.version,'stale-remote-base');const a={...next(r),raw:copy(receipt.raw),base:{version:receipt.version,raw:copy(receipt.raw)},dirty:false};return {active:a,result:view(a)}})
  }
- function exportBackup(s,t){
-  return run('readonly',(r,source)=>{requireToken(r,s,t);return {result:{format:'malix-4b4-synthetic-v1',state:copy(r),source:sourceOwned(source,s)?copy(source):null}}})
+ async function exportBackup(s,t){
+  const bundle=await run('readonly',(r,source)=>{requireToken(r,s,t);return {result:{format:'malix-4b4-synthetic-v1',state:copy(r),source:sourceOwned(source,s)?copy(source):null}}});
+  return {...bundle,digest:await checksum(bundle)};
  }
  function rollbackPlan(s,t,{quiescent=false}={}){
   check(quiescent,'legacy-writers-not-fenced');
   return run('readonly',(r,source)=>{requireToken(r,s,t);check(sourceOwned(source,s)&&sameSource(source,legacySnapshot()),'legacy-diverged');return {result:{requiresExternalFence:true,activatesLegacy:false,latest:copy(r.raw),owner:r.owner,token:tokenOf(r),base:copy(r.base),original:copy(source.raw)}}})
  }
- function restore(s,bundle,expected){
+ async function restore(s,bundle,expected){
   check(sessionOK(s)&&bundle?.format==='malix-4b4-synthetic-v1','bad-backup');
-  const saved=bundle.state;check(saved?.mode==='active'&&saved.owner===s.owner&&rawMap(saved.raw)&&tokenEqual(expected,tokenOf(saved)),'bad-backup');
+  const saved=bundle.state;check(saved?.mode==='active'&&saved.owner===s.owner&&rawMap(saved.raw)&&tokenEqual(expected?.token,tokenOf(saved)),'bad-backup');
+  const {digest,...payload}=bundle;check(typeof digest==='string'&&expected.digest===digest&&await checksum(payload)===digest,'bad-backup');
   check(bundle.source===null||sourceOwned(bundle.source,s)&&rawMap(bundle.source.raw)&&!own(bundle.source,'ownerless'),'bad-backup');
   return run('readwrite',(r,source)=>{check(!r&&!source,'restore-target-not-empty');
    const a={...copy(saved),session:s.session,epoch:epoch(),revision:1};return {active:a,...(bundle.source?{source:copy(bundle.source)}:{}),result:view(a)}});
@@ -174,7 +187,7 @@ function factory({name,idb=globalThis.indexedDB,timeout=3000,version=1,onBegin=n
  function erase(s,t,receipt){
   return run('readwrite',(r,source)=>{requireToken(r,s,t);check(receipt?.owner===r.owner&&receipt.deleted===true,'bad-delete-receipt');return {active:{mode:'logged-out',epoch:epoch(),revision:r.revision+1},removeSource:sourceOwned(source,s),result:{ok:true,legacyRetained:true}}})
  }
- return Object.freeze({migrate,read,mutate,acknowledge,applyRemote,exportBackup,rollbackPlan,restore,logout,startEmpty,erase,close});
+ return Object.freeze({migrate,read,mutate,acknowledge,applyRemote,reconcile,exportBackup,rollbackPlan,restore,logout,startEmpty,erase,close});
 }
 window.Malix4B4Synthetic=Object.freeze({factory,legacySnapshot,keys:{TIME,DAY,TL,FL,OWNER,META,JOURNAL,OLD,LOGOUT}});
 })();
