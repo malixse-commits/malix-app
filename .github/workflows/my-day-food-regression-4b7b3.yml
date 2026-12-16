@@ -1,0 +1,78 @@
+name: 4B7b3 targeted food regression reproduction
+on:
+  push:
+    branches: [my-day-review]
+    paths:
+      - '.github/workflows/my-day-food-regression-4b7b3.yml'
+      - 'tests/browser/food-regression-diagnostic-4b7b3.cjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reproduce:
+    if: github.event.repository.private == false && github.ref == 'refs/heads/my-day-review'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: last-food-pass
+            ref: ff3fbf6384bfe5f83f58adafcba1c30fd9af7e22
+          - label: first-food-fail
+            ref: 4990d06157c7ca594a7ef19e72d6e1eccead79dd
+          - label: current-candidate
+            ref: 5322a8bfc06f1c6ee3f53f6de31907557ecb0ed7
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ matrix.ref }}
+          path: subject
+          persist-credentials: false
+      - name: Pinned tools
+        run: |
+          npm install --prefix "$RUNNER_TEMP/malix-tools" --no-audit --no-fund --save-exact supabase@2.122.0 @playwright/test@1.56.1
+          echo "$RUNNER_TEMP/malix-tools/node_modules/.bin" >> "$GITHUB_PATH"
+          echo "MALIX_TEST_TOOLS=$RUNNER_TEMP/malix-tools" >> "$GITHUB_ENV"
+          git -C subject rev-parse HEAD
+      - name: Disposable local database using subject schema
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/malix-local-db"
+          cd "$RUNNER_TEMP/malix-local-db"
+          supabase init
+          supabase migration new malix_test_baseline
+          cp "$GITHUB_WORKSPACE/subject/supabase-schema.sql" supabase/migrations/*_malix_test_baseline.sql
+          supabase start
+          supabase status -o env > "$RUNNER_TEMP/malix-local.env"
+          chmod 600 "$RUNNER_TEMP/malix-local.env"
+      - name: Chromium and app SDK
+        run: |
+          playwright install --with-deps chromium
+          curl --fail --silent --show-error --location --max-time 60 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2' -o "$RUNNER_TEMP/malix-supabase.js"
+      - name: Exact unmodified test followed by instrumented reproduction
+        run: |
+          set -euo pipefail
+          set -a
+          source "$RUNNER_TEMP/malix-local.env"
+          set +a
+          export MALIX_TEST_SDK="$RUNNER_TEMP/malix-supabase.js"
+          node tests/browser/food-regression-diagnostic-4b7b3.cjs subject/tests/browser/food-transaction-3a3.cjs
+          cd subject
+          failed=0
+          for variant in food-transaction-3a3.cjs food-transaction-3a3.diagnostic.cjs food-transaction-3a3.diagnostic.cjs; do
+            echo "REPRO START $variant"
+            if node "tests/browser/$variant"; then echo "REPRO PASS $variant"; else echo "REPRO FAIL $variant"; failed=1; fi
+          done
+          exit "$failed"
+      - name: Stop disposable database
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/malix-local-db/supabase/config.toml" ] && command -v supabase >/dev/null; then
+            cd "$RUNNER_TEMP/malix-local-db"
+            supabase stop --no-backup
+          fi
+          rm -f "$RUNNER_TEMP/malix-local.env" "$RUNNER_TEMP/malix-supabase.js"

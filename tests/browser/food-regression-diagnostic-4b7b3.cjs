@@ -1,0 +1,10 @@
+// Diagnostic copy only. Never change the exact baseline test or its assertions.
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const input=process.argv[2];assert.ok(input.endsWith('/food-transaction-3a3.cjs'));let source=fs.readFileSync(input,'utf8');
+const needle="await p.locator('[data-kitchen-stock-id=\"'+rest.id+'\"]').click();";
+assert.equal(source.split(needle).length,2);
+const replacement="try{await p.locator('[data-kitchen-stock-id=\"'+rest.id+'\"]').click()}catch(e){\n    const diagnostic=await p.evaluate(({kk,mk,ck,restId})=>{\n      const raw=k=>localStorage.getItem(k);const kitchen=JSON.parse(raw(kk)||'{}');\n      return {ready:window.malixAccountDataReady?.(true),stock:kitchen.stock||[],meals:JSON.parse(raw(mk)||'[]').length,cooked:JSON.parse(raw(ck)||'[]').length,journal:!!raw('malixSnapshotJournalV1'),search:document.querySelector('#simpleFoodSearch')?.value,expectedPresent:!!document.querySelector('[data-kitchen-stock-id=\"'+restId+'\"]'),buttons:[...document.querySelectorAll('[data-kitchen-stock-id]')].map(b=>({id:b.dataset.kitchenStockId,text:b.textContent,visible:!!b.getClientRects().length})),visibleViews:[...document.querySelectorAll('main>.view.active-view')].map(v=>v.id),status:[...document.querySelectorAll('[data-cloud-status],#mealSaved')].map(x=>x.textContent)}\n    },{kk,mk,ck,restId:rest.id});\n    const remote=await row(ids[0],access[0]);console.log('FOOD DIAG '+JSON.stringify({expectedRestId:rest.id,local:diagnostic,remoteStock:JSON.parse(remote?.state?.[kk]||'{}').stock,remoteMeals:JSON.parse(remote?.state?.[mk]||'[]').length,remoteCooked:JSON.parse(remote?.state?.[ck]||'[]').length,pageErrors:errors}));\n    throw e\n  }";
+source=source.replace(needle,()=>replacement);
+const output=path.join(path.dirname(input),'food-transaction-3a3.diagnostic.cjs');
+assert.notEqual(output,input);new Function(source);fs.writeFileSync(output,source);console.log('Diagnostic copy created, original unchanged');
