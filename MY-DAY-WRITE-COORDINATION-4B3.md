@@ -55,3 +55,18 @@ Testkod tests/architecture/web-locks-4b3.cjs. Commit 3ee648876b73cdf71c75cd55432
 ## 4. Granskningsgrind och återstående praktiska krav
 Ingen produktionsprogramkod har ändrats under 4B.3 hittills. Ingen ny lagringsarkitektur eller webbläsarbegränsning införd. Två gamla boundary-tester har inte ändrats. De 37 tidigare regressionerna och alla 4B-tester måste köras på samma slutliga integrerade kandidat; ingen sådan finns ännu. Nästa tekniska beslut ska granskas utifrån båda experimenten. Kräv därefter verkliga appmoduler och lokal test-Supabase, flerfliks/multidevice, matreflektion/dag, lås/spar, byte konto medan skrivning väntar, close/reload, nätavbrott, kvot/journal/rollback, no-support, äldre laddad version, deterministisk konkurrens och båda skrivgränstesterna. Ursprunglig setter-injektion simulerar en icke-deltagande skrivare; ska inte ersättas med ett lättare test. Redovisa testgräns och verifiera att appens egna skrivvägar inte kan gå runt skyddet. Fysisk mobilverifiering behövs före release.
 Ingen produktionsändring, publicering eller ny kostnad initierad. Standard publika GitHub Actions-runners. Säkerhetskopiering och oberoende återställningskontroll kvarstår före publicering. 4B ej slutgodkänd, inget 4C.
+
+## 5. Fördjupat diagnostikresultat – verifierat
+Exakt testcommit 2454a97a1f92b48c6e013c1347b23615eb652aea, run 49729314789. Alla fem jobb slutförda. Ursprungliga provet fortsatt rött i Firefox, WebKit och iOS-emulerad. Ingen produktionskod ändrad.
+
+| Miljö | Jobb | Ursprungligt prov | Fördjupat localStorage: dubbla lyckade / förlorad skrivning | Isolerad IndexedDB |
+|---|---|---|---|---|
+| Chromium | 153191361045 | 9/9 | 0/30, 0/30 | 30/30 |
+| Firefox | 153191360681 | FAIL | 0/30, 0/30 | 30/30 |
+| WebKit | 153191360914 | FAIL | 3/30, 3/30 | 30/30 |
+| Android-emulerad | 153191361121 | 9/9 | 0/30, 0/30 | 30/30 |
+| iOS-emulerad | 153191361148 | FAIL | 2/30, 2/30 | 30/30 |
+
+Fördjupat prov: 150 rundor, varav 5 med dubbelt success och en saknad skrivning vid färsk läsning. Båda skrivare rapporterade exakt en lock holder, samma ursprungliga råvärde även efter yield, eget korrekt readback. Ny flik läste endast en av skrivarnas markörer. WebKit t.ex. rundor 25 och 28; iOS 23 och 25. Därmed konkret evidens att exklusivt Web Lock + localStorage inte räcker i denna testade implementation; indikerar bristande synlighet mellan skrivarnas lokala lagringsvyer. Inte belägg för två samtidiga lock holders. Firefox andra variant passerade, men det undanröjer inte första provets avvikelse; exakt mekanism där ej klarlagd.
+IndexedDB-provet: 150/150 transaktionsrundor. Varje test väntar på tx.oncomplete och kontrollerar att endast en konkurrerande revision godkändes och att rätt data finns kvar. Detta visar lovande atomisk kontroll/skrivning i isolerat test, inte att migrering, appens journal, molnsynk, konto, fysisk mobil eller gamla appversioner är lösta.
+Rekommendation till granskaren: avvisa Web Locks+localStorage som ensam generell lösning i denna form. Ta ställning till separat granskad prototyp för transaktionell lokal auktoritet med en sanningskälla, exakt verifierbar migrering och rollback, bevarad offline/synk/backup. Inget sådant arkitekturbeslut är taget och ingen appmigrering genomförd. Alternativt får en annan lösning visa motsvarande säkerhet i alla motorer utan osäker fallback. De ursprungliga boundary-testerna är fortfarande blockerande och ska finnas kvar. Full regressionskörning krävs på senare integrerad kandidat; ej körd på denna test/dokumentationscommit. 
