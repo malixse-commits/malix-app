@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/my-day-architecture-4b3.yml'
       - 'tests/architecture/web-locks-4b3.cjs'
+      - 'tests/architecture/storage-visibility-4b3.cjs'
   workflow_dispatch:
 permissions:
   contents: read
@@ -45,3 +46,10 @@ jobs:
           MALIX_BROWSER: ${{ matrix.profile }}
           MALIX_TEST_TOOLS: ${{ runner.temp }}/malix-tools
         run: node tests/architecture/web-locks-4b3.cjs
+
+      - name: Fresh-key diagnostic and isolated transaction comparison
+        if: always()
+        env:
+          MALIX_BROWSER: ${{ matrix.profile }}
+          MALIX_TEST_TOOLS: ${{ runner.temp }}/malix-tools
+        run: node tests/architecture/storage-visibility-4b3.cjs
