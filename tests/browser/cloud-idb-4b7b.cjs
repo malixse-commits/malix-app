@@ -172,6 +172,9 @@ async function run(){
  await ap.reload();release();await deletion;
  await ap.waitForFunction(()=>window.malixTransactionalCloud&&!malixActiveStorage.ready());
  await ap.waitForFunction(()=>malixTransactionalCloud.identity()===null);
+ // A fresh document is initially gated even before auth verification. Wait
+ // for actual durable cleanup, not merely the initial null proof.
+ await ap.waitForFunction(()=>new Promise((resolve,reject)=>{const r=indexedDB.open('malix-4b7-integration-auth',1);r.onerror=()=>reject(r.error);r.onsuccess=()=>{const db=r.result,tx=db.transaction('records','readonly'),q=tx.objectStore('records').get('active');q.onsuccess=()=>{resolve(q.result?.mode==='empty');db.close()}}}),null,{timeout:30000});
  const local=await ap.evaluate(()=>new Promise((res,rej)=>{const r=indexedDB.open('malix-4b7-integration-auth',1);r.onerror=()=>rej(r.error);r.onsuccess=()=>{const db=r.result,tx=db.transaction('records','readonly'),q=tx.objectStore('records').get('active');q.onsuccess=()=>{res(q.result);db.close()}}}));
  assert.equal(local.mode,'empty');assert.deepEqual(local.raw,{});assert.equal(local.conflicts,undefined);assert.equal(await row('malix_4b5_state',aid,at),null);
  await ac.close();pass('server erase committed, page reload before receipt, tombstone verified and local copy cleared');
