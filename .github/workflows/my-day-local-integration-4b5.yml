@@ -1,0 +1,71 @@
+name: My day 4B5 isolated local integration
+on:
+  push:
+    branches: [my-day-review]
+    paths:
+      - '.github/workflows/my-day-local-integration-4b5.yml'
+      - 'tests/architecture/local-integration-4b5.cjs'
+      - 'tests/architecture/local-4b5-schema.sql'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: malix-my-day-local-integration
+  cancel-in-progress: false
+jobs:
+  integration:
+    if: github.event.repository.private == false && github.ref == 'refs/heads/my-day-review'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Record revision and install isolated test tools
+        run: |
+          git rev-parse HEAD
+          node --check tests/architecture/local-integration-4b5.cjs
+          npm install --prefix "$RUNNER_TEMP/malix-tools" --no-audit --no-fund --save-exact supabase@2.122.0 @playwright/test@1.56.1
+          echo "$RUNNER_TEMP/malix-tools/node_modules/.bin" >> "$GITHUB_PATH"
+          echo "MALIX_TEST_TOOLS=$RUNNER_TEMP/malix-tools" >> "$GITHUB_ENV"
+          command -v psql || (sudo apt-get update && sudo apt-get install -y postgresql-client)
+      - name: Disposable local Supabase with baseline and isolated test schema
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/malix-local-db"
+          cd "$RUNNER_TEMP/malix-local-db"
+          supabase --version
+          supabase init --help
+          supabase init
+          supabase migration new --help
+          supabase migration new malix_test_baseline
+          cp "$GITHUB_WORKSPACE/supabase-schema.sql" supabase/migrations/*_malix_test_baseline.sql
+          # Combine only for this disposable test; the repository baseline remains untouched.
+          cat "$GITHUB_WORKSPACE/tests/architecture/local-4b5-schema.sql" >> supabase/migrations/*_malix_test_baseline.sql
+          supabase start --help
+          supabase start
+          supabase status --help
+          supabase status -o env > "$RUNNER_TEMP/malix-local.env"
+          chmod 600 "$RUNNER_TEMP/malix-local.env"
+      - name: Install Chromium and app SDK
+        run: |
+          playwright install --with-deps chromium
+          curl --fail --silent --show-error --location --max-time 60 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2' -o "$RUNNER_TEMP/malix-supabase.js"
+      - name: Actual local auth, RLS, legacy client and IDB transition
+        run: |
+          set -euo pipefail
+          set -a
+          source "$RUNNER_TEMP/malix-local.env"
+          set +a
+          export MALIX_TEST_SDK="$RUNNER_TEMP/malix-supabase.js"
+          node tests/architecture/local-integration-4b5.cjs
+      - name: Stop disposable database
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/malix-local-db/supabase/config.toml" ] && command -v supabase >/dev/null; then
+            cd "$RUNNER_TEMP/malix-local-db"
+            supabase stop --help
+            supabase stop --no-backup
+          fi
+          rm -f "$RUNNER_TEMP/malix-local.env" "$RUNNER_TEMP/malix-supabase.js"
