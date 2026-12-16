@@ -42,3 +42,21 @@ Utökad prototyp 5c2098a24b1e7cd3b11dc56ddbe74337db3e5e5a (run 49732239253): che
 
 ## 6. Granskningsgrind
 Ingen full migration eller produktionsintegration. Även om alla isolerade tester skulle passera är gamla skrivare/fencing, verklig auth, verklig molnsynk, kvot/eviction, prestanda, full rollback/restore och fysiska mobiler ej slutverifierade. De tidigare 4B boundary-testerna är oförändrade och fortfarande blockerande för appen; 37 tidigare regressioner måste köras på SAMMA senare integrerade slutkandidat. Ingen produktionsbackup kontrollerad i detta uppdrag; före release krävs verifierad backup och restore. Inga nya kostnader initierade; publika standard-GitHub-runners. Granskningsbeslut krävs före byte av ordinarie lagringsarkitektur.
+
+## 7. Utökad verifiering – slutförd
+Exakt testversion 5c2098a24b1e7cd3b11dc56ddbe74337db3e5e5a; run 49732239253. Samtliga jobb slutförda och detaljerade GROUP-resultat lästa. 14/14 gemensamma grupper i var och en av fem miljöer = 70/70. 150 verkliga två/tre-fliksrundor, 375 unika syntetiska tillägg totalt (75 per miljö). Fyra av fem GitHub-jobb gröna; Chromium-jobbet rött på nativeQuota.
+
+| Miljö | Jobb | Gemensamma grupper | Separat nativeQuota |
+|---|---|---:|---|
+| Chromium | 153201141029 | 14/14 | Underkänt, inte utlöst |
+| Firefox | 153201141489 | 14/14 | Ej körd |
+| WebKit | 153201141403 | 14/14 | Ej körd |
+| Android-emulerad | 153201141551 | 14/14 | Ej körd |
+| iOS-emulerad | 153201141423 | 14/14 | Ej körd |
+
+Nya mergeContract passerade i samtliga fem. Två skilda browser contexts med faktisk IndexedDB och samma syntetiska konto. Oförändrad pure merge-policy från cloud-sync.js, syntetisk in-memory server-CAS utanför IDB. Oberoende event-id:n slogs ihop, felaktigt merge-kvitto avvisades, konflikt vid samma id lämnade båda versioner orörda. Befintlig policy för legacy-rader och samtidiga ändringar av samma dagsobjekt testad. Inga verkliga Supabase-anrop, ingen RLS/auth-verifiering i denna körning. Återställning med extern checkpoint token+SHA-256 passerade; gammal, fel konto, modifierad backup och upptaget mål avvisades. Originalets bytes kvar. Testet av gamla skrivare visar en blockerande risk för cutover, inte fullständig fencing.
+
+Native quota: CDP Storage.getUsageAndQuota i Chromium rapporterade usage 3352, quota 1024, overrideActive true. Ändå lyckades skrivning av flera MiB syntetisk slumpdata. Testets förväntade native QuotaExceededError uteblev även andra gången, GROUP FAIL nativeQuota kvar. Ingen försvagning till grönt. Detta är en begränsning i den använda kvotprovningen, inte konstaterad dataförlust. Gemensam migrationFaults/multiKey med injicerat quota-abort och verkligt duplicate-key request error samt tx.abort passerade i alla fem; migration vid verkligt full origin-kvot inte verifierad. Separat CDP-provmetod har undersökts två gånger; ny metod behöver väljas i stället för att fylla runnerns disk. Referens: https://chromedevtools.github.io/devtools-protocol/tot/Storage/#method-overrideQuotaForOrigin samt https://developer.mozilla.org/en-US/docs/Web/API/Storage_API/Storage_quotas_and_eviction_criteria.
+Mellancommit 85b418b835689d35064a2555af2c590980a5c586: run 49732149256 fem underkända jobb. Firefox-loggen 153200535872 bekräftar recovery-test anropade ny restore-signatur med gamla tokenformatet (bad-backup). Utökad testkod använder det nya checkpoint-formatet; resultatet är inte dolt. Native quota kvar underkänt även på samlad testversion.
+
+Versionskontroll mot bas 92ffc429359d20af77513834d11374ac84bf842e: exakt fyra nya filer, inga befintliga programfiler/tester förändrade. Skyddade refs verifierade före och efter: main 2cb3175550584e9d1e3e412065f5c569cfb3b702, food-kitchen-review 87122defb5f1fe75e6627bd9375a2708e03b85a4, home-history-accessibility e80b7bd389cf1b7ebc73d830c3891053db79c19b. Slutsats: avgränsad prototyp kan lämnas för granskning med öppna blockerare. Ingen färdig arkitekturmigration. Fortsatt kvotprov, verifierbart legacy-fence, verklig auth/remote/rollback/retention, UI-utkast/queued auth under integration, prestanda, full regressionskörning och fysisk mobilverifiering kvarstår. 4B ej slutgodkänd, 4C blockerad.
