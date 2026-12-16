@@ -1,0 +1,84 @@
+name: My day 4B6 isolated account transition
+on:
+  push:
+    branches: [my-day-review]
+    paths:
+      - '.github/workflows/my-day-transition-4b6.yml'
+      - 'tests/architecture/local-4b6-transition.sql'
+      - 'tests/architecture/transition-gateway-4b6.cjs'
+      - 'tests/architecture/local-integration-4b6.cjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: malix-my-day-transition-4b6
+  cancel-in-progress: false
+jobs:
+  integration:
+    if: github.event.repository.private == false && github.ref == 'refs/heads/my-day-review'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Checkout exact legacy production-branch source (read only)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: 2cb3175550584e9d1e3e412065f5c569cfb3b702
+          path: legacy-main
+      - name: Record revision and install pinned tools
+        run: |
+          git rev-parse HEAD
+          git -C legacy-main rev-parse HEAD
+          node --check tests/architecture/transition-gateway-4b6.cjs
+          node --check tests/architecture/local-integration-4b6.cjs
+          npm install --prefix "$RUNNER_TEMP/malix-tools" --no-audit --no-fund --save-exact supabase@2.122.0 @playwright/test@1.56.1
+          echo "$RUNNER_TEMP/malix-tools/node_modules/.bin" >> "$GITHUB_PATH"
+          echo "MALIX_TEST_TOOLS=$RUNNER_TEMP/malix-tools" >> "$GITHUB_ENV"
+          command -v psql || (sudo apt-get update && sudo apt-get install -y postgresql-client)
+      - name: Disposable local Supabase with existing baseline and test-only transition
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/malix-local-db"
+          cd "$RUNNER_TEMP/malix-local-db"
+          supabase --version
+          supabase init --help
+          supabase init
+          # Constrain only this disposable auth server's JWT lifetime.
+          sed -i -E 's/^jwt_expiry = [0-9]+/jwt_expiry = 120/' supabase/config.toml
+          grep '^jwt_expiry = 120$' supabase/config.toml
+          supabase migration new --help
+          supabase migration new malix_test_baseline
+          cp "$GITHUB_WORKSPACE/supabase-schema.sql" supabase/migrations/*_malix_test_baseline.sql
+          cat "$GITHUB_WORKSPACE/tests/architecture/local-4b5-schema.sql" "$GITHUB_WORKSPACE/tests/architecture/local-4b6-transition.sql" >> supabase/migrations/*_malix_test_baseline.sql
+          supabase start --help
+          supabase start
+          supabase status --help
+          supabase status -o env > "$RUNNER_TEMP/malix-local.env"
+          chmod 600 "$RUNNER_TEMP/malix-local.env"
+      - name: Install Chromium and actual app SDK
+        run: |
+          playwright install --with-deps chromium
+          curl --fail --silent --show-error --location --max-time 60 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2' -o "$RUNNER_TEMP/malix-supabase.js"
+      - name: Real local auth, per-account transition and actual legacy client rollback
+        run: |
+          set -euo pipefail
+          set -a
+          source "$RUNNER_TEMP/malix-local.env"
+          set +a
+          export MALIX_TEST_SDK="$RUNNER_TEMP/malix-supabase.js"
+          export MALIX_LEGACY_ROOT="$GITHUB_WORKSPACE/legacy-main"
+          export MALIX_LEGACY_SHA="$(git -C legacy-main rev-parse HEAD)"
+          node tests/architecture/local-integration-4b6.cjs
+      - name: Stop disposable database
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/malix-local-db/supabase/config.toml" ] && command -v supabase >/dev/null; then
+            cd "$RUNNER_TEMP/malix-local-db"
+            supabase stop --help
+            supabase stop --no-backup
+          fi
+          rm -f "$RUNNER_TEMP/malix-local.env" "$RUNNER_TEMP/malix-supabase.js"
