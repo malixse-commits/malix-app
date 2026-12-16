@@ -5,7 +5,10 @@ const {chromium,firefox,webkit,devices}=require(path.join(process.env.MALIX_TEST
 const profile=process.env.MALIX_BROWSER||'chromium',config={chromium:[chromium,{}],firefox:[firefox,{}],webkit:[webkit,{}],'android-emulated':[chromium,devices['Pixel 7']],'ios-emulated':[webkit,devices['iPhone 13']]}[profile];
 assert.ok(config);
 const source=fs.readFileSync(path.join(__dirname,'idb-prototype-4b4.js'),'utf8');
-const server=http.createServer((req,res)=>{res.setHeader('Cache-Control','no-store');if(req.url==='/prototype.js'){res.setHeader('Content-Type','text/javascript');return res.end(source)}res.setHeader('Content-Type','text/html');res.end('<!doctype html><meta charset="utf-8"><title>4B4 synthetic test only</title><script src="/prototype.js"></script>')});
+// Extract only the existing pure merge policy, never execute auth, cloud or app initialization.
+const cloudSource=fs.readFileSync(path.join(__dirname,'../../cloud-sync.js'),'utf8'),startPolicy=cloudSource.indexOf('  const V1_KEY_MODE='),endPolicy=cloudSource.indexOf('  async function fingerprint(');
+assert.ok(startPolicy>=0&&endPolicy>startPolicy);const policy=cloudSource.slice(startPolicy,endPolicy);const merge=new Function(policy+';return mergeSnapshotsV1')();
+const server=http.createServer((req,res)=>{res.setHeader('Cache-Control','no-store');if(req.url==='/policy.js'){res.setHeader('Content-Type','text/javascript');return res.end('(()=>{'+policy+';window.syntheticMergePolicy=mergeSnapshotsV1})()')}if(req.url==='/prototype.js'){res.setHeader('Content-Type','text/javascript');return res.end(source)}res.setHeader('Content-Type','text/html');res.end('<!doctype html><meta charset="utf-8"><title>4B4 synthetic test only</title><script src="/policy.js"></script><script src="/prototype.js"></script>')});
 const TIME='malix-my-time-v1',DAY='malix-my-day-v1',TL='malix-time-day-locks-v1',FL='malix-food-day-locks-v1',OWNER='malixLocalOwnerV1',META='malix-cloud-meta-v2',JOURNAL='malixSnapshotJournalV1',OLD='en-sak-i-taget-mat-reflections',d='2026-10-03';
 const A={owner:'synthetic-A',session:'session-A-1',verified:true},B={owner:'synthetic-B',session:'session-B-1',verified:true},A2={...A,session:'session-A-2'};
 const legacy={id:'legacy',type:'event',title:'Äldre <text> & "citat"',date:d,start:'09:00',end:'10:00',color:'red',extra:{keep:7}},old={type:'reflection',localDate:d,text:'Äldre rad',unknown:true},future={type:'future-record',metadata:[1,2]};
@@ -24,7 +27,7 @@ const legacyRaw=p=>p.evaluate(()=>window.Malix4B4Synthetic.legacySnapshot());
 const fullSource=p=>p.evaluate(()=>Object.fromEntries(Array.from({length:localStorage.length},(_,i)=>{const k=localStorage.key(i);return [k,localStorage.getItem(k)]})));
 const log=(msg,details)=>console.log('CHECK '+profile+' '+msg+(details?' '+JSON.stringify(details):''));
 async function addPage(c,name,options={}){
- const p=await c.newPage();await p.goto(origin);await p.evaluate(({name,options})=>{window.store=window.Malix4B4Synthetic.factory({name,...options})},{name,options});return p;
+ const p=await c.newPage();await p.goto(origin);await p.evaluate(({name,options})=>{window.store=window.Malix4B4Synthetic.factory({name,mergePolicy:window.syntheticMergePolicy,...options})},{name,options});return p;
 }
 async function setup({source=seed,pages=1,preMigrate=false}={}){
  const name='malix-4b4-synthetic-'+(++seq),c=await browser.newContext({...config[1],serviceWorkers:'block'}),a=await addPage(c,name);
@@ -162,6 +165,35 @@ const groups={
    await good(a,'erase',A2,av.token,{owner:A.owner,deleted:true});assert.deepEqual(await fullSource(a),seed); // explicitly retained during prototype
   },{preMigrate:true});log('offline actual browser context; synthetic server CAS, stale ack, conflict, logout/erase and account/epoch isolation');
  },
+ async mergeContract(){
+  const safeRaw={...raw,[TIME]:JSON.stringify([legacy])},safeSeed={...seed,...safeRaw};
+  await withSetup(async({a,initial})=>{
+   const other=await setup({source:safeSeed,preMigrate:true});
+   try{
+    const b=other.a;let remote={owner:A.owner,version:'v1',raw:safeRaw};
+    const cas=(expected,data)=>{if(expected!==remote.version)return null;remote={owner:A.owner,version:'v'+(Number(remote.version.slice(1))+1),raw:data};return remote};
+    const a0=await good(a,'acknowledge',A,initial.token,remote),b0=await good(b,'acknowledge',A,other.initial.token,remote);
+    const a1=await good(a,'mutate',A,a0.token,[time('device-A')]),b1=await good(b,'mutate',A,b0.token,[time('device-B')]);
+    const ar=cas('v1',a1.raw);assert.ok(ar);const ac=await good(a,'acknowledge',A,a1.token,ar);assert.equal(cas('v1',b1.raw),null);
+    const before=remote,decision=merge(safeRaw,b1.raw,before.raw);assert.equal(decision.status,'merged');const final=cas(before.version,decision.state);assert.ok(final);
+    const receipt={...final,expectedBase:'v1',remoteBeforeVersion:before.version,remoteBefore:before.raw};
+    await bad(b,'reconcile','bad-merge-receipt',A,b1.token,{...receipt,raw:safeRaw});
+    const bc=await good(b,'reconcile',A,b1.token,receipt);assert.deepEqual(bc.raw,final.raw);assert.equal(bc.dirty,false);
+    const ap=await good(a,'applyRemote',A,ac.token,{...final,expectedBase:ar.version});assert.deepEqual(ap.raw,bc.raw);
+    assert.deepEqual(JSON.parse(bc.raw[TIME]).map(x=>x.id).sort(),['device-A','device-B','legacy']);
+    const edit=title=>({kind:'time-edit',date:d,id:'legacy',title});
+    const a2=await good(a,'mutate',A,ap.token,[edit('edit A')]),b2=await good(b,'mutate',A,bc.token,[edit('edit B')]);
+    const a2r=cas(final.version,a2.raw);assert.ok(a2r);
+    const conflict=merge(final.raw,b2.raw,a2r.raw);assert.equal(conflict.status,'conflict');
+    await bad(b,'reconcile','local-conflict',A,b2.token,{...a2r,expectedBase:final.version,remoteBeforeVersion:a2r.version,remoteBefore:a2r.raw});
+    assert.deepEqual((await good(b,'read',A)).raw,b2.raw);assert.deepEqual(remote.raw,a2.raw);
+    const legacyConflict=merge(raw,{...raw,[TIME]:JSON.stringify([...JSON.parse(raw[TIME]),{...legacy,id:'A'}])},{...raw,[TIME]:JSON.stringify([...JSON.parse(raw[TIME]),{...legacy,id:'B'}])});assert.equal(legacyConflict.status,'conflict');
+    const dayA={...raw,[DAY]:JSON.stringify({...JSON.parse(raw[DAY]),[d]:{good:'A'}})},dayB={...raw,[DAY]:JSON.stringify({...JSON.parse(raw[DAY]),[d]:{foodReflection:{note:'B'}}})};
+    assert.equal(merge(raw,dayA,dayB).status,'conflict');
+   }finally{await other.c.close()}
+  },{source:safeSeed,preMigrate:true});
+  log('unchanged cloud-sync.js pure merge policy + two isolated browser contexts + synthetic server CAS; independent event merge, same-event/legacy/same-date conflict preserved');
+ },
  async recovery(){
   await withSetup(async({a,initial})=>{
    const oldBackup=await good(a,'exportBackup',A,initial.token);
@@ -170,9 +202,11 @@ const groups={
    // A new browser context has neither the active IDB nor old localStorage.
    const c2=await browser.newContext({...config[1],serviceWorkers:'block'});try{
     const b=await addPage(c2,'malix-4b4-synthetic-restore-'+(++seq));await bad(b,'read','no-active-state',A);
-    await bad(b,'restore','bad-backup',B,backup,v.token);await bad(b,'restore','bad-backup',A,oldBackup,v.token);
-    const restored=await good(b,'restore',A2,backup,v.token);assert.deepEqual(restored.raw,v.raw);assert.notEqual(restored.token.epoch,v.token.epoch);assert.equal(restored.token.session,A2.session);
-    await bad(b,'restore','restore-target-not-empty',A2,backup,v.token);
+    const checkpoint={token:v.token,digest:backup.digest};
+    await bad(b,'restore','bad-backup',B,backup,checkpoint);await bad(b,'restore','bad-backup',A,oldBackup,checkpoint);
+    const tampered={...backup,state:{...backup.state,raw:{...backup.state.raw,[DAY]:'tampered'}}};await bad(b,'restore','bad-backup',A,tampered,checkpoint);
+    const restored=await good(b,'restore',A2,backup,checkpoint);assert.deepEqual(restored.raw,v.raw);assert.notEqual(restored.token.epoch,v.token.epoch);assert.equal(restored.token.session,A2.session);
+    await bad(b,'restore','restore-target-not-empty',A2,backup,checkpoint);
     await bad(b,'mutate','account-or-session',A,v.token,[time('stale')]);
     assert.deepEqual((await good(b,'read',A2)).raw,v.raw);
    }finally{await c2.close()}
@@ -213,7 +247,8 @@ const groups={
    // This is a deliberately constrained disposable origin, not disk filling.
    await session.send('Storage.overrideQuotaForOrigin',{origin,quotaSize:1024});
    try{
-    const failure=await evaluate(a,'mutate',A,initial.token,[day('x'.repeat(1024*1024))]);
+    const q=await session.send('Storage.getUsageAndQuota',{origin});console.log('NATIVE QUOTA LIMIT '+JSON.stringify(q));assert.equal(q.overrideActive,true,'CDP quota override must actually be active');assert.ok(q.quota<=1024,'quota override must be effective');
+    const failure=await a.evaluate(async ({A,t,d})=>{const parts=[];for(let i=0;i<32;i++){const bytes=crypto.getRandomValues(new Uint8Array(65536));parts.push(btoa(String.fromCharCode(...bytes)))}try{await window.store.mutate(A,t,[{kind:'day-patch',date:d,fields:{good:parts.join('')}}]);return {ok:true}}catch(e){return {ok:false,code:e.code,message:e.message}}},{A,t:initial.token,d});
     console.log('NATIVE QUOTA '+JSON.stringify({ok:failure.ok,code:failure.code,message:failure.message}));
     assert.equal(failure.ok,false,'browser must reject the constrained-quota transaction');assert.equal(failure.code,'quota');assert.deepEqual((await good(a,'read',A)).raw,initial.raw);
    }finally{await session.send('Storage.overrideQuotaForOrigin',{origin});await session.detach()}
