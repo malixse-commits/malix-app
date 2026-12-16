@@ -14,12 +14,13 @@ let origin,browser,seq=0;
 const read=p=>p.evaluate(()=>malixActiveStorage.snapshot());
 const refresh=p=>p.evaluate(async()=>{await malixActiveStorage.refresh();document.dispatchEvent(new CustomEvent('malix-transactional-updated'))});
 const ready=async(p)=>{await expect(p.locator('#myTime #save')).toBeVisible();await expect(p.locator('#reflectionPickDay')).toBeVisible()};
-async function page(c,name,{seed=false,raw=fixture,noIDB=false}={}){
+async function page(c,name,{seed=false,raw=fixture,noIDB=false,noBC=false}={}){
  const p=await c.newPage();await p.goto(origin);
- await p.evaluate(async({A,name,seed,raw,noIDB})=>{
+ await p.evaluate(async({A,name,seed,raw,noIDB,noBC})=>{
+  if(noBC)window.BroadcastChannel=undefined;
   window.session=A;const opts={name,session:()=>window.session};if(noIDB)opts.idb=null;
   window.store=MalixTransactionalStorage.mountForIntegration(opts);if(seed)await store.bootstrap(raw);else if(!noIDB)await store.refresh();
- },{A,name,seed,raw,noIDB});
+ },{A,name,seed,raw,noIDB,noBC});
  await p.addScriptTag({url:origin+'/my-time-mobile.js'});await p.addScriptTag({url:origin+'/my-day-summary.js'});await ready(p);return p;
 }
 async function withContext(fn,{raw=fixture,pages=1}={}){
@@ -115,6 +116,23 @@ const groups={
    await a.evaluate(B=>{window.session=B},B);await release(b);await pending;await refresh(b);assert.deepEqual(await read(b),fixture);assert.equal(await a.evaluate(()=>store.ready()),false);
    await a.evaluate(A=>{window.session={...A,session:'new-session-A'}},A);assert.equal(await a.evaluate(()=>store.ready()),false);await noLegacy(a)
   },{pages:2})
+ },
+ async missedNotification(){
+  await withContext(async({a,c,name})=>{
+   const b=await page(c,name,{noBC:true});
+   await timePick(b);
+   await b.evaluate(()=>{window.refreshHits=0;document.addEventListener('malix-transactional-updated',()=>window.refreshHits++)});
+   await fillTime(a,'Missed channel update');await saveTime(a);await expect(a.locator('#myTime #status')).toContainText('Sparat');
+   // No BroadcastChannel receiver: the projection stays stale until a
+   // visibility/focus refresh. Explicitly dispatch the wake-up event.
+   const before=await read(b);
+   assert.ok(!JSON.parse(before[TIME]).some(x=>x.title==='Missed channel update'));
+   await b.evaluate(()=>window.dispatchEvent(new Event('focus')));
+   await b.waitForFunction(()=>window.refreshHits>0);
+   await expect(b.locator('#myTime #dayList')).toContainText('Missed channel update');
+   assert.ok(JSON.parse((await read(b))[TIME]).some(x=>x.title==='Missed channel update'));
+   await noLegacy(b)
+  })
  },
  async dependencyGuard(){
   await withContext(async({a})=>{
