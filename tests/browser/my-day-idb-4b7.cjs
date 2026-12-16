@@ -36,6 +36,11 @@ async function hold(p,name){
  await p.evaluate(name=>new Promise((resolve,reject)=>{const r=indexedDB.open(name,1);r.onerror=()=>reject(r.error);r.onsuccess=()=>{const db=r.result,tx=db.transaction('records','readwrite'),st=tx.objectStore('records');window.releaseHold=false;window.holderDone=new Promise((res,rej)=>{tx.oncomplete=()=>{db.close();res()};tx.onabort=()=>{db.close();rej(tx.error)}});let ready=false;function loop(){const q=st.get('active');q.onsuccess=()=>{if(!ready){ready=true;resolve()}if(!window.releaseHold)loop()}}loop()}}),name)
 }
 const release=p=>p.evaluate(()=>{window.releaseHold=true;return window.holderDone});
+async function observeQueue(p){
+ await p.evaluate(()=>{if(window.__observeTransaction)return;const orig=IDBDatabase.prototype.transaction;window.__queuedWrites=0;IDBDatabase.prototype.transaction=function(names,mode,...args){const tx=orig.call(this,names,mode,...args);if(mode==='readwrite'&&this.name.startsWith('malix-4b7-integration-'))window.__queuedWrites++;return tx};window.__observeTransaction=true});
+ return p.evaluate(()=>window.__queuedWrites)
+}
+const waitQueue=(p,n)=>p.waitForFunction(n=>window.__queuedWrites>n,n);
 async function competing(p,k,edit){
  return p.evaluate(async({k,edit,d})=>{await store.refresh();const t=store.capture(k),l=store.capture('malix-time-day-locks-v1');const data=JSON.parse(t.raw||'{}');
  if(edit==='time')data.push({id:'intervening',type:'event',title:'Mellanliggande skrivning',date:d,start:'10:00',end:'11:00',color:'yellow',unknown:7});
@@ -60,22 +65,13 @@ const groups={
  async boundary(){
   await withContext(async({a,ps,name})=>{
    const b=ps[1];await fillTime(a,'Utkast vid skrivgränsen');
-   // Deterministic queued competitor, then actual form save with old version.
-   // Hold a real earlier transaction so both writes queue. Competitor enters
-   // before the form's transaction and commits at the boundary, not a mock.
-   await hold(b,name);
-   const otherWrite=competing(b,TIME,'time');
-   // competing() first refreshes in a queued readonly tx; instead use direct
-   // raw IDB transaction below to insert precisely before form tx.
-   await release(b);await otherWrite;
-   // Block notification-driven UI refresh to deliberately exercise the
-   // stale projection at the actual transaction check. Fresh test below.
-   await refresh(a);await fillTime(a,'Utkast vid skrivgränsen');
+   // A real transaction owns the write lock before the form enters its
+   // commit. It writes the newer revision before the form's queued get.
    const started=await b.evaluate(({name,TIME,d})=>new Promise((resolve,reject)=>{
     const r=indexedDB.open(name,1);r.onerror=()=>reject(r.error);r.onsuccess=()=>{const db=r.result,tx=db.transaction('records','readwrite'),st=tx.objectStore('records');window.boundaryRelease=false;window.boundaryDone=new Promise((res,rej)=>{tx.oncomplete=()=>{db.close();res()};tx.onabort=()=>{db.close();rej(tx.error)}});let once=false;function loop(){const q=st.get('active');q.onsuccess=()=>{if(!once){once=true;resolve(true)}if(!window.boundaryRelease){loop();return}const v=q.result,a=JSON.parse(v.raw[TIME]);a.push({id:'boundary-winner',type:'event',title:'Mellanliggande skrivning',date:d,start:'13:00',end:'14:00',color:'blue'});v.raw[TIME]=JSON.stringify(a);v.revision++;st.put(v,'active')}}loop()}}),{name,TIME,d});assert.equal(started,true);
-   const pending=saveTime(a);await a.waitForFunction(()=>document.querySelector('#myTime').inert===true);
+   const queued=await observeQueue(a);const pending=saveTime(a);await waitQueue(a,queued);await a.waitForFunction(()=>document.querySelector('#myTime').inert===true);
    assert.ok(!(await a.locator('#myTime #status').textContent()).includes('Sparat.'));
-   await b.evaluate(()=>{window.boundaryRelease=true;return window.boundaryDone});await pending;
+   await b.evaluate(()=>{window.boundaryRelease=true;return window.boundaryDone});await pending;await a.waitForFunction(()=>document.querySelector('#myTime').inert===false);
    await expect(a.locator('#myTime #title')).toHaveValue('Utkast vid skrivgränsen');await expect(a.locator('#myTime #status')).not.toContainText('Sparat.');
    await refresh(a);const rows=JSON.parse((await read(a))[TIME]);assert.equal(rows.filter(x=>x.id==='boundary-winner').length,1);assert.ok(!rows.some(x=>x.title==='Utkast vid skrivgränsen'));await noLegacy(a);
   },{pages:2})
@@ -84,18 +80,19 @@ const groups={
   await withContext(async({a,ps,name})=>{
    const b=ps[1];await dayPick(a);await a.locator('#dayGood').fill('Reflektionsutkast');
    await b.evaluate(({name,DAY})=>new Promise((resolve,reject)=>{const r=indexedDB.open(name,1);r.onerror=()=>reject(r.error);r.onsuccess=()=>{const db=r.result,tx=db.transaction('records','readwrite'),st=tx.objectStore('records');window.boundaryRelease=false;window.boundaryDone=new Promise((res,rej)=>{tx.oncomplete=()=>{db.close();res()};tx.onabort=()=>{db.close();rej(tx.error)}});let once=false;function loop(){const q=st.get('active');q.onsuccess=()=>{if(!once){once=true;resolve()}if(!window.boundaryRelease){loop();return}const v=q.result,a=JSON.parse(v.raw[DAY]);a['2026-10-02'].extra='Mellanliggande skrivning';v.raw[DAY]=JSON.stringify(a);v.revision++;st.put(v,'active')}}loop()}}),{name,DAY});
-   const pending=saveDay(a);await expect(a.locator('#saveMyDay')).toBeDisabled();await expect(a.locator('#myDayStatus')).not.toContainText('✓');
-   await b.evaluate(()=>{window.boundaryRelease=true;return window.boundaryDone});await pending;
+   const queued=await observeQueue(a);const pending=saveDay(a);await waitQueue(a,queued);await expect(a.locator('#saveMyDay')).toBeDisabled();await expect(a.locator('#myDayStatus')).not.toContainText('✓');
+   await b.evaluate(()=>{window.boundaryRelease=true;return window.boundaryDone});await pending;await expect(a.locator('#saveMyDay')).toBeEnabled();
    await expect(a.locator('#dayGood')).toHaveValue('Reflektionsutkast');await expect(a.locator('#myDayStatus')).not.toContainText('✓');
    await refresh(a);const day=JSON.parse((await read(a))[DAY]);assert.equal(day[other].extra,'Mellanliggande skrivning');assert.equal(day[d].good,'Tidigare');await noLegacy(a);
   },{pages:2})
  },
  async tabs(){
-  await withContext(async({a,ps})=>{
+  await withContext(async({a,ps,name})=>{
    const [x,y,z]=ps;
    for(let i=0;i<12;i++){
     const writers=i%2?[x,y,z]:[x,y];for(const p of writers){await refresh(p);await fillTime(p,'round-'+i+'-'+writers.indexOf(p))}
-    await Promise.all(writers.map(saveTime));await Promise.all(writers.map(p=>p.waitForFunction(()=>document.querySelector('#myTime').inert===false)));
+    const q=await Promise.all(writers.map(observeQueue));await hold(z,name);
+    const pending=writers.map(saveTime);await Promise.all(writers.map((p,j)=>waitQueue(p,q[j])));await release(z);await Promise.all(pending);await Promise.all(writers.map(p=>p.waitForFunction(()=>document.querySelector('#myTime').inert===false)));
     await refresh(a);const rows=JSON.parse((await read(a))[TIME]).filter(r=>r.title.startsWith('round-'+i+'-'));assert.equal(rows.length,1);
     for(let j=0;j<writers.length;j++){const p=writers[j];if(rows[0].title==='round-'+i+'-'+j)continue;await expect(p.locator('#myTime #title')).toHaveValue('round-'+i+'-'+j);await refresh(p);await p.getByRole('button',{name:'Kontrollera aktuella uppgifter'}).first().click();await saveTime(p);await expect(p.locator('#myTime #status')).toContainText('Sparat')}
     await refresh(a);assert.equal(JSON.parse((await read(a))[TIME]).filter(r=>r.title.startsWith('round-'+i+'-')).length,writers.length);
@@ -107,14 +104,14 @@ const groups={
   await withContext(async({a,ps,name})=>{
    const b=ps[1];await fillTime(a,'Lås-race');await timePick(b);
    await hold(b,name);
-   const lock=b.locator('#myTime #lock').click();await b.waitForFunction(()=>document.querySelector('#myTime').inert===true);
-   const pending=saveTime(a);await a.waitForFunction(()=>document.querySelector('#myTime').inert===true);
+   const qb=await observeQueue(b),qa=await observeQueue(a);const lock=b.locator('#myTime #lock').click();await waitQueue(b,qb);
+   const pending=saveTime(a);await waitQueue(a,qa);
    await release(b);await Promise.all([lock,pending]);await refresh(a);const v=await read(a);assert.ok(JSON.parse(v[LK])[d]);assert.ok(!JSON.parse(v[TIME]).some(x=>x.title==='Lås-race'));await noLegacy(a)
   },{pages:2})
  },
  async sessionRace(){
   await withContext(async({a,ps,name})=>{
-   const b=ps[1];await fillTime(a,'A draft');await hold(b,name);const pending=saveTime(a);await a.waitForFunction(()=>document.querySelector('#myTime').inert===true);
+   const b=ps[1];await fillTime(a,'A draft');await hold(b,name);const qa=await observeQueue(a);const pending=saveTime(a);await waitQueue(a,qa);
    await a.evaluate(B=>{window.session=B},B);await release(b);await pending;await refresh(b);assert.deepEqual(await read(b),fixture);assert.equal(await a.evaluate(()=>store.ready()),false);
    await a.evaluate(A=>{window.session={...A,session:'new-session-A'}},A);assert.equal(await a.evaluate(()=>store.ready()),false);await noLegacy(a)
   },{pages:2})
@@ -125,7 +122,7 @@ const groups={
    // Real IDB abort after the request is queued. Intercept put in the
    // current app realm and abort its own transaction before oncomplete.
    await a.evaluate(()=>{const original=IDBObjectStore.prototype.put;window.restorePut=()=>IDBObjectStore.prototype.put=original;IDBObjectStore.prototype.put=function(...args){const r=original.apply(this,args);if(this.name==='records'&&args[1]==='active')this.transaction.abort();return r}});
-   await saveTime(a);await expect(a.locator('#myTime #title')).toHaveValue('Utkast efter transaktionsfel');await expect(a.locator('#myTime #status')).not.toContainText('Sparat.');
+   await saveTime(a);await a.waitForFunction(()=>document.querySelector('#myTime').inert===false);await expect(a.locator('#myTime #title')).toHaveValue('Utkast efter transaktionsfel');await expect(a.locator('#myTime #status')).not.toContainText('Sparat.');
    await a.evaluate(()=>restorePut());await refresh(b);assert.deepEqual(await read(b),fixture);await saveTime(a);await expect(a.locator('#myTime #status')).toContainText('Sparat');await noLegacy(a)
   },{pages:2})
  }
