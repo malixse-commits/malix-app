@@ -137,12 +137,25 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null}){
   const v=copy(remote);
   return run('readwrite',(r,s)=>{
    if(r&&r.mode!=='empty'){
-    check(r.owner===s.owner&&r.mode==='active'&&rawOK(r.raw),'foreign-local-state');
+    check(r.owner===s.owner&&['active','prepared'].includes(r.mode)&&rawOK(r.raw),'foreign-local-state');
+    if(r.mode==='prepared'){
+     check(exact(r.raw,v.raw),'prepared-diverged');
+     const next={...r,mode:'active',session:s.session,revision:r.revision+1,base:v,dirty:false};
+     return{record:next,result:token(next),write:true}
+    }
     const next={...r,session:s.session,revision:r.revision+1};
     return{record:next,result:token(next),write:true}
    }
    const next={mode:'active',owner:s.owner,session:s.session,epoch:crypto.randomUUID(),revision:1,raw:v.raw,base:v,dirty:false};
    return{record:next,result:token(next),write:true}
+  })
+ }
+ function prepareVerified(raw,attempt){
+  check(rawOK(raw)&&typeof attempt==='string','invalid-source');const source=copy(raw);
+  return run('readwrite',(r,s)=>{
+   if(r&&r.mode!=='empty'){check(r.owner===s.owner&&r.mode==='prepared'&&r.attempt===attempt&&exact(r.raw,source),'existing-authority')}
+   const next={mode:'prepared',owner:s.owner,session:s.session,epoch:r?.mode==='prepared'?r.epoch:crypto.randomUUID(),revision:(r?.revision||0)+1,raw:source,attempt,base:null,dirty:true};
+   return{record:next,result:{token:token(next),raw:copy(next.raw)},write:true}
   })
  }
  function syncView(){return run('readonly',(r,s)=>{authorized(r,s);return{record:r,result:{token:token(r),raw:copy(r.raw),base:copy(r.base),dirty:r.dirty}}})}
@@ -172,7 +185,7 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null}){
  function clearDeleted(receipt){
   check(receipt?.phase==='deleted'&&receipt.owner===session()?.owner,'invalid-delete-receipt');
   return run('readwrite',(r,s)=>{
-   authorized(r,s);const next={mode:'empty',owner:s.owner,session:s.session,epoch:r.epoch,revision:r.revision+1,raw:{},base:null,dirty:false};
+   check(r?.owner===s.owner&&['active','prepared','empty'].includes(r.mode),'foreign-local-state');const next={mode:'empty',owner:s.owner,session:s.session,epoch:r.epoch,revision:r.revision+1,raw:{},base:null,dirty:false};
    return{record:next,result:{released:true},write:true}
   }).then(x=>{projection=null;return x})
  }
@@ -212,7 +225,7 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null}){
   for(const d of dependencies)requireCurrent(d);
   return commit({version:t.version,expected:[t,...dependencies.filter(d=>d.key!==k)].map(d=>[d.key,d.raw]),changes:[[k,JSON.stringify(v)]],date,lockPolicy});
  }
- const api=Object.freeze({bootstrap,refresh,resumeVerified,syncView,settleSync,releaseClean,clearDeleted,invalidate(){projection=null},get,capture,captureMany,current,requireCurrent,read,token:v=>versions.get(v),commit,writeDay,owner:()=>{const s=session();return ownerOK(s)?s.owner:null},ready:()=>{try{ensure();return true}catch{return false}},snapshot:()=>copy(ensure().raw),version:()=>token(ensure()),close(){closed=true;projection=null;channel?.close();db?.close();db=null}});
+ const api=Object.freeze({bootstrap,refresh,resumeVerified,prepareVerified,syncView,settleSync,releaseClean,clearDeleted,invalidate(){projection=null},get,capture,captureMany,current,requireCurrent,read,token:v=>versions.get(v),commit,writeDay,owner:()=>{const s=session();return ownerOK(s)?s.owner:null},sessionIdentity:()=>{const s=session();return ownerOK(s)?s.owner+':'+s.session:null},ready:()=>{try{ensure();return true}catch{return false}},snapshot:()=>copy(ensure().raw),version:()=>token(ensure()),close(){closed=true;projection=null;channel?.close();db?.close();db=null}});
  let readGeneration=0;
  const refreshVisible=()=>{if(closed||!ownerOK(session()))return;const generation=++readGeneration;refresh().then(()=>{if(generation===readGeneration)document.dispatchEvent(new CustomEvent('malix-transactional-updated'))}).catch(()=>{if(generation===readGeneration){projection=null;document.dispatchEvent(new CustomEvent('malix-transactional-updated'))}})};
  if(channel)channel.onmessage=refreshVisible;
