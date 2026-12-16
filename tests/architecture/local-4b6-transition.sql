@@ -1,0 +1,141 @@
+-- 4B.6 DISPOSABLE LOCAL SUPABASE ONLY. Not a production migration.
+-- Depends on baseline schema and isolated 4B.5 table. No exposed privileged RPC.
+create schema malix_4b6_private;
+revoke all on schema malix_4b6_private from public, anon, authenticated;
+grant usage on schema malix_4b6_private to authenticated;
+create table malix_4b6_private.transition (
+ user_id uuid primary key references auth.users(id) on delete cascade,
+ phase text not null check(phase in ('prepared','active','legacy','deleted')),
+ attempt uuid, legacy_version timestamptz, legacy_base jsonb, candidate jsonb,
+ activated_version timestamptz
+);
+alter table malix_4b6_private.transition enable row level security;
+revoke all on malix_4b6_private.transition from public, anon, authenticated;
+grant select(user_id,phase) on malix_4b6_private.transition to authenticated;
+create policy own_phase on malix_4b6_private.transition for select to authenticated using ((select auth.uid())=user_id);
+create table malix_4b6_private.imports (
+ user_id uuid not null references auth.users(id) on delete cascade,
+ attempt uuid not null, digest text not null, envelope jsonb not null,
+ outcome jsonb not null, primary key(user_id,attempt,digest)
+);
+create table malix_4b6_private.checkpoints (
+ user_id uuid not null references auth.users(id) on delete cascade,
+ seq bigint generated always as identity, manifest jsonb not null,
+ bundle jsonb not null, primary key(user_id,seq)
+);
+alter table malix_4b6_private.imports enable row level security;
+alter table malix_4b6_private.checkpoints enable row level security;
+revoke all on malix_4b6_private.imports,malix_4b6_private.checkpoints from public, anon, authenticated;
+-- All legacy authenticated mutations take the same transaction lock before
+-- row locks. Gateway transactions acquire it first too. No client header trust.
+create function malix_4b6_private.legacy_fence() returns trigger
+language plpgsql security invoker set search_path='' as $$
+declare uid uuid; p text;
+begin
+ if current_user='postgres' then return null; end if;
+ uid:=auth.uid();
+ if uid is null then raise exception '4b6 unauthorized' using errcode='42501';end if;
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(uid::text,41606));
+ select phase into p from malix_4b6_private.transition where user_id=uid;
+ if coalesce(p,'legacy') not in ('legacy','prepared') then raise exception '4b6 legacy fenced' using errcode='42501';end if;
+ return null;
+end $$;
+revoke all on function malix_4b6_private.legacy_fence() from public, anon, authenticated;
+create trigger malix_4b6_legacy_fence before insert or update or delete on public.user_app_state
+ for each statement execute function malix_4b6_private.legacy_fence();
+-- Only the trusted, loopback test gateway can mutate the new endpoint.
+revoke insert, update, delete on public.malix_4b5_state from public, anon, authenticated;
+-- private command is invoked by a test runner with a local DB connection.
+-- Auth is verified at the gateway against GoTrue; recheck session and expiry
+-- under the account lock. No public grants, no security definer.
+create function malix_4b6_private.command(uid uuid,sid uuid,expires bigint,c jsonb) returns jsonb
+language plpgsql security invoker set search_path='' as $$
+declare t malix_4b6_private.transition%rowtype;
+ oldrow public.user_app_state%rowtype; newrow public.malix_4b5_state%rowtype;
+ cp malix_4b6_private.checkpoints%rowtype; prior jsonb; out jsonb;
+ action text:=c->>'action'; aid uuid; seqno bigint;
+begin
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(uid::text,41606));
+ if expires<=extract(epoch from pg_catalog.clock_timestamp()) or not exists(select 1 from auth.sessions s where s.id=sid and s.user_id=uid) then
+  return jsonb_build_object('ok',false,'code','session');
+ end if;
+ select * into t from malix_4b6_private.transition where user_id=uid;
+ select * into oldrow from public.user_app_state where user_id=uid;
+ select * into newrow from public.malix_4b5_state where user_id=uid;
+ if action='status' then
+  return jsonb_build_object('ok',true,'phase',coalesce(t.phase,'legacy'),'attempt',t.attempt,'legacy_version',oldrow.updated_at,'new_version',newrow.updated_at);
+ end if;
+ if t.phase='deleted' then
+  return jsonb_build_object('ok',action='erase','code','deleted');
+ end if;
+ if action='prepare' then
+  aid:=(c->>'attempt')::uuid;
+  if t.phase='prepared' and t.attempt=aid then
+   if t.legacy_version=(c->>'legacy_version')::timestamptz and t.candidate=c->'candidate' then
+    return jsonb_build_object('ok',true,'phase','prepared','attempt',aid);
+   end if;
+   return jsonb_build_object('ok',false,'code','attempt-mismatch');
+  end if;
+  if t.phase='active' or oldrow.user_id is null or oldrow.updated_at is distinct from (c->>'legacy_version')::timestamptz or oldrow.state is distinct from c->'legacy_base' then
+   return jsonb_build_object('ok',false,'code','legacy-stale');
+  end if;
+  insert into malix_4b6_private.transition(user_id,phase,attempt,legacy_version,legacy_base,candidate)
+   values(uid,'prepared',aid,oldrow.updated_at,oldrow.state,c->'candidate')
+   on conflict(user_id) do update set phase='prepared',attempt=excluded.attempt,legacy_version=excluded.legacy_version,legacy_base=excluded.legacy_base,candidate=excluded.candidate,activated_version=null;
+  return jsonb_build_object('ok',true,'phase','prepared','attempt',aid);
+ elsif action='activate' then
+  aid:=(c->>'attempt')::uuid;
+  if t.phase='active' and t.attempt=aid then return jsonb_build_object('ok',true,'phase','active','state',newrow.state,'version',newrow.updated_at,'already',true);end if;
+  if t.phase is distinct from 'prepared' or t.attempt is distinct from aid or t.candidate is distinct from c->'verified_raw' or oldrow.updated_at is distinct from t.legacy_version or oldrow.state is distinct from t.legacy_base then
+   return jsonb_build_object('ok',false,'code','activation-stale');
+  end if;
+  insert into public.malix_4b5_state(user_id,state) values(uid,t.candidate)
+   on conflict(user_id) do update set state=excluded.state returning * into newrow;
+  update malix_4b6_private.transition set phase='active',activated_version=newrow.updated_at where user_id=uid;
+  return jsonb_build_object('ok',true,'phase','active','state',newrow.state,'version',newrow.updated_at);
+ elsif action='save' then
+  if t.phase is distinct from 'active' or newrow.updated_at is distinct from (c->>'expected')::timestamptz then return jsonb_build_object('ok',false,'code','stale');end if;
+  update public.malix_4b5_state set state=c->'state' where user_id=uid returning * into newrow;
+  return jsonb_build_object('ok',true,'state',newrow.state,'version',newrow.updated_at);
+ elsif action='import' then
+  if t.phase is distinct from 'active' or t.attempt is distinct from (c->>'attempt')::uuid then return jsonb_build_object('ok',false,'code','phase');end if;
+  select outcome into prior from malix_4b6_private.imports where user_id=uid and attempt=t.attempt and digest=c->>'digest';
+  if found then return prior||jsonb_build_object('already',true);end if;
+  if t.legacy_base is distinct from c->'base' or newrow.updated_at is distinct from (c->>'expected')::timestamptz then return jsonb_build_object('ok',false,'code','stale');end if;
+  if c->>'decision'='merged' then
+   update public.malix_4b5_state set state=c->'merged' where user_id=uid returning * into newrow;
+   out:=jsonb_build_object('ok',true,'status','merged','state',newrow.state,'version',newrow.updated_at);
+  elsif c->>'decision'='conflict' then
+   out:=jsonb_build_object('ok',true,'status','conflict','state',newrow.state,'version',newrow.updated_at);
+  else return jsonb_build_object('ok',false,'code','decision');end if;
+  insert into malix_4b6_private.imports values(uid,t.attempt,c->>'digest',c->'envelope',out);
+  return out;
+ elsif action='checkpoint' then
+  if t.phase is distinct from 'active' or newrow.updated_at is distinct from (c->>'expected')::timestamptz then return jsonb_build_object('ok',false,'code','stale');end if;
+  insert into malix_4b6_private.checkpoints(user_id,manifest,bundle) values(uid,c->'manifest',c->'bundle') returning seq into seqno;
+  return jsonb_build_object('ok',true,'seq',seqno);
+ elsif action='latest' then
+  select * into cp from malix_4b6_private.checkpoints where user_id=uid order by seq desc limit 1;
+  if not found then return jsonb_build_object('ok',false,'code','no-checkpoint');end if;
+  return jsonb_build_object('ok',true,'seq',cp.seq,'manifest',cp.manifest,'bundle',cp.bundle);
+ elsif action='rollback' then
+  select * into cp from malix_4b6_private.checkpoints where user_id=uid order by seq desc limit 1;
+  if t.phase is distinct from 'active' or cp.seq is distinct from (c->>'seq')::bigint or cp.manifest is distinct from c->'manifest' or newrow.updated_at is distinct from (c->>'expected')::timestamptz or cp.bundle->'state'->'raw' is distinct from c->'verified_raw' then
+   return jsonb_build_object('ok',false,'code','rollback-stale');
+  end if;
+  update public.user_app_state set state=c->'verified_raw' where user_id=uid returning * into oldrow;
+  delete from public.malix_4b5_state where user_id=uid;
+  update malix_4b6_private.transition set phase='legacy',candidate=null,legacy_base=null,legacy_version=null,activated_version=null where user_id=uid;
+  return jsonb_build_object('ok',true,'phase','legacy','state',oldrow.state,'version',oldrow.updated_at);
+ elsif action='erase' then
+  delete from public.malix_4b5_state where user_id=uid;
+  delete from public.user_app_state where user_id=uid;
+  delete from malix_4b6_private.imports where user_id=uid;
+  delete from malix_4b6_private.checkpoints where user_id=uid;
+  insert into malix_4b6_private.transition(user_id,phase) values(uid,'deleted')
+   on conflict(user_id) do update set phase='deleted',attempt=null,legacy_version=null,legacy_base=null,candidate=null,activated_version=null;
+  return jsonb_build_object('ok',true,'phase','deleted');
+ end if;
+ return jsonb_build_object('ok',false,'code','unknown-action');
+end $$;
+revoke all on function malix_4b6_private.command(uuid,uuid,bigint,jsonb) from public, anon, authenticated;
