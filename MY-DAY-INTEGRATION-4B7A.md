@@ -55,3 +55,14 @@ Inventeringens exakta gamla skrivvägar i MY-DAY-WRITE-COORDINATION-4B3.md. Fort
 G4B6-01: verifierad ny session efter rollback/byte telefon saknas. G4B6-02: senaste checkpoint vs senare osynkade uppgifter fortfarande ej fullverifierat i integrerad app. G4B6-03: sökbar/återställningsbar konflikthantering saknas. Beständig signing, verkligt kontobyte under migration, deterministisk erase/migration, full rensning anslutna klienter och tombstone på återanslutande gamla offlineklienter, cache/kompatibilitet, fullständigt offline- och synkflöde kvar. Frånkopplade lokala browserkopior kan inte fjärraderas; först vid återanslutning kan servern neka återintroduktion och uppgraderad klient verifiera/rensa. Ingen faktisk full lifecycle på detta snitt, 4B.6-resultat endast tidigare underlag. B4B2-01: båda motsvarande nya boundary-tester godkända i modulsnittet, fortsatt öppet i ordinarie legacy-appen. Stäng inte förrän hela appen är integrerad och samma kandidat genomfört regressionerna. Inga tidigare tester försvagade.
 
 Ingen ändring av skyddade grenar, produktionsdatabas, UI-layout, färgers betydelse eller FREE/PLUS-regler. Ingen publicering eller ny kostnad initierad. Produktionens backup och oberoende restore, fysisk mobilverifiering kvar. 4B.7a lämnas som verifierat delsteg, inte fullföljt 4B.7-uppdrag. 4B ej slutgodkänd, inget 4C.
+
+## 7. Samma revisions äldre regressionskörning – status vid överlämning
+Run 49754142939, commit 76a1fc45f977128d7f2d97984b7fc0e005b98e43. 37 godkända och 1 underkända sviter i slutförda jobb.
+- browser (meal-complete): in_progress, job 153273226409.
+- browser (safety): success, 11 PASS, 0 FAIL, job 153273226899.
+- browser (stock-recipe): success, 7 PASS, 0 FAIL, job 153273226978.
+- browser (history-home): success, 10 PASS, 0 FAIL, job 153273227027.
+- browser (historical-audit): success, 1 PASS, 0 FAIL, job 153273227080.
+- browser (inspiration-plan): success, 7 PASS, 0 FAIL, job 153273227157.
+- browser (my-day): failure, 1 PASS, 1 FAIL, job 153273227256.
+Den ursprungliga 4B2-verifieringen gav 6/8; exakt boundary och reflectionBoundary underkända i legacy-starten. Samma revisions nya isolerade IDB-modultest gav 40/40. Detta är inte samlad regression av en fullständigt integrerad app. Status avser avläst jobbutfall, inte förväntat framtida utfall.
