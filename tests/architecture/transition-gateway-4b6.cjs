@@ -1,0 +1,88 @@
+// Trusted LOCAL TEST gateway. Never expose the DB credential/HMAC key to browsers.
+'use strict';
+const {spawnSync}=require('node:child_process'),{createHash,createHmac,randomBytes,randomUUID,timingSafeEqual}=require('node:crypto');
+const stable=v=>Array.isArray(v)?'['+v.map(stable).join(',')+']':v&&typeof v==='object'?'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+stable(v[k])).join(',')+'}':JSON.stringify(v);
+const hash=v=>createHash('sha256').update(stable(v)).digest('hex');
+const eq=(a,b)=>stable(a)===stable(b);
+const uuid=x=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x);
+const rawMap=v=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.entries(v).every(([k,s])=>k.startsWith('malix-')&&!k.startsWith('malix-cloud-meta')&&k!=='malix-explicit-logout-v1'&&typeof s==='string')&&Buffer.byteLength(JSON.stringify(v))<8*1024*1024;
+const err=code=>Object.assign(new Error(code),{code});
+const must=(x,code)=>{if(!x)throw err(code)};
+const sqlJson=v=>"convert_from(decode('"+Buffer.from(JSON.stringify(v)).toString('base64')+"','base64'),'UTF8')::jsonb";
+function gateway({api,anon,db,merge}){
+ must(new URL(api).origin==='http://127.0.0.1:54321'&&['127.0.0.1','localhost'].includes(new URL(db).hostname)&&new URL(db).port==='54322','local-only');
+ const key=randomBytes(32);
+ const sign=v=>createHmac('sha256',key).update(stable(v)).digest('hex');
+ function seal(v){return {...v,signature:sign(v)}}
+ function unseal(v){must(v&&typeof v==='object'&&typeof v.signature==='string'&&/^[0-9a-f]{64}$/.test(v.signature),'signature');const {signature,...payload}=v;must(timingSafeEqual(Buffer.from(signature,'hex'),Buffer.from(sign(payload),'hex')),'signature');return payload}
+ function sql(query){
+  const r=spawnSync('psql',[db,'-XAt','-v','ON_ERROR_STOP=1','-c',query],{encoding:'utf8',maxBuffer:24*1024*1024});
+  must(r.status===0,'database-command');try{return JSON.parse(r.stdout.trim())}catch{throw err('database-response')}
+ }
+ async function identity(token){
+  const r=await fetch(api+'/auth/v1/user',{headers:{apikey:anon,Authorization:'Bearer '+token},redirect:'error'});must(r.ok,'authentication');const user=await r.json();
+  let claims;try{claims=JSON.parse(Buffer.from(token.split('.')[1],'base64url'))}catch{throw err('authentication')}
+  must(uuid(user.id)&&claims.sub===user.id&&uuid(claims.session_id)&&Number.isSafeInteger(claims.exp)&&claims.exp>Math.floor(Date.now()/1000),'authentication');
+  return {uid:user.id,sid:claims.session_id,exp:claims.exp};
+ }
+ function command(id,c){
+  must(uuid(id.uid)&&uuid(id.sid)&&Number.isSafeInteger(id.exp),'identity');
+  return sql("select malix_4b6_private.command('"+id.uid+"'::uuid,'"+id.sid+"'::uuid,"+id.exp+","+sqlJson(c)+")");
+ }
+ const checked=r=>{must(r.ok,r.code||'command');return r};
+ async function current(id,table){
+  must(['user_app_state','malix_4b5_state'].includes(table),'table');
+  return sql("select coalesce((select jsonb_build_object('state',state,'version',updated_at) from public."+table+" where user_id='"+id.uid+"'::uuid),'null'::jsonb)");
+ }
+ function validateExport(id,e){
+  must(e&&e.owner===id.uid&&e.marker===id.uid&&e.journal===null&&rawMap(e.raw)&&rawMap(e.base)&&typeof e.version==='string','foreign-or-invalid-export');
+ }
+ async function prepare(token,e,attempt=randomUUID()){
+  const id=await identity(token);validateExport(id,e);must(uuid(attempt),'attempt');
+  const remote=await current(id,'user_app_state');must(remote&&remote.version&&eq(remote.state,e.base)&&Date.parse(remote.version)===Date.parse(e.version),'unverified-base');
+  // Local source may have unsynced data. Never take a stale server base.
+  const decision=merge(e.base,e.raw,remote.state);must(decision.status==='merged','conflict');
+  return {...checked(command(id,{action:'prepare',attempt,legacy_version:remote.version,legacy_base:remote.state,candidate:decision.state})),candidate:decision.state,owner:id.uid};
+ }
+ async function activate(token,p,readback){
+  const id=await identity(token);must(p.owner===id.uid&&uuid(p.attempt)&&readback?.token?.owner==='synthetic-'+id.uid&&readback.token.session===id.sid&&eq(readback.raw,p.candidate),'unverified-migration');
+  return checked(command(id,{action:'activate',attempt:p.attempt,verified_raw:readback.raw}));
+ }
+ async function status(token){return checked(command(await identity(token),{action:'status'}))}
+ async function save(token,expected,state){const id=await identity(token);must(rawMap(state),'invalid-state');return checked(command(id,{action:'save',expected,state}))}
+ async function issueImport(token,e,attempt){
+  const id=await identity(token);validateExport(id,e);must(uuid(attempt),'attempt');
+  // Verify independent old server base; never trust a base embedded by a client.
+  const t=sql("select coalesce((select jsonb_build_object('attempt',attempt,'phase',phase,'base',legacy_base,'version',legacy_version) from malix_4b6_private.transition where user_id='"+id.uid+"'::uuid),'null'::jsonb)");
+  must(t?.phase==='active'&&t.attempt===attempt&&eq(t.base,e.base)&&Date.parse(t.version)===Date.parse(e.version),'unverified-base');
+  return seal({kind:'legacy-import',owner:id.uid,attempt,base:e.base,raw:e.raw,sourceVersion:e.version});
+ }
+ async function importLegacy(token,envelope){
+  const id=await identity(token),e=unseal(envelope);must(e.kind==='legacy-import'&&e.owner===id.uid&&rawMap(e.raw)&&rawMap(e.base)&&uuid(e.attempt),'foreign-or-invalid-export');
+  const remote=await current(id,'malix_4b5_state');must(remote,'phase');const result=merge(e.base,remote.state,e.raw);
+  // A repeated exact envelope returns recorded outcome, never reapplies it.
+  return checked(command(id,{action:'import',attempt:e.attempt,digest:hash(e),envelope,base:e.base,expected:remote.version,decision:result.status,merged:result.state??null}));
+ }
+ async function checkpoint(token,bundle,expected){
+  const id=await identity(token);must(bundle?.format==='malix-4b4-synthetic-v1'&&bundle.state?.owner==='synthetic-'+id.uid&&bundle.state.session===id.sid&&rawMap(bundle.state.raw),'foreign-backup');
+  const {digest,...payload}=bundle;must(digest===hash(payload),'backup-integrity');
+  const remote=await current(id,'malix_4b5_state');must(remote&&Date.parse(remote.version)===Date.parse(expected)&&Date.parse(bundle.state.base?.version)===Date.parse(expected)&&eq(bundle.state.base?.raw,remote.state),'checkpoint-base');
+  const manifest=seal({kind:'checkpoint',owner:id.uid,token:{owner:bundle.state.owner,session:bundle.state.session,epoch:bundle.state.epoch,revision:bundle.state.revision},digest,expected:remote.version,checkpointId:randomUUID()});
+  const res=checked(command(id,{action:'checkpoint',expected:remote.version,manifest,bundle}));return {seq:res.seq,manifest};
+ }
+ async function latest(token){const id=await identity(token),r=checked(command(id,{action:'latest'})),m=unseal(r.manifest);must(m.owner===id.uid&&m.digest===r.bundle.digest,'foreign-backup');return r}
+ async function verifyBackup(token,checkpoint,bundle){
+  const id=await identity(token),m=unseal(checkpoint.manifest);must(m.owner===id.uid,'foreign-backup');
+  const trusted=await latest(token);must(trusted.seq===checkpoint.seq&&eq(trusted.manifest,checkpoint.manifest),'stale-checkpoint');
+  const {digest,...payload}=bundle;must(hash(payload)===digest&&digest===m.digest&&eq(bundle,trusted.bundle),'backup-integrity');
+  return {token:m.token,digest};
+ }
+ async function rollback(token,checkpoint,bundle,readback){
+  const id=await identity(token);await verifyBackup(token,checkpoint,bundle);const m=unseal(checkpoint.manifest);
+  must(eq(readback,bundle.state.raw),'rollback-readback');
+  return checked(command(id,{action:'rollback',seq:checkpoint.seq,manifest:checkpoint.manifest,expected:m.expected,verified_raw:readback}));
+ }
+ async function erase(token){return checked(command(await identity(token),{action:'erase'}))}
+ return {identity,prepare,activate,status,save,issueImport,importLegacy,checkpoint,latest,verifyBackup,rollback,erase,sql};
+}
+module.exports={gateway,hash,stable,eq};
