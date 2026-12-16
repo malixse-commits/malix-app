@@ -20,6 +20,10 @@ jobs:
     if: github.event.repository.private == false && github.ref == 'refs/heads/my-day-review'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [full, lifecycle]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -67,6 +71,7 @@ jobs:
           source "$RUNNER_TEMP/malix-local.env"
           set +a
           export MALIX_TEST_SDK="$RUNNER_TEMP/malix-supabase.js"
+          if [ "${{ matrix.suite }}" = lifecycle ]; then export MALIX_LIFECYCLE_ONLY=1; fi
           node tests/browser/cloud-idb-4b7b.cjs
       - name: Stop disposable database
         if: always()

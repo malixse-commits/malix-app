@@ -200,4 +200,148 @@ async function run(){
  await ac.close();pass('server erase committed, page reload before receipt, tombstone verified and local copy cleared');
  console.log('4B7B COMPLETE '+JSON.stringify({actualCloudModule:true,actualAuth:true,actualLocalSupabase:true,fullApp:false,physicalMobile:false}));
 }
-run().catch(e=>{console.error(e);process.exitCode=1}).finally(async()=>{if(held)release();if(browser)await browser.close();server.close()});
+
+async function newFixture(label){
+ const email=label+'-'+randomUUID()+'@example.invalid',id=await create(email),token=await login(email),base=await seed(id,token,original);
+ return {email,id,token,exported:{owner:id,marker:id,journal:null,raw:base.state,base:base.state,version:base.updated_at}}
+}
+async function autoLogin(p,f){
+ await p.locator('[data-gate-email]').fill(f.email);await p.locator('[data-gate-password]').fill(password);await p.locator('[data-gate-signin]').click();
+ await p.waitForFunction(()=>malixTransactionalCloud.identity()!==null);
+}
+async function migrateWhenIdle(p,f){
+ for(let i=0;i<80;i++){try{return await call(p,'migrate',f.exported)}catch(e){if(i===79||!String(e).includes('migration-state'))throw e;await sleep(50)}}
+}
+async function startFixture(f,automatic=false,migrate=true){
+ const c=await context(),p=await open(c,automatic);
+ if(automatic)await autoLogin(p,f);else assert.equal(await call(p,'signIn',f.email,password),'legacy');
+ if(migrate){assert.equal(await migrateWhenIdle(p,f),'active');await p.waitForFunction(()=>malixActiveStorage.ready())}
+ return {c,p}
+}
+async function exactErased(p,f,label){
+ const local=await awaitEmpty(p,label);
+ assert.equal(local.mode,'empty');assert.deepEqual(local.raw,{});assert.equal(local.base,null);
+ assert.equal(local.conflicts,undefined);assert.equal(local.lifecycle,undefined);
+ assert.equal(await row('malix_4b5_state',f.id,f.token),null);assert.equal(await row('user_app_state',f.id,f.token),null);
+ assert.equal((await gw.status(f.token)).phase,'deleted');
+}
+async function rejectOldWrite(f){
+ const result=await req('/rest/v1/user_app_state',{token:f.token,method:'POST',body:{user_id:f.id,state:original}});
+ assert.equal(result.status,403);assert.equal(await row('user_app_state',f.id,f.token),null)
+}
+async function getCode(p,fn,...args){return p.evaluate(async({fn,args})=>{try{return {ok:true,result:await malixTransactionalCloud[fn](...args)}}catch(e){return {ok:false,code:e.code||e.message}}},{fn,args})}
+async function withFixture(label,automatic,fn){
+ const f=await newFixture(label),{c,p}=await startFixture(f,automatic);
+ try{await fn(f,c,p)}finally{if(held)release();await c.close()}
+}
+async function watchQueue(p){
+ return p.evaluate(()=>{if(!window.queueObserved){const original=IDBDatabase.prototype.transaction;window.queuedWrites=0;IDBDatabase.prototype.transaction=function(n,m,...args){const tx=original.call(this,n,m,...args);if(m==='readwrite'&&this.name==='malix-4b7-integration-auth')window.queuedWrites++;return tx};window.queueObserved=true}return window.queuedWrites})
+}
+const awaitQueue=(p,n)=>p.waitForFunction(n=>window.queuedWrites>n,n);
+const accessToken=p=>p.evaluate(()=>{for(let i=0;i<sessionStorage.length;i++){const k=sessionStorage.key(i);if(/^sb-.*-auth-token$/.test(k)){const v=JSON.parse(sessionStorage.getItem(k));if(v.access_token)return v.access_token}}return null});
+async function runLifecycle(){
+ await new Promise((res,rej)=>server.listen(0,'127.0.0.1',res).once('error',rej));origin='http://127.0.0.1:'+server.address().port;browser=await chromium.launch();
+ const groups={
+  async eraseDuringMigration(){
+   const f=await newFixture('erase-migration'),{c,p}=await startFixture(f,true,false);
+   try{
+    holdResponse='prepare';const migration=getCode(p,'migrate',f.exported);await waitHeld();
+    assert.equal((await gw.status(f.token)).phase,'prepared');
+    assert.equal((await gw.erase(f.token)).phase,'deleted');release();
+    const result=await migration;assert.equal(result.ok,false);assert.equal(result.code,'deleted');
+    await exactErased(p,f,'erase during prepared migration');await rejectOldWrite(f);
+    assert.equal(await p.evaluate(()=>malixActiveStorage.ready()),false)
+   }finally{if(held)release();await c.close()}
+  },
+  async eraseDuringLocalWrite(){
+   await withFixture('erase-local',false,async(f,c,p)=>{
+    await fill(p,'must-not-reappear');const before=await durable(p);await holdDB(p);
+    const q=await watchQueue(p);holdResponse='erase';const deletion=getCode(p,'erase');await awaitQueue(p,q);
+    const q2=await watchQueue(p);const saveClick=p.locator('#myTime #save').click();await awaitQueue(p,q2);
+    await releaseDB(p);await waitHeld();await saveClick;await p.waitForFunction(()=>!document.querySelector('#myTime').inert);
+    const staged=await durable(p);assert.equal(staged.lifecycle.kind,'erase');assert.deepEqual(staged.raw,before.raw);
+    assert.ok(!(await p.locator('#myTime #status').textContent()).includes('Sparat.'));
+    release();assert.deepEqual(await deletion,{ok:true,result:'deleted'});await exactErased(p,f,'erase wins queued local write');await rejectOldWrite(f)
+   })
+  },
+  async eraseDuringSyncOtherDevice(){
+   await withFixture('erase-sync',false,async(f,c,p)=>{
+    const oc=await context(),op=await open(oc,true);
+    try{
+     await autoLogin(op,f);await op.waitForFunction(()=>malixActiveStorage.ready());
+     await oc.setOffline(true);await save(op,'offline-after-remote-erase');
+     await save(p,'server-save-before-erase');holdResponse='save';const pending=getCode(p,'synchronize');await waitHeld();
+     assert.equal((await gw.erase(f.token)).phase,'deleted');release();
+     const result=await pending;console.log('LIFECYCLE STALE RECEIPT '+JSON.stringify(result));
+     // A server-confirmed tombstone must defeat the delayed save receipt.
+     assert.equal(result.ok,false);assert.equal(result.code,'deleted');
+     await exactErased(p,f,'stale save receipt after erase');
+     await oc.setOffline(false);await exactErased(op,f,'offline second device reconnects');
+     assert.equal(await op.evaluate(()=>malixActiveStorage.ready()),false);await rejectOldWrite(f)
+    }finally{await oc.close()}
+   })
+  },
+  async accountSwitchWhileMigrating(){
+   const a=await newFixture('switch-a'),b=await newFixture('switch-b'),{c,p}=await startFixture(a,false,false);
+   try{
+    holdResponse='activate';const pending=getCode(p,'migrate',a.exported);await waitHeld();
+    const staged=await durable(p);assert.equal(staged.mode,'prepared');assert.equal(staged.owner,a.id);
+    assert.equal(await call(p,'suspend'),'locked');
+    // The coordinator deliberately blocks another sign-in until the old
+    // operation has unwound; no B identity can be attached to A's request.
+    await error(p,'signIn',[b.email,password],'sign-in-state');
+    release();const result=await pending;assert.equal(result.ok,false);assert.equal(result.code,'account-or-session');
+    assert.equal(await call(p,'signIn',b.email,password),'legacy');assert.equal((await identity(p)).owner,b.id);
+    assert.equal(await p.evaluate(()=>malixActiveStorage.ready()),false);
+    const foreign=await getCode(p,'migrate',b.exported);assert.equal(foreign.ok,false);
+    assert.equal((await durable(p)).owner,a.id);assert.deepEqual((await durable(p)).raw,staged.raw);
+    await call(p,'suspend');assert.equal(await call(p,'signIn',a.email,password),'active');
+    assert.ok(eq((await view(p)).raw,a.exported.raw))
+   }finally{if(held)release();await c.close()}
+  },
+  async interruptedLogout(){
+   await withFixture('interrupted-logout',true,async(f,c,p)=>{
+    const victim=await accessToken(p);assert.ok(victim);
+    let heldRoute=null,unlock=null,once=false;
+    await p.route('**/auth/v1/logout*',async route=>{
+     if(once)return route.continue();once=true;heldRoute=route;
+     await new Promise(r=>unlock=r);try{await route.abort()}catch{}
+    });
+    let pending;
+    for(let i=0;i<40;i++){const tryLogout=getCode(p,'signOut');const first=await Promise.race([tryLogout,sleep(100).then(()=>null)]);if(first?.code==='logout-state'){await sleep(100);continue}pending=tryLogout;break}
+    assert.ok(pending);for(let i=0;i<100&&!heldRoute;i++)await sleep(50);assert.ok(heldRoute);
+    const marker=await durable(p);assert.equal(marker.mode,'empty');assert.equal(marker.lifecycle.kind,'logout');assert.deepEqual(marker.raw,{});
+    assert.equal((await gw.status(victim)).phase,'active');
+    await p.reload();unlock();await pending.catch(()=>null);
+    const deadline=Date.now()+30000;let revoked=false;
+    do{try{await gw.status(victim)}catch(e){if(['session','authentication'].includes(e.code)){revoked=true;break}throw e}await sleep(100)}while(Date.now()<deadline);
+    assert.equal(revoked,true);await p.waitForFunction(()=>malixTransactionalCloud.identity()===null);
+    const local=await durable(p);assert.equal(local.mode,'empty');assert.deepEqual(local.raw,{});assert.equal(await p.evaluate(()=>malixActiveStorage.ready()),false);
+    assert.ok(await row('malix_4b5_state',f.id,f.token))
+   })
+  },
+  async reflectionReceiptAccountSwitch(){
+   await withFixture('reflection-switch',false,async(a,c,p)=>{
+    const b=await newFixture('reflection-other');
+    await p.locator('#reflectionPickDay').fill(d);await p.locator('#reflectionPickDay').dispatchEvent('change');
+    await p.locator('#dayGood').fill('A private committed reflection');
+    await p.evaluate(()=>{const desc=Object.getOwnPropertyDescriptor(IDBTransaction.prototype,'oncomplete');window.completeHeld=false;Object.defineProperty(IDBTransaction.prototype,'oncomplete',{configurable:true,get:desc.get,set(fn){if(this.mode==='readwrite'){desc.set.call(this,e=>{if(!window.completeHeld){window.completeHeld=true;window.releaseComplete=()=>fn.call(this,e)}else fn.call(this,e)})}else desc.set.call(this,fn)}})});
+    const click=p.locator('#saveMyDay').click();await p.waitForFunction(()=>window.completeHeld===true);
+    assert.equal(JSON.parse((await durable(p)).raw[DAY])[d].good,'A private committed reflection');
+    await call(p,'suspend');assert.equal(await call(p,'signIn',b.email,password),'legacy');assert.equal((await identity(p)).owner,b.id);
+    await p.evaluate(()=>releaseComplete());await click;
+    assert.equal(await p.evaluate(()=>malixActiveStorage.ready()),false);assert.equal(await p.evaluate(()=>document.querySelector('#dayGood')?.value==='A private committed reflection'),false);
+    await call(p,'suspend');assert.equal(await call(p,'signIn',a.email,password),'active');
+    assert.equal(JSON.parse((await view(p)).raw[DAY])[d].good,'A private committed reflection');
+    assert.equal(await call(p,'synchronize'),'synced');
+    assert.equal(JSON.parse((await row('malix_4b5_state',a.id,a.token)).state[DAY])[d].good,'A private committed reflection');
+    assert.equal(JSON.parse((await row('user_app_state',b.id,b.token)).state[DAY])[d].good,'original')
+   })
+  }
+ };
+ const passed=[],failed=[];
+ for(const [name,fn] of Object.entries(groups)){try{await fn();passed.push(name);console.log('LIFECYCLE PASS '+name)}catch(e){failed.push(name);console.error('LIFECYCLE FAIL '+name,e);if(held)release();holdResponse=null}}
+ console.log('4B7B3 LIFECYCLE '+JSON.stringify({passed,failed}));assert.equal(failed.length,0)
+}
+(process.env.MALIX_LIFECYCLE_ONLY==='1'?runLifecycle():run()).catch(e=>{console.error(e);process.exitCode=1}).finally(async()=>{if(held)release();if(browser)await browser.close();server.close()});
+
