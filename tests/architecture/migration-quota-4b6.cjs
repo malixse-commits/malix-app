@@ -29,12 +29,13 @@ async function nativeMigration(){
  try{
   c=await open(dir,true);const p=await page(c);
   // Seed under the final quota, no restart/eviction confound. At most ~1.23MiB
-  // legacy payload and 0.53MiB filler; bounded, no uncontrolled disk filling.
+  // legacy payload; no filler, no uncontrolled disk filling.
   await seed(p,14);
   const before=await inspect(p);assert.ok(before.digest&&before.owner===A.owner);assert.equal(before.estimate.quota,2097152);
   const result=await p.evaluate(async A=>{
    const original=Malix4B4Synthetic.legacySnapshot();
-   const filler=await new Promise((resolve,reject)=>{const r=indexedDB.open('malix-4b6-bounded-filler',1);r.onupgradeneeded=()=>r.result.createObjectStore('records');r.onerror=()=>reject(r.error);r.onsuccess=()=>{const db=r.result,tx=db.transaction('records','readwrite');const parts=[];for(let i=0;i<6;i++){const bytes=crypto.getRandomValues(new Uint8Array(65536));parts.push(btoa(String.fromCharCode(...bytes)))}tx.objectStore('records').put(parts.join(''),'filler');tx.oncomplete=()=>{db.close();resolve(true)};tx.onabort=()=>{db.close();reject(tx.error)}}});
+   // Source alone plus the two atomic migration records exceeds the constrained quota.
+   const filler=false;
    const before=await navigator.storage.estimate(),s=Malix4B4Synthetic.factory({name:'malix-4b4-synthetic-4b6-quota-migration'});
    let failure=null;try{await s.migrate(A,{quiescent:true})}catch(e){failure={code:e.code||e.name,message:e.message}}
    let empty=false;try{await s.read(A)}catch(e){empty=e.code==='no-active-state'}
