@@ -54,6 +54,21 @@ async function context(){const c=await browser.newContext({serviceWorkers:'block
 async function open(c,automatic=false){const p=await c.newPage();await p.goto(origin+(automatic?'/automatic':''));await p.waitForFunction(()=>window.malixTransactionalCloud&&document.querySelector('#myTime'));return p}
 const call=(p,fn,...args)=>p.evaluate(async({fn,args})=>window.malixTransactionalCloud[fn](...args),{fn,args});
 const view=p=>p.evaluate(()=>malixActiveStorage.syncView());
+// Read the authoritative store, resolve only after the actual transaction
+// completes, and explicitly await each result in Node. An async predicate
+// passed to waitForFunction can resolve the returned handle to false.
+const durable=p=>p.evaluate(()=>new Promise((resolve,reject)=>{
+ const r=indexedDB.open('malix-4b7-integration-auth',1);r.onerror=()=>reject(r.error);
+ r.onsuccess=()=>{const db=r.result,tx=db.transaction('records','readonly'),q=tx.objectStore('records').get('active');let value;
+ q.onsuccess=()=>{value=q.result};tx.oncomplete=()=>{db.close();resolve(value)};tx.onabort=()=>{db.close();reject(tx.error)}}
+}));
+const describe=r=>({mode:r?.mode,revision:r?.revision,lifecycle:r?.lifecycle?.kind,rawKeys:Object.keys(r?.raw||{}).length,hasBase:!!r?.base,conflicts:r?.conflicts?.length||0});
+async function awaitEmpty(p,label){
+ const start=Date.now();let record,previous='';
+ do{record=await durable(p);const state=JSON.stringify(describe(record));if(state!==previous){console.log('ERASE TRACE '+label+' '+state+' elapsed='+String(Date.now()-start));previous=state}
+ if(record?.mode==='empty')return record;await sleep(100)}while(Date.now()-start<30000);
+ throw Error('durable erase not completed: '+label+' '+JSON.stringify(describe(record)))
+}
 const identity=p=>call(p,'identity');
 const noData=p=>p.evaluate(()=>!malixActiveStorage.ready()&&document.querySelector('#myTime #dayList').textContent.includes('verifierats'));
 async function error(p,fn,args,code){const x=await p.evaluate(async({fn,args})=>{try{await malixTransactionalCloud[fn](...args);return 'incorrect-success'}catch(e){return e.code||e.message}},{fn,args});assert.equal(x,code)}
@@ -168,15 +183,20 @@ async function run(){
  at=await login(ae);pass('actual external session revocation detected automatically; fresh login resumes same owner');
  // Server erasure commits before the HTTP response is delivered. Close the
  // document at that exact boundary; durable local intent must survive.
+ // Independently demonstrate the Promise-predicate issue on pinned Playwright.
+ const diagnostic=await ap.waitForFunction(()=>Promise.resolve(false),null,{timeout:1500});
+ assert.equal(await diagnostic.jsonValue(),false);
+ console.log('ERASE TRACE pinned Playwright resolved false async predicate without polling');
  holdResponse='erase';const deletion=call(ap,'erase').catch(()=>null);await waitHeld();assert.equal((await gw.status(at)).phase,'deleted');
+ const beforeReload=await durable(ap);assert.equal(beforeReload.mode,'active');assert.equal(beforeReload.lifecycle.kind,'erase');assert.ok(Object.keys(beforeReload.raw).length>0);
+ console.log('ERASE TRACE server committed before HTTP receipt '+JSON.stringify(describe(beforeReload)));
+ console.log('ERASE TRACE auth before reload present='+Boolean(await browserToken(ap)));
  await ap.reload();release();await deletion;
  await ap.waitForFunction(()=>window.malixTransactionalCloud&&!malixActiveStorage.ready());
  await ap.waitForFunction(()=>malixTransactionalCloud.identity()===null);
- // A fresh document is initially gated even before auth verification. Wait
- // for actual durable cleanup, not merely the initial null proof.
- await ap.waitForFunction(()=>new Promise((resolve,reject)=>{const r=indexedDB.open('malix-4b7-integration-auth',1);r.onerror=()=>reject(r.error);r.onsuccess=()=>{const db=r.result,tx=db.transaction('records','readonly'),q=tx.objectStore('records').get('active');q.onsuccess=()=>{resolve(q.result?.mode==='empty');db.close()}}}),null,{timeout:30000});
- const local=await ap.evaluate(()=>new Promise((res,rej)=>{const r=indexedDB.open('malix-4b7-integration-auth',1);r.onerror=()=>rej(r.error);r.onsuccess=()=>{const db=r.result,tx=db.transaction('records','readonly'),q=tx.objectStore('records').get('active');q.onsuccess=()=>{res(q.result);db.close()}}}));
- assert.equal(local.mode,'empty');assert.deepEqual(local.raw,{});assert.equal(local.conflicts,undefined);assert.equal(await row('malix_4b5_state',aid,at),null);
+ const local=await awaitEmpty(ap,'restart after committed server erase');
+ console.log('ERASE TRACE cleanup committed '+JSON.stringify(describe(local)));
+ assert.equal(local.mode,'empty');assert.deepEqual(local.raw,{});assert.equal(local.conflicts,undefined);assert.equal(local.base,null);assert.equal(local.lifecycle,undefined);assert.equal(await row('malix_4b5_state',aid,at),null);assert.equal(await row('user_app_state',aid,at),null);assert.equal((await gw.status(at)).phase,'deleted');
  await ac.close();pass('server erase committed, page reload before receipt, tombstone verified and local copy cleared');
  console.log('4B7B COMPLETE '+JSON.stringify({actualCloudModule:true,actualAuth:true,actualLocalSupabase:true,fullApp:false,physicalMobile:false}));
 }
