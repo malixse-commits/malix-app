@@ -279,12 +279,26 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null}){
    return {record:next,result:token(next),write:true};
   });
  }
+ // The favorite command writes only its own key. Do not expose a caller-
+ // supplied replacement array or make the generic day writer accept it.
+ function toggleRecipeFavorite(id,expected){
+  const k='malix-recipe-favorites-v1';
+  check(typeof id==='string'&&id.trim().length>0,'invalid-id');
+  const t=copy(expected);check(t?.key===k,'invalid-change');
+  return run('readwrite',(r,s)=>{
+   authorized(r,s);check(t.owner===r.owner&&sameToken(t.version,token(r))&&t.raw===value(r.raw,k),'stale');
+   const list=parse(r.raw,k,[]),selected=list.some(x=>String(x.recipeId)===id);
+   const rows=selected?list.filter(x=>String(x.recipeId)!==id):[...list,{recipeId:id,createdAt:new Date().toISOString()}];
+   const next={...r,revision:r.revision+1,dirty:true,raw:{...r.raw,[k]:JSON.stringify(rows)}};
+   return {record:next,result:!selected,write:true};
+  });
+ }
  function writeDay(k,v,t,dependencies,date,lockPolicy){
   requireCurrent(t);check(t.key===k&&shapes[k]?.(v),'invalid-change');
   for(const d of dependencies)requireCurrent(d);
   return commit({version:t.version,expected:[t,...dependencies.filter(d=>d.key!==k)].map(d=>[d.key,d.raw]),changes:[[k,JSON.stringify(v)]],date,lockPolicy});
  }
- const api=Object.freeze({bootstrap,refresh,resumeVerified,prepareVerified,syncView,settleSync,recordConflict,listConflicts,restoreConflictCopy,recoveryCopies,lifecycleView,beginLifecycle,releaseClean,clearDeleted,invalidate(){projection=null},get,capture,captureMany,current,requireCurrent,read,token:v=>versions.get(v),commit,writeDay,owner:()=>{const s=session();return ownerOK(s)?s.owner:null},sessionIdentity:()=>{const s=session();return ownerOK(s)?s.owner+':'+s.session:null},ready:()=>{try{ensure();return true}catch{return false}},snapshot:()=>copy(ensure().raw),version:()=>token(ensure()),close(){closed=true;projection=null;channel?.close();db?.close();db=null}});
+ const api=Object.freeze({bootstrap,refresh,resumeVerified,prepareVerified,syncView,settleSync,recordConflict,listConflicts,restoreConflictCopy,recoveryCopies,lifecycleView,beginLifecycle,releaseClean,clearDeleted,invalidate(){projection=null},get,capture,captureMany,current,requireCurrent,read,token:v=>versions.get(v),commit,writeDay,toggleRecipeFavorite,owner:()=>{const s=session();return ownerOK(s)?s.owner:null},sessionIdentity:()=>{const s=session();return ownerOK(s)?s.owner+':'+s.session:null},ready:()=>{try{ensure();return true}catch{return false}},snapshot:()=>copy(ensure().raw),version:()=>token(ensure()),close(){closed=true;projection=null;channel?.close();db?.close();db=null}});
  let readGeneration=0;
  const refreshVisible=()=>{if(closed||!ownerOK(session()))return;const generation=++readGeneration;refresh().then(()=>{if(generation===readGeneration)document.dispatchEvent(new CustomEvent('malix-transactional-updated'))}).catch(()=>{if(generation===readGeneration){projection=null;document.dispatchEvent(new CustomEvent('malix-transactional-updated'))}})};
  if(channel)channel.onmessage=refreshVisible;

@@ -77,9 +77,7 @@
     if(issues.length){const note=document.createElement('p');note.className='note';note.dataset.recipeQuality='1';note.textContent=issues.join(' · ')+'. Kontrollera uppgifterna själv innan du lagar maten.';panel.prepend(note)}
     const favorite=document.createElement('button');favorite.type='button';favorite.className='secondary';favorite.dataset.recipeFavorite=String(recipeId);
     const favoriteStatus=document.createElement('p');favoriteStatus.setAttribute('role','status');
-    let token;
-    const updateFavorite=()=>{try{const rows=window.malixRecipeFavorites();token=window.malixFoodStorage.capture('malix-recipe-favorites-v1');const selected=rows.some(x=>String(x.recipeId)===String(recipeId));favorite.textContent=selected?'Ta bort från mina favoriter':'Spara som favorit';favorite.setAttribute('aria-pressed',String(selected));favorite.disabled=window.malixAccountDataReady?.(true)!==true}catch(e){favorite.disabled=true}};
-    updateFavorite();favorite.onclick=()=>{try{window.malixToggleRecipeFavorite(recipeId,token);updateFavorite()}catch(e){favoriteStatus.textContent=e.message}};
+    window.malixBindRecipeFavorite(favorite,favoriteStatus,recipeId);
     panel.prepend(favorite,favoriteStatus);
     const legacyNutrition=[...root.querySelectorAll('h3')].find(h=>h.textContent?.trim()==='Vad får jag med mig?');
     const provenance=root.querySelector('[data-recipe-source-license]');

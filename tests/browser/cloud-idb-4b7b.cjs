@@ -18,7 +18,7 @@ async function create(email){return (await json(await req('/auth/v1/admin/users'
 async function login(email){return (await json(await req('/auth/v1/token?grant_type=password',{method:'POST',body:{email,password}}),'login')).access_token}
 async function row(table,id,token){const r=await json(await req('/rest/v1/'+table+'?user_id=eq.'+id+'&select=state,updated_at',{token}),'read');return r[0]||null}
 async function seed(id,token,state){return (await json(await req('/rest/v1/user_app_state?select=state,updated_at',{token,method:'POST',body:{user_id:id,state},prefer:'return=representation'}),'seed'))[0]}
-let origin,holdResponse=null,held=null,browser;const allowed=new Set(['cloud-sync.js','storage-transaction.js','my-time-mobile.js','my-day-summary.js']);
+let origin,holdResponse=null,held=null,browser;const allowed=new Set(['cloud-sync.js','storage-transaction.js','my-time-mobile.js','my-day-summary.js','food-favorites.js']);
 const server=http.createServer(async(req,res)=>{
  res.setHeader('Cache-Control','no-store');const n=new URL(req.url,'http://127.0.0.1').pathname;
  if(n==='/sdk.js'){res.setHeader('Content-Type','text/javascript');return res.end(sdk)}
@@ -44,7 +44,7 @@ const server=http.createServer(async(req,res)=>{
   return
  }
  const config={url:api.origin,anonKey:anon,bridge:'/bridge',name:'malix-4b7-integration-auth',manualTest:n!=='/automatic'};
- res.setHeader('Content-Type','text/html');res.end('<!doctype html><meta charset="utf-8"><title>Malix actual auth integration</title><main><section id="home"></section><section id="dayHub"></section></main><script src="/sdk.js"></script><script src="/storage-transaction.js"></script><script>window.MALIX_TRANSACTIONAL_TEST='+JSON.stringify(config)+'</script><script src="/cloud-sync.js"></script><script src="/my-time-mobile.js"></script><script src="/my-day-summary.js"></script>')
+ res.setHeader('Content-Type','text/html');res.end('<!doctype html><meta charset="utf-8"><title>Malix actual auth integration</title><main><section id="home"></section><section id="dayHub"></section></main><script src="/sdk.js"></script><script src="/storage-transaction.js"></script><script>window.MALIX_TRANSACTIONAL_TEST='+JSON.stringify(config)+'</script><script src="/cloud-sync.js"></script><script src="/my-time-mobile.js"></script><script src="/my-day-summary.js"></script><script src="/food-favorites.js"></script>')
 });
 const pass=x=>console.log('PASS 4B7B '+x);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -217,8 +217,8 @@ async function run(){
  console.log('4B7B COMPLETE '+JSON.stringify({actualCloudModule:true,actualAuth:true,actualLocalSupabase:true,fullApp:false,physicalMobile:false}));
 }
 
-async function newFixture(label){
- const email=label+'-'+randomUUID()+'@example.invalid',id=await create(email),token=await login(email),base=await seed(id,token,original);
+async function newFixture(label,raw=original){
+ const email=label+'-'+randomUUID()+'@example.invalid',id=await create(email),token=await login(email),base=await seed(id,token,raw);
  return {email,id,token,exported:{owner:id,marker:id,journal:null,raw:base.state,base:base.state,version:base.updated_at}}
 }
 async function autoLogin(p,f){
@@ -368,5 +368,38 @@ async function runLifecycle(){
  for(const [name,fn] of Object.entries(groups)){try{await fn();passed.push(name);console.log('LIFECYCLE PASS '+name)}catch(e){failed.push(name);console.error('LIFECYCLE FAIL '+name,e);if(held)release();holdResponse=null}}
  console.log('4B7B3 LIFECYCLE '+JSON.stringify({passed,failed}));assert.equal(failed.length,0)
 }
-(process.env.MALIX_LIFECYCLE_ONLY==='1'?runLifecycle():run()).catch(e=>{console.error(e);process.exitCode=1}).finally(async()=>{if(held)release();if(browser)await browser.close();server.close()});
+async function runFoodFavorites(){
+ await new Promise((res,rej)=>server.listen(0,'127.0.0.1',res).once('error',rej));origin='http://127.0.0.1:'+server.address().port;browser=await chromium.launch();
+ const key='malix-recipe-favorites-v1',legacy=[{recipeId:'existing',createdAt:'2026-01-02T03:04:05Z',unknown:{old:7}}];
+ const a=await newFixture('favorites-a',{...original,[key]:JSON.stringify(legacy)}),b=await newFixture('favorites-b');
+ const {c,p}=await startFixture(a);
+ const button=async page=>{await page.evaluate(()=>{const el=document.createElement('button'),status=document.createElement('p');el.id='favorite-under-test';status.id='favorite-status';document.body.append(el,status);malixBindRecipeFavorite(el,status,'new-recipe')});return page.locator('#favorite-under-test')};
+ const favorite=await button(p);
+ const before=await view(p),stale=await p.evaluate(k=>malixActiveStorage.capture(k),key);
+ await c.setOffline(true);await favorite.click();await expect(favorite).toHaveAttribute('aria-pressed','true');
+ const after=await durable(p),items=JSON.parse(after.raw[key]);
+ assert.deepEqual(items[0],legacy[0]);assert.equal(items[1].recipeId,'new-recipe');assert.equal(after.dirty,true);
+ assert.deepEqual(Object.fromEntries(Object.entries(after.raw).filter(([k])=>k!==key)),Object.fromEntries(Object.entries(before.raw).filter(([k])=>k!==key)));
+ assert.equal(await p.evaluate(k=>localStorage.getItem(k),key),null);
+ assert.equal(await p.evaluate(async t=>{try{await malixToggleRecipeFavorite('wrong',t);return 'incorrect-success'}catch(e){return e.code}},stale),'stale');
+ assert.deepEqual((await durable(p)).raw,after.raw);
+ console.log('4B7C PASS favorites actual shared button, offline commit, exact old fields, stale token rejection, no legacy copy');
+ await c.setOffline(false);assert.equal(await call(p,'synchronize'),'synced');
+ assert.deepEqual(JSON.parse((await row('malix_4b5_state',a.id,a.token)).state[key]),items);
+ await p.reload();await p.waitForFunction(()=>window.malixTransactionalCloud);assert.equal(await call(p,'restart'),'active');
+ const again=await button(p);await expect(again).toHaveAttribute('aria-pressed','true');
+ await again.click();await expect(again).toHaveAttribute('aria-pressed','false');
+ assert.deepEqual(JSON.parse((await durable(p)).raw[key]),legacy);
+ assert.equal(await call(p,'synchronize'),'synced');
+ console.log('4B7C PASS favorites cloud round trip, reload and removal preserve unrelated row');
+ const old=await p.evaluate(k=>malixActiveStorage.capture(k),key);
+ assert.equal(await call(p,'signOut'),'signed-out');await expect(again).toBeDisabled();
+ assert.equal(await call(p,'signIn',b.email,password),'legacy');assert.equal(await migrateWhenIdle(p,b),'active');
+ assert.equal(await p.evaluate(async t=>{try{await malixToggleRecipeFavorite('wrong',t);return 'incorrect-success'}catch(e){return e.code}},old),'stale');
+ assert.equal((await durable(p)).raw[key],undefined);
+ assert.deepEqual(JSON.parse((await row('malix_4b5_state',a.id,a.token)).state[key]),legacy);
+ console.log('4B7C PASS favorites old account token rejected after verified account switch');
+ await c.close();
+}
+(process.env.MALIX_FAVORITES_ONLY==='1'?runFoodFavorites():process.env.MALIX_LIFECYCLE_ONLY==='1'?runLifecycle():run()).catch(e=>{console.error(e);process.exitCode=1}).finally(async()=>{if(held)release();if(browser)await browser.close();server.close()});
 

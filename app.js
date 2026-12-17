@@ -97,16 +97,6 @@ window.malixRecipeMealCategory=(r,meal)=>{
  if(['lunch','middag'].includes(meal))return tags.some(t=>['familj','gryta','soppa','fisk','kyckling','köttfärs','korv','pasta','vegetariskt','slowcooker'].includes(t))&&!tags.some(t=>['frukost','dessert','bakning','tillbehör'].includes(t));
  return false;
 };
-window.malixRecipeFavorites=()=>{
- if(window.malixAccountDataReady?.()!==true)return [];
- return window.malixFoodStorage.read('malix-recipe-favorites-v1');
-};
-window.malixToggleRecipeFavorite=(id,token)=>{
- const store=window.malixFoodStorage;store.requireCurrent(token);
- const list=window.malixRecipeFavorites(),key=String(id),existing=list.some(x=>String(x.recipeId)===key);
- const next=existing?list.filter(x=>String(x.recipeId)!==key):[...list,{recipeId:key,createdAt:new Date().toISOString()}];
- store.write('malix-recipe-favorites-v1',next,token);document.dispatchEvent(new CustomEvent('malix-recipe-favorites-changed'));return !existing;
-};
 window.malixAppreciatedMeals=()=>{
  if(window.malixAccountDataReady?.()!==true)return [];
  return window.malixFoodStorage.read('malix-meals').filter(m=>m.taste==='😋 Väldigt gott');
