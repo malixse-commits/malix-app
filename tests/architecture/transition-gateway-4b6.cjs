@@ -1,6 +1,6 @@
 // Trusted LOCAL TEST gateway. Never expose the DB credential/HMAC key to browsers.
 'use strict';
-const {spawnSync}=require('node:child_process'),{createHash,createHmac,randomBytes,randomUUID,timingSafeEqual}=require('node:crypto');
+const {spawnSync}=require('node:child_process'),{createHash,createHmac,randomUUID,timingSafeEqual}=require('node:crypto');
 const stable=v=>Array.isArray(v)?'['+v.map(stable).join(',')+']':v&&typeof v==='object'?'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+stable(v[k])).join(',')+'}':JSON.stringify(v);
 const hash=v=>createHash('sha256').update(stable(v)).digest('hex');
 const eq=(a,b)=>stable(a)===stable(b);
@@ -11,7 +11,9 @@ const must=(x,code)=>{if(!x)throw err(code)};
 const sqlJson=v=>"convert_from(decode('"+Buffer.from(JSON.stringify(v)).toString('base64')+"','base64'),'UTF8')::jsonb";
 function gateway({api,anon,db,merge}){
  must(new URL(api).origin==='http://127.0.0.1:54321'&&['127.0.0.1','localhost'].includes(new URL(db).hostname)&&new URL(db).port==='54322','local-only');
- const key=randomBytes(32);
+ const secret=sql("select to_json(signing_key) from malix_4b6_private.gateway_secret where singleton");
+ must(typeof secret==='string'&&/^[0-9a-f]{64}$/.test(secret),'trusted-key');
+ const key=Buffer.from(secret,'hex');
  const sign=v=>createHmac('sha256',key).update(stable(v)).digest('hex');
  function seal(v){return {...v,signature:sign(v)}}
  function unseal(v){must(v&&typeof v==='object'&&typeof v.signature==='string'&&/^[0-9a-f]{64}$/.test(v.signature),'signature');const {signature,...payload}=v;must(timingSafeEqual(Buffer.from(signature,'hex'),Buffer.from(sign(payload),'hex')),'signature');return payload}
@@ -63,8 +65,22 @@ function gateway({api,anon,db,merge}){
   // A repeated exact envelope returns recorded outcome, never reapplies it.
   return checked(command(id,{action:'import',attempt:e.attempt,digest:hash(e),envelope,base:e.base,expected:remote.version,decision:result.status,merged:result.state??null}));
  }
+ async function importConflicts(token){
+  const id=await identity(token),r=checked(command(id,{action:'list-import-conflicts'}));
+  return r.entries.map(entry=>{const e=unseal(entry.envelope);
+   must(e.owner===id.uid&&e.attempt===entry.attempt&&hash(e)===entry.digest&&rawMap(e.raw)&&rawMap(e.base)&&rawMap(entry.outcome.state),'invalid-archive');
+   return {attempt:entry.attempt,digest:entry.digest,local:e.raw,base:e.base,remote:entry.outcome.state,remoteVersion:entry.outcome.version};
+  });
+ }
+ async function recoverImportConflict(token,attempt,digest,choice){
+  must(uuid(attempt)&&typeof digest==='string'&&/^[0-9a-f]{64}$/.test(digest)&&['local','base','remote'].includes(choice),'invalid-recovery');
+  const entries=await importConflicts(token),entry=entries.find(x=>x.attempt===attempt&&x.digest===digest);
+  must(entry,'archive-not-found');
+  // Return an exact separate recovery copy. Never replace the active row.
+  return {attempt,digest,choice,raw:entry[choice],remoteVersion:entry.remoteVersion};
+ }
  async function checkpoint(token,bundle,expected){
-  const id=await identity(token);must(bundle?.format==='malix-4b4-synthetic-v1'&&bundle.state?.owner==='synthetic-'+id.uid&&bundle.state.session===id.sid&&rawMap(bundle.state.raw),'foreign-backup');
+  const id=await identity(token);must(bundle?.format==='malix-4b4-synthetic-v1'&&bundle.state?.owner==='synthetic-'+id.uid&&bundle.state.session===id.sid&&uuid(bundle.state.epoch)&&Number.isSafeInteger(bundle.state.revision)&&bundle.state.revision>0&&rawMap(bundle.state.raw),'foreign-backup');
   const {digest,...payload}=bundle;must(digest===hash(payload),'backup-integrity');
   const remote=await current(id,'malix_4b5_state');must(remote&&Date.parse(remote.version)===Date.parse(expected)&&Date.parse(bundle.state.base?.version)===Date.parse(expected)&&eq(bundle.state.base?.raw,remote.state),'checkpoint-base');
   const manifest=seal({kind:'checkpoint',owner:id.uid,token:{owner:bundle.state.owner,session:bundle.state.session,epoch:bundle.state.epoch,revision:bundle.state.revision},digest,expected:remote.version,checkpointId:randomUUID()});
@@ -83,6 +99,6 @@ function gateway({api,anon,db,merge}){
   return checked(command(id,{action:'rollback',seq:checkpoint.seq,manifest:checkpoint.manifest,expected:m.expected,verified_raw:readback,rollback_session:legacy.sid}));
  }
  async function erase(token){return checked(command(await identity(token),{action:'erase'}))}
- return {identity,prepare,activate,status,save,issueImport,importLegacy,checkpoint,latest,verifyBackup,rollback,erase,sql};
+ return {identity,prepare,activate,status,save,issueImport,importLegacy,importConflicts,recoverImportConflict,checkpoint,latest,verifyBackup,rollback,erase,sql};
 }
 module.exports={gateway,hash,stable,eq};

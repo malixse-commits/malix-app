@@ -176,6 +176,22 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null}){
   })
  }
  function listConflicts(){return run('readonly',(r,s)=>{authorized(r,s);return{record:r,result:copy(r.conflicts||[])}})}
+ // Restore an explicitly chosen archive version into a durable recovery
+ // copy, NOT the active snapshot. Current app data, locks and the sync base
+ // remain untouched. Reopening or applying such a copy is a separate step.
+ function restoreConflictCopy(id,choice,expected){
+  check(typeof id==='string'&&['local','remote','base'].includes(choice),'invalid-recovery');
+  const version=copy(expected);
+  return run('readwrite',(r,s)=>{
+   authorized(r,s);check(sameToken(version,token(r)),'stale');
+   const entry=(r.conflicts||[]).find(x=>x.id===id&&x.owner===s.owner);
+   check(entry&&rawOK(entry[choice]),'archive-not-found');
+   const recovery={id:crypto.randomUUID(),sourceId:id,choice,owner:s.owner,raw:copy(entry[choice]),createdAt:new Date().toISOString()};
+   const next={...r,revision:r.revision+1,recoveries:[...(r.recoveries||[]),recovery]};
+   return{record:next,result:{id:recovery.id,token:token(next)},write:true};
+  });
+ }
+ function recoveryCopies(){return run('readonly',(r,s)=>{authorized(r,s);return{record:r,result:copy(r.recoveries||[])}})}
  function lifecycleView(){
   return run('readonly',(r,s)=>{
    const hidden={owner:s.owner,session:s.session,mode:'empty'};
@@ -268,7 +284,7 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null}){
   for(const d of dependencies)requireCurrent(d);
   return commit({version:t.version,expected:[t,...dependencies.filter(d=>d.key!==k)].map(d=>[d.key,d.raw]),changes:[[k,JSON.stringify(v)]],date,lockPolicy});
  }
- const api=Object.freeze({bootstrap,refresh,resumeVerified,prepareVerified,syncView,settleSync,recordConflict,listConflicts,lifecycleView,beginLifecycle,releaseClean,clearDeleted,invalidate(){projection=null},get,capture,captureMany,current,requireCurrent,read,token:v=>versions.get(v),commit,writeDay,owner:()=>{const s=session();return ownerOK(s)?s.owner:null},sessionIdentity:()=>{const s=session();return ownerOK(s)?s.owner+':'+s.session:null},ready:()=>{try{ensure();return true}catch{return false}},snapshot:()=>copy(ensure().raw),version:()=>token(ensure()),close(){closed=true;projection=null;channel?.close();db?.close();db=null}});
+ const api=Object.freeze({bootstrap,refresh,resumeVerified,prepareVerified,syncView,settleSync,recordConflict,listConflicts,restoreConflictCopy,recoveryCopies,lifecycleView,beginLifecycle,releaseClean,clearDeleted,invalidate(){projection=null},get,capture,captureMany,current,requireCurrent,read,token:v=>versions.get(v),commit,writeDay,owner:()=>{const s=session();return ownerOK(s)?s.owner:null},sessionIdentity:()=>{const s=session();return ownerOK(s)?s.owner+':'+s.session:null},ready:()=>{try{ensure();return true}catch{return false}},snapshot:()=>copy(ensure().raw),version:()=>token(ensure()),close(){closed=true;projection=null;channel?.close();db?.close();db=null}});
  let readGeneration=0;
  const refreshVisible=()=>{if(closed||!ownerOK(session()))return;const generation=++readGeneration;refresh().then(()=>{if(generation===readGeneration)document.dispatchEvent(new CustomEvent('malix-transactional-updated'))}).catch(()=>{if(generation===readGeneration){projection=null;document.dispatchEvent(new CustomEvent('malix-transactional-updated'))}})};
  if(channel)channel.onmessage=refreshVisible;

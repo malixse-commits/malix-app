@@ -459,6 +459,11 @@
         conflict=null;return settled.status
       }catch(e){if(g===generation&&e.code==='deleted'){await store.clearDeleted({phase:'deleted',owner:proof.owner});invalidate()}else if(['authentication','session'].includes(e.code)&&g===generation)invalidate();throw e}finally{busy=false}
     }
+    async function restoreConflictCopy(id,choice,expected){
+      require(!busy&&active()&&store.ready(),'recovery-state');busy=true;const g=generation;
+      try{guard(g);const result=await store.restoreConflictCopy(id,choice,expected);guard(g);return result}
+      finally{busy=false}
+    }
     async function suspend(){
       // Explicit lock, e.g. external auth change: hide immediately and retain
       // prior account's local state, never silently delete unsynced data.
@@ -559,7 +564,7 @@
     // activation of any remaining legacy writer. The test boot owns this path.
     window.malixAccountDataReady=()=>!!active()&&store.ready();
     window.malixCommitFoodChanges=()=>{throw fail('unsupported-writer')};
-    window.malixTransactionalCloud=Object.freeze({signIn:transactionSignIn,restart,refreshSession,migrate,synchronize,signOut:transactionSignOut,suspend,erase,conflicts:()=>store.listConflicts(),identity:()=>active()?{owner:proof.owner,session:proof.session}:null,conflict:()=>active()&&conflict?.owner===proof.owner&&conflict.session===proof.session?structuredClone(conflict):null});
+    window.malixTransactionalCloud=Object.freeze({signIn:transactionSignIn,restart,refreshSession,migrate,synchronize,signOut:transactionSignOut,suspend,erase,conflicts:()=>store.listConflicts(),restoreConflictCopy,recoveryCopies:()=>store.recoveryCopies(),identity:()=>active()?{owner:proof.owner,session:proof.session}:null,conflict:()=>active()&&conflict?.owner===proof.owner&&conflict.session===proof.session?structuredClone(conflict):null});
   }
   if(window.MALIX_TRANSACTIONAL_TEST){startTransactionalIntegration(window.MALIX_TRANSACTIONAL_TEST);return;}
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();

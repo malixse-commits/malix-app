@@ -7,7 +7,7 @@ create table malix_4b6_private.transition (
  user_id uuid primary key references auth.users(id) on delete cascade,
  phase text not null check(phase in ('prepared','active','legacy','deleted')),
  attempt uuid, legacy_version timestamptz, legacy_base jsonb, candidate jsonb,
- activated_version timestamptz, legacy_session uuid
+ activated_version timestamptz, legacy_session uuid, legacy_after timestamptz
 );
 alter table malix_4b6_private.transition enable row level security;
 revoke all on malix_4b6_private.transition from public, anon, authenticated;
@@ -23,9 +23,31 @@ create table malix_4b6_private.checkpoints (
  seq bigint generated always as identity, manifest jsonb not null,
  bundle jsonb not null, primary key(user_id,seq)
 );
+-- Secret stays inside this disposable trusted database. Restarting a gateway
+-- process over the SAME database must not invalidate previously sealed data.
+create table malix_4b6_private.gateway_secret (
+ singleton boolean primary key check(singleton), signing_key text not null check(length(signing_key)=64)
+);
+insert into malix_4b6_private.gateway_secret values(true,replace(gen_random_uuid()::text,'-','')||replace(gen_random_uuid()::text,'-',''));
+alter table malix_4b6_private.gateway_secret enable row level security;
+revoke all on malix_4b6_private.gateway_secret from public, anon, authenticated;
 alter table malix_4b6_private.imports enable row level security;
 alter table malix_4b6_private.checkpoints enable row level security;
 revoke all on malix_4b6_private.imports,malix_4b6_private.checkpoints from public, anon, authenticated;
+-- Narrow boolean check only: the caller cannot read auth.sessions. A refreshed
+-- old JWT keeps its original session_id, so refreshing does not bypass this.
+-- The explicitly verified rollback session and genuinely later sessions are
+-- the only exceptions. The statement trigger acquires the account lock first.
+create function malix_4b6_private.legacy_session_allowed() returns boolean
+language sql stable security definer set search_path='' as $$
+ select exists (
+  select 1 from auth.sessions s join malix_4b6_private.transition t on t.user_id=s.user_id
+  where s.user_id=auth.uid() and s.id::text=auth.jwt()->>'session_id'
+   and (s.id=t.legacy_session or s.created_at>t.legacy_after)
+ );
+$$;
+revoke all on function malix_4b6_private.legacy_session_allowed() from public, anon, authenticated;
+grant execute on function malix_4b6_private.legacy_session_allowed() to authenticated;
 -- All legacy authenticated mutations take the same transaction lock before
 -- row locks. Gateway transactions acquire it first too. No client header trust.
 create function malix_4b6_private.legacy_fence() returns trigger
@@ -38,7 +60,7 @@ begin
  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(uid::text,41606));
  select phase,legacy_session into p,allowed_session from malix_4b6_private.transition where user_id=uid;
  if coalesce(p,'legacy') not in ('legacy','prepared') then raise exception '4b6 legacy fenced' using errcode='42501';end if;
- if allowed_session is not null and (auth.jwt()->>'session_id') is distinct from allowed_session::text then raise exception '4b6 rollback session fenced' using errcode='42501';end if;
+ if allowed_session is not null and not malix_4b6_private.legacy_session_allowed() then raise exception '4b6 rollback session fenced' using errcode='42501';end if;
  return null;
 end $$;
 revoke all on function malix_4b6_private.legacy_fence() from public, anon, authenticated;
@@ -69,6 +91,12 @@ begin
  if t.phase='deleted' then
   return jsonb_build_object('ok',action='erase','code','deleted');
  end if;
+ -- Preserve the same cutoff for gateway mutations, including a subsequent
+ -- migration. Status remains a read-only operation; inactive save retains
+ -- its existing stale response. The session row was verified above.
+ if t.legacy_session is not null and action<>'status' and not (action='save' and t.phase<>'active') and not exists(
+  select 1 from auth.sessions s where s.id=sid and s.user_id=uid and (s.id=t.legacy_session or s.created_at>t.legacy_after)
+ ) then return jsonb_build_object('ok',false,'code','rollback-session');end if;
  if action='prepare' then
   aid:=(c->>'attempt')::uuid;
   if t.phase='prepared' and t.attempt=aid then
@@ -111,8 +139,16 @@ begin
   else return jsonb_build_object('ok',false,'code','decision');end if;
   insert into malix_4b6_private.imports values(uid,t.attempt,c->>'digest',c->'envelope',out);
   return out;
+ elsif action='list-import-conflicts' then
+  return jsonb_build_object('ok',true,'entries',coalesce((select jsonb_agg(jsonb_build_object('attempt',i.attempt,'digest',i.digest,'envelope',i.envelope,'outcome',i.outcome) order by i.attempt,i.digest) from malix_4b6_private.imports i where i.user_id=uid and i.outcome->>'status'='conflict'),'[]'::jsonb));
  elsif action='checkpoint' then
   if t.phase is distinct from 'active' or newrow.updated_at is distinct from (c->>'expected')::timestamptz then return jsonb_build_object('ok',false,'code','stale');end if;
+  -- A delayed export for the same device epoch cannot become the newest
+  -- accepted backup by being submitted again after a later revision.
+  select * into cp from malix_4b6_private.checkpoints where user_id=uid
+   and manifest->'token'->>'epoch'=c->'manifest'->'token'->>'epoch' order by seq desc limit 1;
+  if found and (cp.manifest->'token'->>'revision')::bigint >= (c->'manifest'->'token'->>'revision')::bigint then
+   return jsonb_build_object('ok',false,'code','stale-checkpoint');end if;
   insert into malix_4b6_private.checkpoints(user_id,manifest,bundle) values(uid,c->'manifest',c->'bundle') returning seq into seqno;
   return jsonb_build_object('ok',true,'seq',seqno);
  elsif action='latest' then
@@ -127,7 +163,7 @@ begin
   if (c->>'rollback_session')::uuid is null or (c->>'rollback_session')::uuid=sid or not exists(select 1 from auth.sessions s where s.id=(c->>'rollback_session')::uuid and s.user_id=uid) then return jsonb_build_object('ok',false,'code','rollback-session');end if;
   update public.user_app_state set state=c->'verified_raw' where user_id=uid returning * into oldrow;
   delete from public.malix_4b5_state where user_id=uid;
-  update malix_4b6_private.transition set phase='legacy',candidate=null,legacy_base=null,legacy_version=null,activated_version=null,legacy_session=(c->>'rollback_session')::uuid where user_id=uid;
+  update malix_4b6_private.transition set phase='legacy',candidate=null,legacy_base=null,legacy_version=null,activated_version=null,legacy_session=(c->>'rollback_session')::uuid,legacy_after=pg_catalog.clock_timestamp() where user_id=uid;
   return jsonb_build_object('ok',true,'phase','legacy','state',oldrow.state,'version',oldrow.updated_at);
  elsif action='erase' then
   delete from public.malix_4b5_state where user_id=uid;
@@ -135,7 +171,7 @@ begin
   delete from malix_4b6_private.imports where user_id=uid;
   delete from malix_4b6_private.checkpoints where user_id=uid;
   insert into malix_4b6_private.transition(user_id,phase) values(uid,'deleted')
-   on conflict(user_id) do update set phase='deleted',attempt=null,legacy_version=null,legacy_base=null,candidate=null,activated_version=null,legacy_session=null;
+   on conflict(user_id) do update set phase='deleted',attempt=null,legacy_version=null,legacy_base=null,candidate=null,activated_version=null,legacy_session=null,legacy_after=null;
   return jsonb_build_object('ok',true,'phase','deleted');
  end if;
  return jsonb_build_object('ok',false,'code','unknown-action');

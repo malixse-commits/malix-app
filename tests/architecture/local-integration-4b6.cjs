@@ -165,6 +165,15 @@ async function run(){
  const conflict=await gw.importLegacy(aToken,await gw.issueImport(aToken,conflictSource,prep.attempt));assert.equal(conflict.status,'conflict');sameRaw((await row('malix_4b5_state',aId,aToken)).state,saved.state);
  const stored=gw.sql("select jsonb_build_object('count',count(*),'conflicts',count(*) filter(where outcome->>'status'='conflict')) from malix_4b6_private.imports where user_id='"+aId+"'::uuid");assert.deepEqual(stored,{count:2,conflicts:1});
  pass('authenticated late import: unknown base/foreign/tampered rejected, repeated merge idempotent, conflict archived');
+ const importCopies=await gw.importConflicts(aToken);assert.equal(importCopies.length,1);
+ const archive=importCopies[0];sameRaw(archive.local,conflictSource.raw);sameRaw(archive.base,conflictSource.base);sameRaw(archive.remote,saved.state);
+ assert.deepEqual(await gw.importConflicts(bToken),[]);
+ await fail(()=>gw.recoverImportConflict(bToken,archive.attempt,archive.digest,'local'),'archive-not-found');
+ await fail(()=>gw.recoverImportConflict(aToken,archive.attempt,'0'.repeat(64),'local'),'archive-not-found');
+ for(const choice of ['local','base','remote'])sameRaw((await gw.recoverImportConflict(aToken,archive.attempt,archive.digest,choice)).raw,archive[choice]);
+ sameRaw((await row('malix_4b5_state',aId,aToken)).state,saved.state);
+ pass('G4B6-03 exact owner-only archived import recovery copies without overwriting active state');
+
  // Real session refresh during an actual queued IndexedDB transaction. Keep
  // the session id fixed, and verify newly refreshed token against GoTrue.
  const qPage=await n.newPage();await qPage.goto(newOrigin);await qPage.evaluate(async({name,proof})=>{window.proof=proof;window.store=Malix4B4Synthetic.factory({name});await store.read(proof)}, {name:'malix-4b4-synthetic-4b6-a',proof:await p.evaluate(()=>proof)});
@@ -183,6 +192,14 @@ async function run(){
  const newest=await change(p,post.token,'latest-unsynced');
  const newestBackup=await p.evaluate(t=>store.exportBackup(proof,t),newest.token);
  const cp=await gw.checkpoint(aToken,newestBackup,saved.version);
+ // Recreate the gateway instance: neither its original in-memory key nor
+ // in-process state is shared. The private DB ledger is the authority.
+ const restartedGateway=gateway({api:api.origin,anon,db:process.env.DB_URL,merge});
+ assert.deepEqual(await restartedGateway.verifyBackup(aToken,cp,newestBackup),await gw.verifyBackup(aToken,cp,newestBackup));
+ assert.deepEqual(await restartedGateway.importConflicts(aToken),importCopies);
+ await fail(()=>restartedGateway.checkpoint(aToken,backup,saved.version),'stale-checkpoint');
+ pass('G4B6-02 persistent test ledger signature across gateway recreation and delayed old checkpoint rejected');
+
  await fail(()=>gw.verifyBackup(aToken,firstCp,backup),'stale-checkpoint');
  await fail(()=>gw.verifyBackup(bToken,cp,newestBackup),'foreign-backup');
  await fail(()=>gw.verifyBackup(aToken,cp,{...newestBackup,state:{...newestBackup.state,raw:{}}}),'backup-integrity');
@@ -208,6 +225,20 @@ async function run(){
  let synced=null;for(let i=0;i<60;i++){synced=await row('user_app_state',aId,await getA());if(eq(synced?.state,next))break;await sleep(250)}
  sameRaw(synced.state,next);assert.ok(JSON.parse(synced.state[TIME]).some(x=>x.id==='latest-unsynced'));assert.equal(await row('malix_4b5_state',aId,await getA()),null);
  pass('trusted latest checkpoint, actual legacy restart and normal cloud sync after atomic rollback');
+ // A new login after rollback has a new server-issued session. It must be
+ // writable without reopening the earlier session, even against fresh CAS.
+ const freshCtx=await context(),freshPage=await freshCtx.newPage();await oldLogin(freshPage,emails[0]);
+ sameRaw(await rawOld(freshPage),next);
+ const freshToken=await freshPage.evaluate(()=>{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(/^sb-.*-auth-token$/.test(k)){const x=JSON.parse(localStorage.getItem(k));if(x?.access_token)return x.access_token}}throw Error('missing fresh session')});
+ assert.notEqual(claims(freshToken).session_id,claims(legacyToken).session_id);
+ const later=add(next,'fresh-after-rollback');await freshPage.evaluate(({TIME,raw})=>localStorage.setItem(TIME,raw[TIME]),{TIME,raw:later});
+ let freshSynced=null;for(let i=0;i<60;i++){freshSynced=await row('user_app_state',aId,freshToken);if(eq(freshSynced?.state,later))break;await sleep(250)}
+ sameRaw(freshSynced.state,later);
+ assert.equal((await write('user_app_state',aId,aToken,original,freshSynced.updated_at)).status,403);
+ await fail(()=>gw.prepare(aToken,{owner:aId,marker:aId,journal:null,raw:later,base:later,version:freshSynced.updated_at}),'rollback-session');
+ sameRaw((await row('user_app_state',aId,freshToken)).state,later);
+ pass('G4B6-01 fresh real legacy login writes after rollback; pre-fence session and gateway reactivation denied');
+
  // An unsynced prototype logout must refuse. Real logout invalidates session.
  const oldProof=await p.evaluate(()=>proof);await expectReject(p,'logout',[oldProof,newest.token,{owner:oldProof.owner,version:saved.version,raw:saved.state}],'unsynced');
  const revoked=aToken;await p.evaluate(async()=>{const r=await client.auth.signOut({scope:'local'});if(r.error)throw r.error});
@@ -228,7 +259,7 @@ async function run(){
  // Explicit cleanup of every participating synthetic browser context. Close
  // older app pages first so timers cannot recreate data. Offline real devices
  // cannot be remotely wiped: tombstone denies their later upload.
- for(const c of [old,n,lateCtx,restoreCtx,delCtx]){await c.setOffline(false);for(const pg of c.pages())await pg.close();for(const o of [oldOrigin,newOrigin]){const pg=await c.newPage();await pg.goto(o+'/missing-test-page');await pg.evaluate(async()=>{localStorage.clear();sessionStorage.clear();if(indexedDB.databases){for(const x of await indexedDB.databases())if(x.name)await new Promise((res,rej)=>{const q=indexedDB.deleteDatabase(x.name);q.onsuccess=res;q.onerror=()=>rej(q.error);q.onblocked=()=>rej(Error('blocked delete'))})}});assert.equal(await pg.evaluate(()=>localStorage.length),0);assert.equal(await pg.evaluate(async()=>indexedDB.databases?(await indexedDB.databases()).length:0),0);await pg.close()}await c.close()}
+ for(const c of [old,n,lateCtx,restoreCtx,freshCtx,delCtx]){await c.setOffline(false);for(const pg of c.pages())await pg.close();for(const o of [oldOrigin,newOrigin]){const pg=await c.newPage();await pg.goto(o+'/missing-test-page');await pg.evaluate(async()=>{localStorage.clear();sessionStorage.clear();if(indexedDB.databases){for(const x of await indexedDB.databases())if(x.name)await new Promise((res,rej)=>{const q=indexedDB.deleteDatabase(x.name);q.onsuccess=res;q.onerror=()=>rej(q.error);q.onblocked=()=>rej(Error('blocked delete'))})}});assert.equal(await pg.evaluate(()=>localStorage.length),0);assert.equal(await pg.evaluate(async()=>indexedDB.databases?(await indexedDB.databases()).length:0),0);await pg.close()}await c.close()}
  sameRaw((await row('user_app_state',bId,await getB())).state,b2.state);
  pass('prepared migration loses to deletion tombstone; all local test contexts and server retained copies cleared; B unchanged');
  // Use an actually issued token past exp (not forged). Local auth lifetime is

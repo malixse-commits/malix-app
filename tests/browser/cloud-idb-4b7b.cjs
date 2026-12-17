@@ -117,11 +117,24 @@ async function run(){
  assert.deepEqual(await call(q,'conflicts'),archives);
  assert.equal(await call(q,'synchronize'),'conflict');assert.ok((await call(q,'conflicts')).some(x=>eq(x,savedConflict)));
  pass('durable exact conflict copies across reload, blocked destructive logout, new login and later external edit');
+ // G4B7-04: explicitly recover a historical copy without overwriting the
+ // later live data or the common sync base. Stale consent must fail.
+ const previous=await view(q),beforeRemote=await row('malix_4b5_state',aId,aToken);
+ await error(q,'restoreConflictCopy',[savedConflict.id,'local',{...previous.token,revision:previous.token.revision-1}],'stale');
+ await error(q,'restoreConflictCopy',['missing','local',previous.token],'archive-not-found');
+ const result=await call(q,'restoreConflictCopy',savedConflict.id,'local',previous.token);
+ const recovered=await call(q,'recoveryCopies');assert.equal(recovered.length,1);assert.equal(recovered[0].id,result.id);assert.equal(recovered[0].sourceId,savedConflict.id);assert.deepEqual(recovered[0].raw,savedConflict.local);
+ const afterRestore=await view(q);assert.deepEqual(afterRestore.raw,previous.raw);assert.deepEqual(afterRestore.base,previous.base);assert.equal(afterRestore.dirty,previous.dirty);
+ assert.deepEqual(await row('malix_4b5_state',aId,aToken),beforeRemote);
+ await q.reload();await q.waitForFunction(()=>window.malixTransactionalCloud);assert.equal(await call(q,'restart'),'active');assert.deepEqual(await call(q,'recoveryCopies'),recovered);
+ assert.ok((await call(q,'conflicts')).some(x=>eq(x,savedConflict)));
+ pass('G4B7-04 exact durable recovery copy, stale selection denied, active and cloud snapshots untouched');
+
  // Separate account cannot adopt the first account's active dirty record.
  await call(q,'suspend');await error(q,'signIn',[emails[1],password],'foreign-local-state').catch(async()=>{ // B is still legacy, so its auth can succeed but no A data can be displayed.
   assert.equal((await identity(q))?.owner,bId);assert.equal(await q.evaluate(()=>malixActiveStorage.ready()),false)
  });
- assert.equal(await q.evaluate(()=>malixActiveStorage.ready()),false);await c2.close();
+ assert.equal(await q.evaluate(()=>malixActiveStorage.ready()),false);assert.equal((await getCode(q,'recoveryCopies')).ok,false);await c2.close();
  // Pending UI write under real authenticated session is cancelled by an actual
  // SDK signOut before transaction start. A data remains in IDB for re-login.
  await holdDB(p);await fill(p,'queued-before-session-change');
