@@ -114,9 +114,14 @@ async function run(){
  await new Promise((resolve,reject)=>server.listen(0,'127.0.0.1',resolve).once('error',reject));
  origin='http://127.0.0.1:'+server.address().port;
  const ids=[await create(emails[0]),await create(emails[1])],access=[await token(emails[0]),await token(emails[1])];
- const d='2026-12-10',task='Kök::Plocka undan';
+ // Keep the original weekly 'wait' assertion meaningful on every run.
+ // December 10 became due on December 17; it is not a permanent recent date.
+ const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Stockholm',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+ const prior=n=>new Date(Date.parse(today+'T12:00:00Z')-n*86400000).toISOString().slice(0,10);
+ const d=prior(1),task='Kök::Plocka undan';
+ console.log('2L5 weekly fixture '+JSON.stringify({today,completed:d,elapsedCalendarDays:1}));
  const fixture={rooms:{Kök:{tasks:['Plocka undan','Torka bord'],priority:['Plocka undan']}},schedule:{0:'Kök',1:'Kök',2:'Kök',3:'Kök',4:'Kök',5:'Kök',6:'Kök'},done:{[d]:{[task]:true}},taskSettings:{[JSON.stringify(['Kök','Plocka undan'])]:{interval:{kind:'weekly'}}},activityLog:{[d]:[{text:'Ta bort denna testpost'},{text:'Behåll denna testpost',unknown:8}]},reflections:{[d]:{note:'Tidigare reflektion',unknown:7}},unknown:{keep:true}};
- for(let i=1;i<=20;i++)fixture.done['2026-10-'+String(i).padStart(2,'0')]={[task]:true};
+ for(let i=1;i<=20;i++)fixture.done[prior(30+i)]={[task]:true};
  for(let i=0;i<2;i++)assert.ok((await req('/rest/v1/user_app_state',{token:access[i],method:'POST',body:{user_id:ids[i],state:{[cleaning]:JSON.stringify(fixture)}}})).ok);
  browser=await chromium.launch();
  const a=await context({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:2}),b=await context(),p=await a.newPage(),q=await b.newPage();

@@ -123,7 +123,10 @@ async function run(){
  await error(q,'restoreConflictCopy',[savedConflict.id,'local',{...previous.token,revision:previous.token.revision-1}],'stale');
  await error(q,'restoreConflictCopy',['missing','local',previous.token],'archive-not-found');
  const result=await call(q,'restoreConflictCopy',savedConflict.id,'local',previous.token);
- const recovered=await call(q,'recoveryCopies');assert.equal(recovered.length,1);assert.equal(recovered[0].id,result.id);assert.equal(recovered[0].sourceId,savedConflict.id);assert.deepEqual(recovered[0].raw,savedConflict.local);
+ const firstRecovered=await call(q,'recoveryCopies');assert.equal(firstRecovered.length,1);assert.equal(firstRecovered[0].id,result.id);assert.equal(firstRecovered[0].sourceId,savedConflict.id);assert.deepEqual(firstRecovered[0].raw,savedConflict.local);
+ for(const choice of ['base','remote'])await call(q,'restoreConflictCopy',savedConflict.id,choice,(await view(q)).token);
+ const recovered=await call(q,'recoveryCopies');assert.equal(recovered.length,3);
+ for(const choice of ['base','remote','local'])assert.deepEqual(recovered.find(x=>x.choice===choice).raw,savedConflict[choice]);
  const afterRestore=await view(q);assert.deepEqual(afterRestore.raw,previous.raw);assert.deepEqual(afterRestore.base,previous.base);assert.equal(afterRestore.dirty,previous.dirty);
  assert.deepEqual(await row('malix_4b5_state',aId,aToken),beforeRemote);
  await q.reload();await q.waitForFunction(()=>window.malixTransactionalCloud);assert.equal(await call(q,'restart'),'active');assert.deepEqual(await call(q,'recoveryCopies'),recovered);

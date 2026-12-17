@@ -87,15 +87,22 @@ function gateway({api,anon,db,merge}){
   const res=checked(command(id,{action:'checkpoint',expected:remote.version,manifest,bundle}));return {seq:res.seq,manifest};
  }
  async function latest(token){const id=await identity(token),r=checked(command(id,{action:'latest'})),m=unseal(r.manifest);must(m.owner===id.uid&&m.digest===r.bundle.digest,'foreign-backup');return r}
- async function verifyBackup(token,checkpoint,bundle){
+ async function verifyBackup(token,checkpoint,bundle,source){
   const id=await identity(token),m=unseal(checkpoint.manifest);must(m.owner===id.uid,'foreign-backup');
   const trusted=await latest(token);must(trusted.seq===checkpoint.seq&&eq(trusted.manifest,checkpoint.manifest),'stale-checkpoint');
   const {digest,...payload}=bundle;must(hash(payload)===digest&&digest===m.digest&&eq(bundle,trusted.bundle),'backup-integrity');
+  const remote=await current(id,'malix_4b5_state');
+  must(remote&&Date.parse(remote.version)===Date.parse(m.expected)&&eq(remote.state,bundle.state.base.raw),'stale-checkpoint');
+  // Source evidence must be freshly read from the participating device by
+  // the trusted test orchestrator. This does not attest disconnected devices.
+  if(source!==undefined)must(eq(source?.token,m.token)&&eq(source?.raw,bundle.state.raw),'source-advanced');
   return {token:m.token,digest};
  }
- async function rollback(token,checkpoint,bundle,readback,legacyToken){
+ async function rollback(token,checkpoint,bundle,readback,legacyToken,readSource){
   const id=await identity(token),legacy=await identity(legacyToken);must(legacy.uid===id.uid&&legacy.sid!==id.sid,'rollback-session');await verifyBackup(token,checkpoint,bundle);const m=unseal(checkpoint.manifest);
   must(eq(readback,bundle.state.raw),'rollback-readback');
+  must(typeof readSource==='function','source-required');
+  const source=await readSource();must(eq(source?.token,m.token)&&eq(source?.raw,bundle.state.raw),'source-advanced');
   return checked(command(id,{action:'rollback',seq:checkpoint.seq,manifest:checkpoint.manifest,expected:m.expected,verified_raw:readback,rollback_session:legacy.sid}));
  }
  async function erase(token){return checked(command(await identity(token),{action:'erase'}))}

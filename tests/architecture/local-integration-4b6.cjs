@@ -171,8 +171,13 @@ async function run(){
  await fail(()=>gw.recoverImportConflict(bToken,archive.attempt,archive.digest,'local'),'archive-not-found');
  await fail(()=>gw.recoverImportConflict(aToken,archive.attempt,'0'.repeat(64),'local'),'archive-not-found');
  for(const choice of ['local','base','remote'])sameRaw((await gw.recoverImportConflict(aToken,archive.attempt,archive.digest,choice)).raw,archive[choice]);
+ const importRecoveryCtx=await context(),importRecoveryPage=await importRecoveryCtx.newPage();
+ const importRecovery=await gw.recoverImportConflict(aToken,archive.attempt,archive.digest,'local');
+ const recoveredImport=await setupNew(importRecoveryPage,emails[0],aId,importRecovery.raw,'malix-4b4-synthetic-import-recovery');
+ sameRaw(recoveredImport.raw,archive.local);sameRaw((await localRead(importRecoveryPage)).raw,archive.local);
  sameRaw((await row('malix_4b5_state',aId,aToken)).state,saved.state);
- pass('G4B6-03 exact owner-only archived import recovery copies without overwriting active state');
+ await importRecoveryCtx.close();
+ pass('G4B6-03 exact owner-only archived import restored in separate IDB without overwriting active state');
 
  // Real session refresh during an actual queued IndexedDB transaction. Keep
  // the session id fixed, and verify newly refreshed token against GoTrue.
@@ -189,14 +194,18 @@ async function run(){
  const post=await change(p,current.token,'unsynced-before-rollback');
  const backup=await p.evaluate(t=>store.exportBackup(proof,t),post.token);
  const firstCp=await gw.checkpoint(aToken,backup,saved.version);
- const newest=await change(p,post.token,'latest-unsynced');
- const newestBackup=await p.evaluate(t=>store.exportBackup(proof,t),newest.token);
- const cp=await gw.checkpoint(aToken,newestBackup,saved.version);
+ let newest=await change(p,post.token,'latest-unsynced');
+ let newestBackup=await p.evaluate(t=>store.exportBackup(proof,t),newest.token);
+ let cp=await gw.checkpoint(aToken,newestBackup,saved.version);
  // Recreate the gateway instance: neither its original in-memory key nor
  // in-process state is shared. The private DB ledger is the authority.
  const restartedGateway=gateway({api:api.origin,anon,db:process.env.DB_URL,merge});
  assert.deepEqual(await restartedGateway.verifyBackup(aToken,cp,newestBackup),await gw.verifyBackup(aToken,cp,newestBackup));
  assert.deepEqual(await restartedGateway.importConflicts(aToken),importCopies);
+ const helper=spawnSync(process.execPath,['-e',`const fs=require('node:fs');const {gateway}=require(process.argv[1]);const input=JSON.parse(fs.readFileSync(0,'utf8'));const gw=gateway({api:new URL(process.env.API_URL).origin,anon:process.env.ANON_KEY||process.env.PUBLISHABLE_KEY,db:process.env.DB_URL,merge:null});gw.verifyBackup(input.token,input.cp,input.bundle).then(v=>process.stdout.write(JSON.stringify(v))).catch(()=>{process.exitCode=1})`,path.join(__dirname,'transition-gateway-4b6.cjs')],{input:JSON.stringify({token:aToken,cp,bundle:newestBackup}),encoding:'utf8'});
+ assert.equal(helper.status,0,'separate gateway process failed trusted verification');
+ assert.deepEqual(JSON.parse(helper.stdout),await gw.verifyBackup(aToken,cp,newestBackup));
+
  await fail(()=>restartedGateway.checkpoint(aToken,backup,saved.version),'stale-checkpoint');
  pass('G4B6-02 persistent test ledger signature across gateway recreation and delayed old checkpoint rejected');
 
@@ -204,6 +213,15 @@ async function run(){
  await fail(()=>gw.verifyBackup(bToken,cp,newestBackup),'foreign-backup');
  await fail(()=>gw.verifyBackup(aToken,cp,{...newestBackup,state:{...newestBackup.state,raw:{}}}),'backup-integrity');
  await fail(()=>gw.verifyBackup(aToken,{...cp,manifest:{...cp.manifest,digest:'0'.repeat(64)}},newestBackup),'signature');
+ // A later unsynced local write makes even the latest server checkpoint
+ // unsuitable for rollback of this participating source device.
+ newest=await change(p,newest.token,'after-checkpoint-unsynced');
+ const advancedSource=await localRead(p);
+ await fail(()=>gw.verifyBackup(aToken,cp,newestBackup,advancedSource),'source-advanced');
+ newestBackup=await p.evaluate(t=>store.exportBackup(proof,t),newest.token);
+ cp=await gw.checkpoint(aToken,newestBackup,saved.version);
+ assert.deepEqual(await gw.verifyBackup(aToken,cp,newestBackup,await localRead(p)),await gw.verifyBackup(aToken,cp,newestBackup));
+ pass('G4B6-02 later unsynced participating-device revision requires a new trusted checkpoint');
  const expected=await gw.verifyBackup(aToken,cp,newestBackup);
  const restoreCtx=await context(),restorePage=await restoreCtx.newPage();await restorePage.goto(newOrigin);
  const restored=await restorePage.evaluate(async({backup,expected})=>{const s={owner:backup.state.owner,session:'rollback-test',verified:true};const st=Malix4B4Synthetic.factory({name:'malix-4b4-synthetic-rollback-4b6'});return (await st.restore(s,backup,expected)).raw},{backup:newestBackup,expected});
@@ -213,8 +231,8 @@ async function run(){
  const preRollback=await restoreCtx.newPage();await oldLogin(preRollback,emails[0]);
  const legacyToken=await preRollback.evaluate(()=>{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(/^sb-.*-auth-token$/.test(k)){const x=JSON.parse(localStorage.getItem(k));if(x?.access_token)return x.access_token}}throw Error('missing actual legacy session')});
  assert.equal((await gw.identity(legacyToken)).uid,aId);await preRollback.close();
- await fail(()=>gw.rollback(aToken,cp,newestBackup,restored,bToken),'rollback-session');
- const roll=await gw.rollback(aToken,cp,newestBackup,restored,legacyToken);assert.equal(roll.phase,'legacy');
+ await fail(()=>gw.rollback(aToken,cp,newestBackup,restored,bToken,()=>localRead(p)),'rollback-session');
+ const roll=await gw.rollback(aToken,cp,newestBackup,restored,legacyToken,()=>localRead(p));assert.equal(roll.phase,'legacy');
  assert.equal(await row('malix_4b5_state',aId,aToken),null);
  await fail(()=>gw.save(aToken,saved.version,newest.raw),'stale');
  const staleOld=await write('user_app_state',aId,aToken,original,roll.version);assert.equal(staleOld.status,403);
