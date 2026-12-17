@@ -7,20 +7,21 @@ const storage=()=>window.malixActiveStorage||window.malixFoodStorage;
 const ready=(write=false)=>window.malixAccountDataReady?.(write)===true;
 const identity=()=>window.malixActiveStorage?.sessionIdentity()??null;
 window.malixRecipeFavorites=()=>ready()?storage().read(KEY):[];
-window.malixToggleRecipeFavorite=async(id,token)=>{
+window.malixToggleRecipeFavorite=(id,token)=>{
  const store=storage(),key=String(id),session=identity();
  store.requireCurrent(token);
- let selected;
+ const notify=()=>document.dispatchEvent(new CustomEvent('malix-recipe-favorites-changed'));
  if(window.malixActiveStorage){
-  selected=await store.toggleRecipeFavorite(key,token);
-  if(!ready()||identity()!==session)return selected;
- }else{
-  const list=window.malixRecipeFavorites(),existing=list.some(x=>String(x.recipeId)===key);
-  const next=existing?list.filter(x=>String(x.recipeId)!==key):[...list,{recipeId:key,createdAt:new Date().toISOString()}];
-  store.write(KEY,next,token);selected=!existing;
+  return store.toggleRecipeFavorite(key,token).then(selected=>{
+   if(ready()&&identity()===session)notify();
+   return selected;
+  });
  }
- document.dispatchEvent(new CustomEvent('malix-recipe-favorites-changed'));
- return selected;
+ // Existing callers rely on synchronous return and synchronous rejection
+ // in the legacy app. The shared UI awaits either kind of return value.
+ const list=window.malixRecipeFavorites(),existing=list.some(x=>String(x.recipeId)===key);
+ const next=existing?list.filter(x=>String(x.recipeId)!==key):[...list,{recipeId:key,createdAt:new Date().toISOString()}];
+ store.write(KEY,next,token);notify();return !existing;
 };
 window.malixBindRecipeFavorite=(button,status,id)=>{
  let token,session,busy=false;

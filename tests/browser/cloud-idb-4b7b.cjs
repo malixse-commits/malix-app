@@ -376,14 +376,19 @@ async function runFoodFavorites(){
  const button=async page=>{await page.evaluate(()=>{const el=document.createElement('button'),status=document.createElement('p');el.id='favorite-under-test';status.id='favorite-status';document.body.append(el,status);malixBindRecipeFavorite(el,status,'new-recipe')});return page.locator('#favorite-under-test')};
  const favorite=await button(p);
  const before=await view(p),stale=await p.evaluate(k=>malixActiveStorage.capture(k),key);
- await c.setOffline(true);await favorite.click();await expect(favorite).toHaveAttribute('aria-pressed','true');
+ await c.setOffline(true);
+ // Hold an actual IDB write transaction. The existing button must stay
+ // unconfirmed until the queued favorite command commits.
+ await holdDB(p);await favorite.click();await expect(favorite).toBeDisabled();
+ await expect(favorite).toHaveAttribute('aria-pressed','false');
+ await releaseDB(p);await expect(favorite).toHaveAttribute('aria-pressed','true');
  const after=await durable(p),items=JSON.parse(after.raw[key]);
  assert.deepEqual(items[0],legacy[0]);assert.equal(items[1].recipeId,'new-recipe');assert.equal(after.dirty,true);
  assert.deepEqual(Object.fromEntries(Object.entries(after.raw).filter(([k])=>k!==key)),Object.fromEntries(Object.entries(before.raw).filter(([k])=>k!==key)));
  assert.equal(await p.evaluate(k=>localStorage.getItem(k),key),null);
  assert.equal(await p.evaluate(async t=>{try{await malixToggleRecipeFavorite('wrong',t);return 'incorrect-success'}catch(e){return e.code}},stale),'stale');
  assert.deepEqual((await durable(p)).raw,after.raw);
- console.log('4B7C PASS favorites actual shared button, offline commit, exact old fields, stale token rejection, no legacy copy');
+ console.log('4B7C PASS favorites actual shared button, delayed IDB receipt, offline commit, exact old fields, stale token rejection, no legacy copy');
  await c.setOffline(false);assert.equal(await call(p,'synchronize'),'synced');
  assert.deepEqual(JSON.parse((await row('malix_4b5_state',a.id,a.token)).state[key]),items);
  await p.reload();await p.waitForFunction(()=>window.malixTransactionalCloud);assert.equal(await call(p,'restart'),'active');
