@@ -466,7 +466,23 @@
     }
     async function finishLogout(g){
       guard(g);await store.releaseClean();guard(g);
-      const r=await sdk.auth.signOut({scope:'local'});if(r.error)throw fail('logout-failed');
+      // Keep the existing SDK session until the server has acknowledged
+      // revocation of this exact session. SDK signOut may remove its local
+      // credential before a network receipt; a reload would then be unable
+      // to resume the durable logout intent. Do not copy tokens to IDB.
+      const token=access,owner=proof.owner,sid=proof.session;
+      const response=await fetch(new URL('/auth/v1/logout?scope=local',config.url),{
+        method:'POST',headers:{apikey:config.anonKey,Authorization:'Bearer '+token},cache:'no-store',redirect:'error'
+      });
+      guard(g);require(response.ok,'logout-failed');
+      // Only after the server receipt may the SDK clear its local session.
+      // Never use a delayed receipt to sign out a newly authenticated account.
+      const current=await sdk.auth.getSession();guard(g);
+      require(!current.error,'logout-failed');
+      if(current.data.session){
+        const c=claims(current.data.session);require(c.sub===owner&&c.session_id===sid,'account-or-session');
+        const r=await sdk.auth.signOut({scope:'local'});if(r.error)throw fail('logout-failed');
+      }
       invalidate();return 'signed-out'
     }
     async function transactionSignOut(){
@@ -499,6 +515,12 @@
         if(proof&&proof.owner===c.sub&&proof.session===c.session_id){
           const status=await verify(session,g);guard(g);
           if(status.phase==='deleted'){await store.clearDeleted({phase:'deleted',owner:proof.owner});invalidate();return}
+          // Retry a pending logout after a transient network failure, even
+          // when the page was not reloaded. Do not reopen an empty record.
+          if(!store.ready()){
+            const intent=await store.lifecycleView();guard(g);
+            if(intent?.kind==='logout'){await finishLogout(g);return}
+          }
           notify()
         }else if(!proof){await openVerified(session,g)}
         scheduleSync()

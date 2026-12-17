@@ -312,13 +312,19 @@ async function runLifecycle(){
     assert.ok(pending);for(let i=0;i<100&&!heldRoute;i++)await sleep(50);assert.ok(heldRoute);
     const marker=await durable(p);assert.equal(marker.mode,'empty');assert.equal(marker.lifecycle.kind,'logout');assert.deepEqual(marker.raw,{});
     assert.equal((await gw.status(victim)).phase,'active');
-    console.log('LOGOUT TRACE before reload '+JSON.stringify({record:describe(marker),sessionPresent:!!(await accessToken(p))}));
+    const retained=await accessToken(p);
+    assert.ok(retained,'SDK credential must remain available until server receipt');
+    const sidOf=jwt=>JSON.parse(Buffer.from(jwt.split('.')[1],'base64url')).session_id;
+    assert.equal(sidOf(retained),sidOf(victim));
+    console.log('LOGOUT TRACE before reload '+JSON.stringify({record:describe(marker),sessionPresent:!!retained}));
     await p.reload();unlock();await pending.catch(()=>null);
     console.log('LOGOUT TRACE after reload '+JSON.stringify({record:describe(await durable(p)),sessionPresent:!!(await accessToken(p)),requests:logoutRequests}));
     const deadline=Date.now()+30000;let revoked=false;
     do{try{await gw.status(victim)}catch(e){if(['session','authentication'].includes(e.code)){revoked=true;break}throw e}await sleep(100)}while(Date.now()<deadline);
     console.log('LOGOUT TRACE final '+JSON.stringify({revoked,record:describe(await durable(p)),sessionPresent:!!(await accessToken(p)),requests:logoutRequests,identity:!!(await identity(p))}));
-    assert.equal(revoked,true);await p.waitForFunction(()=>malixTransactionalCloud.identity()===null);
+    assert.equal(revoked,true);assert.ok(logoutRequests>=2,'reload must resume the original logout');
+    await p.waitForFunction(()=>malixTransactionalCloud.identity()===null);
+    await p.waitForFunction(()=>!Array.from({length:sessionStorage.length},(_,i)=>sessionStorage.key(i)).some(k=>/^sb-.*-auth-token$/.test(k)));
     const local=await durable(p);assert.equal(local.mode,'empty');assert.deepEqual(local.raw,{});assert.equal(await p.evaluate(()=>malixActiveStorage.ready()),false);
     assert.ok(await row('malix_4b5_state',f.id,f.token))
    })
