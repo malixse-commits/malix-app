@@ -518,7 +518,7 @@ async function runFoodMeals(){
  cookAnswers();
  await p.evaluate(()=>{const original=IDBObjectStore.prototype.put;IDBObjectStore.prototype.put=function(...args){const result=original.apply(this,args);if(this.name==='records'&&args[1]==='active'){IDBObjectStore.prototype.put=original;this.transaction.abort()}return result}});
  await cookButton.click();await expect(cookStatus).toContainText('Uppgifterna kunde inte sparas');assert.deepEqual((await durable(p)).raw,beforeCook);await expect(panel.locator('#recipeKitchenServings')).toHaveValue('3');
- cookAnswers();await cookButton.click();await expect(cookStatus).toContainText('Lagat ✓');
+ cookAnswers();await cookButton.evaluate(b=>{b.click();b.click()});await expect(cookStatus).toContainText('Lagat ✓');
  let cookedRaw=(await durable(p)).raw;let cooked=JSON.parse(cookedRaw[ck]),foodRows=JSON.parse(cookedRaw[mk]),stockRows=JSON.parse(cookedRaw[kk]).stock;
  assert.equal(cooked.length,1);assert.equal(cooked[0].leftoverPortions,2);assert.equal(foodRows[0].operationId,cooked[0].operationId);assert.equal(await p.evaluate(v=>malixParseStrictKitchenAmount(v).base,stockRows.find(x=>x.item==='Syntetisk potatis').amount),1500);
  const rest=stockRows.find(x=>x.cookedOperationId===cooked[0].operationId);assert.equal(rest.amount,'2 portion');
@@ -529,6 +529,13 @@ async function runFoodMeals(){
  await p.locator('[data-kitchen-stock-id="'+rest.id+'"]').click();await p.locator('#mealForm button[type=submit]').click();await expect(p.locator('#mealSaved')).toContainText('Måltiden är sparad');
  let afterMeal=(await durable(p)).raw;stockRows=JSON.parse(afterMeal[kk]).stock;assert.equal(stockRows.find(x=>x.id===rest.id).amount,'1 portion');assert.equal(await p.evaluate(v=>malixParseStrictKitchenAmount(v).base,stockRows.find(x=>x.item==='Syntetisk potatis').amount),1500);assert.equal(afterMeal[ck],cookedRaw[ck]);
  console.log('4B7C3 PASS actual PLUS meal consumes one leftover portion without repeating raw ingredient debit');
+ // Existing historical edit/delete must never replay or refund the earlier debit.
+ await p.locator('#mealHistory [data-meal-edit="0"]').click();await p.locator('#mealNotes').evaluate(x=>x.open=true);await p.locator('#mealForm select[name=taste]').selectOption('😋 Väldigt gott');
+ await p.locator('#mealForm button[type=submit]').click();await expect(p.locator('#mealSaved')).toContainText('är uppdaterad');
+ assert.equal((await durable(p)).raw[kk],afterMeal[kk]);assert.equal((await durable(p)).raw[ck],afterMeal[ck]);
+ await p.locator('#mealHistory [data-meal-delete="0"]').click();await p.waitForFunction(()=>!document.querySelector('#mealForm').inert);
+ assert.equal((await durable(p)).raw[kk],afterMeal[kk]);assert.equal((await durable(p)).raw[ck],afterMeal[ck]);
+ console.log('4B7C3 PASS actual historical linked meal edit and delete never replay or refund a stock debit');
  // A verified, unexpired PLUS session may write locally when explicitly offline.
  await p.evaluate(()=>malixRenderSmartKitchen('stock'));await p.locator('[data-plus-stock-form-toggle]').click();await form.locator('[name=item]').fill('Syntetisk offlinevara');await form.locator('[name=kind]').selectOption('raw');await form.locator('[name=amount]').fill('1 kg');
  await c.setOffline(true);await form.locator('button').click();await expect(statusBox).toContainText('Varan är sparad');
@@ -536,6 +543,20 @@ async function runFoodMeals(){
  await c.setOffline(false);assert.equal(await call(p,'synchronize'),'synced');assert.equal((await row('malix_4b5_state',b.id,b.token)).state[kk],(await durable(p)).raw[kk]);
  await p.reload();await p.waitForFunction(()=>window.malixTransactionalCloud);assert.equal(await call(p,'restart'),'active');assert.ok(JSON.parse((await durable(p)).raw[kk]).stock.some(x=>x.item==='Syntetisk offlinevara'));
  console.log('4B7C3 PASS actual offline stock form, reconnect, cloud persistence and verified reload');
+ // Same-origin popup inherits the synthetic sessionStorage of its opener,
+ // uses the same durable IDB, and must not overwrite a newer stock revision.
+ const popupEvent=p.waitForEvent('popup');await p.evaluate(()=>{window.open(location.href,'_blank')});
+ const tab=await popupEvent;await tab.waitForFunction(()=>window.malixTransactionalCloud);
+ assert.equal(await call(tab,'restart'),'active');
+ const formTab=tab.locator('#plusStockForm');
+ await tab.locator('[data-plus-stock-form-toggle]').click();await formTab.locator('[name=item]').fill('Gammalt flikutkast');await formTab.locator('[name=kind]').selectOption('raw');await formTab.locator('[name=amount]').fill('1 kg');
+ await p.evaluate(()=>malixRenderSmartKitchen('stock'));await p.locator('[data-plus-stock-form-toggle]').click();await form.locator('[name=item]').fill('Nyare flik');await form.locator('[name=kind]').selectOption('raw');await form.locator('[name=amount]').fill('1 kg');
+ await form.locator('button').click();await expect(statusBox).toContainText('Varan är sparad');
+ await formTab.locator('button').click();await expect(tab.locator('#plusKitchenStatus')).toContainText('Uppgifterna har ändrats');
+ await expect(formTab.locator('[name=item]')).toHaveValue('Gammalt flikutkast');
+ assert.ok(!JSON.parse((await durable(p)).raw[kk]).stock.some(x=>x.item==='Gammalt flikutkast'));
+ await tab.close();assert.equal(await call(p,'synchronize'),'synced');
+ console.log('4B7C3 PASS actual stale same-origin tab kitchen form retains its draft without overriding newer data');
  // Independent device contexts preserve entire conflicting kitchen versions.
  const dc=await context(),dp=await open(dc);
  assert.equal(await call(dp,'signIn',b.email,password),'active');
@@ -555,7 +576,14 @@ async function runFoodMeals(){
  assert.ok(JSON.parse((await row('malix_4b5_state',b.id,b.token)).state[kk]).stock.some(x=>x.item==='Enhet A'));
  await dc.close();
  console.log('4B7C3 PASS two actual independent device kitchen forms diverge offline and conflict preserves both entire versions');
+ await c.setOffline(true);await fillKitchen(p,'Osynkad före indragning');
+ const offlineAccepted=(await durable(p)).raw;
  const revoked=await req('/rest/v1/user_plus_entitlements?user_id=eq.'+b.id,{key:admin,method:'DELETE'});assert.ok(revoked.ok);
+ await c.setOffline(false);
+ await call(p,'refreshKitchenPlan');assert.equal(await p.evaluate(()=>malixHasKitchenAccess()),false);
+ assert.deepEqual((await durable(p)).raw,offlineAccepted);
+ assert.equal(await call(p,'synchronize'),'synced');
+ assert.equal((await row('malix_4b5_state',b.id,b.token)).state[kk],offlineAccepted[kk]);
  const beforeRevoke=(await durable(p)).raw;
  const blocked=await p.evaluate(async k=>{const a=malixActiveStorage.read(k),t=malixActiveStorage.token(a);a.stock.push({id:'denied',item:'Denied',amount:'1 st',place:'Kyl'});try{await malixActiveStorage.saveManualKitchen(a,t);return 'incorrect-success'}catch(e){return e.code}},kk);
  assert.equal(blocked,'food-entitlement');assert.deepEqual((await durable(p)).raw,beforeRevoke);assert.equal(await p.evaluate(()=>malixHasKitchenAccess()),false);

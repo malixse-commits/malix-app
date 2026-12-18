@@ -304,8 +304,9 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null,refreshFo
   check(t?.key===k&&t.owner===r.owner&&sameToken(t.version,token(r))&&t.raw===value(r.raw,k),'stale');
   check(!locked(r.raw,d,'day'),'day-locked','Dagen är låst. Inga uppgifter ändrades.');
  }
- function mutateMeal(operation,expected){
+ async function mutateMeal(operation,expected){
   const op=copy(operation),t=copy(expected);check(obj(op)&&['add','edit','delete'].includes(op.action)&&dateOK(op.date),'invalid-operation');
+  const verified=op.action==='add'&&typeof refreshFoodPlan==='function'?await refreshFoodPlan():null;
   return run('readwrite',(r,s)=>{
    authorized(r,s);foodExpected(r,t,MEALS,op.date);
    const rows=parse(r.raw,MEALS,[]);
@@ -317,7 +318,7 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null,refreshFo
     if(op.action==='add'){
      // No creation in PLUS or unverified entitlement: that flow may change
      // stock and shopping even for manually entered food.
-     check(s.foodPlan==='free'&&session()?.foodPlan==='free','food-dependency','Måltidens lagerkoppling är inte integrerad. Inget har sparats.');
+     check(s.foodPlan==='free'&&session()?.foodPlan==='free'&&(!verified||verified.foodPlan==='free'&&verified.owner===r.owner&&verified.session===r.session),'food-dependency','Måltidens lagerkoppling är inte integrerad. Inget har sparats.');
      check(op.items.every(x=>x.source!=='smart-kitchen-stock'&&!own(x,'stockId')&&!own(x,'stockAmountAtSelection')),'food-dependency');
      const date=new Date(op.date+'T12:00:00').toISOString();
      rows.unshift({...op.values,items:op.items,date,stockEffects:[]});
@@ -381,6 +382,7 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null,refreshFo
    const meals=parse(r.raw,MEALS,[]),isCook=op.kind==='cook',effects=op.effects;
    check(Array.isArray(effects)&&effects.every(obj)&&!meals.some(x=>x.operationId===op.id),'duplicate-operation');
    let stock,cooked,record;
+   if(!isCook)check(Array.isArray(op.items)&&op.items.every(obj)&&op.items.filter(x=>x.source==='smart-kitchen-stock').every(x=>typeof x.stockAmountAtSelection==='string'&&x.stockAmountAtSelection&&typeof x.stockId==='string'&&x.stockId),'invalid-meal');
    if(plus){
     foodExpected(r,t.kitchen,KITCHEN,op.date);
     const original=parse(r.raw,KITCHEN,{stock:[],shopping:[]});
@@ -411,7 +413,7 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null,refreshFo
    meals.unshift(record);
    const raw={...r.raw,[MEALS]:JSON.stringify(meals)};
    if(cooked)raw[COOKED]=JSON.stringify(cooked);
-   if(stock)raw[KITCHEN]=JSON.stringify(stock);
+   if(stock){const before=parse(r.raw,KITCHEN,{stock:[],shopping:[]});before.stock??=[];before.shopping??=[];if(!effectsEqual(stock,before))raw[KITCHEN]=JSON.stringify(stock)}
    const next={...r,revision:r.revision+1,dirty:true,raw};
    return {record:next,result:token(next),write:true};
   });
