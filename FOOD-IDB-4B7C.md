@@ -59,3 +59,14 @@ Testmiljön laddar befintlig HTML från index, de faktiska tre matmodulerna,
 Min dag, molnmodulen och IndexedDB-adaptern. Den särskilda måltidssviten
 använder endast lokal Supabase och syntetiska konton, även ett PLUS-konto.
 Äldre matregression och de riktade integrationsfallen redovisas separat.
+
+## 4B.7c.3 – påbörjad kandidat, ej komplett
+Bas 3052de597af73e48767da3fa1102d852e348e796.
+Det befintliga förrådsformuläret och PLUS-listans manuella köp/justeringar
+har en isolerad IndexedDB-skrivväg med revisions- och sessionskontroll.
+Lager och PLUS-lista ligger i samma ursprungliga köksobjekt och sparas
+tillsammans. Behörighet hämtas på nytt från lokal Supabase före varje sådan
+skrivning; offline/okänd behörighet stoppar skrivningen. Inga ändringar av
+ordinarie appstart. Externa synkrona köksskrivare är fortsatt blockerade i
+den isolerade körningen; nya PLUS-måltider och tillagning har ännu inte
+aktiverats. Den befintliga molnkonfliktpolicyn är oförändrad.

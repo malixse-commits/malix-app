@@ -18,7 +18,7 @@ async function create(email){return (await json(await req('/auth/v1/admin/users'
 async function login(email){return (await json(await req('/auth/v1/token?grant_type=password',{method:'POST',body:{email,password}}),'login')).access_token}
 async function row(table,id,token){const r=await json(await req('/rest/v1/'+table+'?user_id=eq.'+id+'&select=state,updated_at',{token}),'read');return r[0]||null}
 async function seed(id,token,state){return (await json(await req('/rest/v1/user_app_state?select=state,updated_at',{token,method:'POST',body:{user_id:id,state},prefer:'return=representation'}),'seed'))[0]}
-let origin,holdResponse=null,held=null,browser;const allowed=new Set(['cloud-sync.js','storage-transaction.js','my-time-mobile.js','my-day-summary.js','food-favorites.js','diary.js','meal-log-polish.js','food-history.js']);
+let origin,holdResponse=null,held=null,browser;const allowed=new Set(['cloud-sync.js','storage-transaction.js','my-time-mobile.js','my-day-summary.js','food-favorites.js','diary.js','meal-log-polish.js','food-history.js','smart-kitchen.js']);
 const server=http.createServer(async(req,res)=>{
  res.setHeader('Cache-Control','no-store');const n=new URL(req.url,'http://127.0.0.1').pathname;
  if(n==='/sdk.js'){res.setHeader('Content-Type','text/javascript');return res.end(sdk)}
@@ -44,11 +44,11 @@ const server=http.createServer(async(req,res)=>{
   return
  }
  const foodMeals=process.env.MALIX_MEALS_ONLY==='1';
- const config={url:api.origin,anonKey:anon,bridge:'/bridge',name:'malix-4b7-integration-auth',manualTest:n!=='/automatic',foodMeals};
+ const config={url:api.origin,anonKey:anon,bridge:'/bridge',name:'malix-4b7-integration-auth',manualTest:n!=='/automatic',foodMeals,foodKitchen:foodMeals};
  const html=foodMeals?fs.readFileSync(path.join(root,'index.html'),'utf8'):'';
  const food=foodMeals?html.slice(html.indexOf('<section id="foodLog"'),html.indexOf('<section id="recipeBank"')):'';
  if(foodMeals)assert.ok(food.includes('id="mealForm"')&&food.includes('id="calendarGrid"'));
- const foodScripts=foodMeals?'<script src="/diary.js"></script><script src="/meal-log-polish.js"></script><script src="/food-history.js"></script>':'';
+ const foodScripts=foodMeals?'<script src="/diary.js"></script><script src="/meal-log-polish.js"></script><script src="/food-history.js"></script><script src="/smart-kitchen.js"></script>':'';
  res.setHeader('Content-Type','text/html');res.end('<!doctype html><meta charset="utf-8"><title>Malix actual auth integration</title><main><section id="home"></section><section id="dayHub"></section>'+food+'</main><script src="/sdk.js"></script><script src="/storage-transaction.js"></script><script>window.MALIX_TRANSACTIONAL_TEST='+JSON.stringify(config)+'</script><script src="/cloud-sync.js"></script><script src="/my-time-mobile.js"></script><script src="/my-day-summary.js"></script><script src="/food-favorites.js"></script>'+foodScripts)
 });
 const pass=x=>console.log('PASS 4B7B '+x);
@@ -470,6 +470,46 @@ async function runFoodMeals(){
  const denied=await p.evaluate(async({mk,d,stale})=>{const op={action:'add',date:d,values:{meal:'Lunch',food:'PLUS blocked',portion:'',taste:'',satiety:''},items:[]};const invoke=async t=>{try{await malixActiveStorage.mutateMeal(op,t);return 'incorrect-success'}catch(e){return e.code}};return [await invoke(stale),await invoke(malixActiveStorage.capture(mk))]},{mk,d,stale});
  assert.deepEqual(denied,['stale','food-dependency']);assert.equal((await durable(p)).raw[mk],raw[mk]);assert.equal((await durable(p)).raw[kk],raw[kk]);
  console.log('4B7C2 PASS verified different account and PLUS dependency fail closed with no partial writes');
+ // Real existing kitchen form, still isolated from ordinary app startup.
+ const statusBox=p.locator('#plusKitchenStatus'),form=p.locator('#plusStockForm');
+ await p.locator('[data-plus-stock-form-toggle]').click();
+ await form.locator('[name=item]').fill('Syntetisk potatis');
+ await form.locator('[name=kind]').selectOption('raw');
+ await form.locator('[name=amount]').fill('2 kg');
+ await holdDB(p);await form.locator('button').click();
+ await p.waitForFunction(()=>document.querySelector('#smartKitchen').inert);
+ assert.ok(!(await statusBox.textContent()).includes('Varan är sparad'));
+ await releaseDB(p);await expect(statusBox).toContainText('Varan är sparad');
+ let kitchen=JSON.parse((await durable(p)).raw[kk]);
+ assert.deepEqual(kitchen.stock[0],JSON.parse(raw[kk]).stock[0]);assert.equal(kitchen.unknown,9);assert.equal(kitchen.stock[1].amount,'2 kg');
+ assert.equal((await durable(p)).raw[mk],raw[mk]);assert.equal(await p.evaluate(k=>localStorage.getItem(k),kk),null);
+ console.log('4B7C3 PASS actual stock registration with delayed durable receipt and unknown old fields retained');
+ // Inject a single real write abort after IDB put. The form draft must survive.
+ await form.locator('[name=item]').fill('Syntetiska rester');await form.locator('[name=kind]').selectOption('leftover');await form.locator('[name=amount]').fill('3 portion');
+ const beforeKitchenAbort=(await durable(p)).raw;
+ await p.evaluate(()=>{const original=IDBObjectStore.prototype.put;IDBObjectStore.prototype.put=function(...args){const result=original.apply(this,args);if(this.name==='records'&&args[1]==='active'){IDBObjectStore.prototype.put=original;this.transaction.abort()}return result}});
+ await form.locator('button').click();await expect(statusBox).toContainText('Uppgifterna kunde inte sparas');
+ assert.deepEqual((await durable(p)).raw,beforeKitchenAbort);await expect(form.locator('[name=item]')).toHaveValue('Syntetiska rester');
+ await form.locator('button').click();await expect(statusBox).toContainText('Varan är sparad');
+ kitchen=JSON.parse((await durable(p)).raw[kk]);assert.equal(kitchen.stock.filter(x=>x.item==='Syntetiska rester').length,1);
+ console.log('4B7C3 PASS real abort preserves kitchen form draft and retry creates one leftover row');
+ await p.evaluate(()=>malixRenderSmartKitchen('shopping'));
+ const shop=p.locator('#plusShoppingForm');await shop.locator('[name=item]').fill('Syntetisk mjölk');await shop.locator('button').click();await expect(statusBox).toContainText('Listan är uppdaterad');
+ const bought=p.locator('[data-plus-shop-bought]');
+ // Previous generic dialog handler is replaced by explicit purchase choices.
+ p.removeAllListeners('dialog');let answers=['1 l','Kyl'];p.on('dialog',dlg=>dlg.accept(answers.shift()));
+ await bought.click();await expect(statusBox).toContainText('Inköpet är sparat');
+ kitchen=JSON.parse((await durable(p)).raw[kk]);assert.equal(kitchen.shopping.length,0);assert.ok(kitchen.stock.some(x=>x.item==='Syntetisk mjölk'&&x.amount==='1 l'));
+ assert.equal(await call(p,'synchronize'),'synced');assert.equal((await row('malix_4b5_state',b.id,b.token)).state[kk],(await durable(p)).raw[kk]);
+ console.log('4B7C3 PASS purchase changes shopping and stock together and persists to real local cloud');
+ const results=await p.evaluate(async k=>{const a=malixActiveStorage.read(k),b=malixActiveStorage.read(k),t=malixActiveStorage.token(a);a.stock.push({id:'simultaneous-a',item:'A',amount:'1 st',place:'Kyl'});b.stock.push({id:'simultaneous-b',item:'B',amount:'1 st',place:'Kyl'});return (await Promise.allSettled([malixActiveStorage.saveManualKitchen(a,t),malixActiveStorage.saveManualKitchen(b,t)])).map(x=>x.status==='fulfilled'?'committed':x.reason.code)},kk);
+ assert.deepEqual(results.sort(),['committed','stale']);
+ console.log('4B7C3 PASS two same-revision kitchen commands cannot both commit');
+ const revoked=await req('/rest/v1/user_plus_entitlements?user_id=eq.'+b.id,{key:admin,method:'DELETE'});assert.ok(revoked.ok);
+ const beforeRevoke=(await durable(p)).raw;
+ const blocked=await p.evaluate(async k=>{const a=malixActiveStorage.read(k),t=malixActiveStorage.token(a);a.stock.push({id:'denied',item:'Denied',amount:'1 st',place:'Kyl'});try{await malixActiveStorage.saveManualKitchen(a,t);return 'incorrect-success'}catch(e){return e.code}},kk);
+ assert.equal(blocked,'food-entitlement');assert.deepEqual((await durable(p)).raw,beforeRevoke);assert.equal(await p.evaluate(()=>malixHasKitchenAccess()),false);
+ console.log('4B7C3 PASS real entitlement revocation during active session prevents manual kitchen write');
  await c.close();
 }
 (process.env.MALIX_MEALS_ONLY==='1'?runFoodMeals():process.env.MALIX_FAVORITES_ONLY==='1'?runFoodFavorites():process.env.MALIX_LIFECYCLE_ONLY==='1'?runLifecycle():run()).catch(e=>{console.error(e);process.exitCode=1}).finally(async()=>{if(held)release();if(browser)await browser.close();server.close()});

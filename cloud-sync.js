@@ -367,7 +367,7 @@
     if(location.hostname!=='127.0.0.1'||new URL(config.url).origin!=='http://127.0.0.1:54321'||new URL(config.bridge,location.origin).origin!==location.origin||!window.MalixTransactionalStorage||!window.supabase)throw Error('integration-only');
     const sdk=window.supabase.createClient(config.url,config.anonKey,{auth:{persistSession:true,autoRefreshToken:!config.manualTest,detectSessionInUrl:false,storage:sessionStorage}});
     let proof=null,access=null,generation=0,busy=false,conflict=null,expiryTimer=null,syncTimer=null,gateOpen=null,refreshing=false;const automatic=!config.manualTest;
-    const store=window.MalixTransactionalStorage.mountForIntegration({name:config.name,session:()=>proof,cloudMerge:mergeSnapshotsV1});
+    const store=window.MalixTransactionalStorage.mountForIntegration({name:config.name,session:()=>proof,cloudMerge:mergeSnapshotsV1,refreshFoodPlan:config.foodKitchen===true?refreshKitchenPlan:null});
     const fail=code=>Object.assign(Error(code),{code});
     const require=(v,code)=>{if(!v)throw fail(code)};
     const active=()=>proof&&Date.now()<proof.expires;
@@ -395,7 +395,7 @@
       // The isolated meal slice requires an actual account-scoped entitlement
       // read. No synthetic default and no changes to the ordinary app boot.
       let foodPlan=null;
-      if(config.foodMeals===true){
+      if(config.foodMeals===true||config.foodKitchen===true){
         const entitlement=await sdk.from('user_plus_entitlements').select('user_id').eq('user_id',data.user.id).maybeSingle();
         require(g===generation,'account-or-session');
         if(!entitlement.error)foodPlan=entitlement.data?'plus':'free';
@@ -403,6 +403,21 @@
       proof={owner:data.user.id,session:c.session_id,verified:true,expires:c.exp*1000,foodPlan};access=session.access_token;
       clearTimeout(expiryTimer);expiryTimer=setTimeout(()=>{if(g===generation)invalidate()},Math.max(0,proof.expires-Date.now()));
       return status
+    }
+    // Refresh the account-scoped entitlement before manual kitchen writes.
+    // Unknown/offline access must not authorize a new PLUS write.
+    async function refreshKitchenPlan(){
+      const g=generation,previous=proof;guard(g);
+      let plan=null;
+      try{
+        const result=await sdk.from('user_plus_entitlements').select('user_id').eq('user_id',previous.owner).maybeSingle();
+        guard(g);require(proof.owner===previous.owner&&proof.session===previous.session,'account-or-session');
+        if(!result.error)plan=result.data?'plus':'free';
+      }catch(e){guard(g)}
+      guard(g);require(proof.owner===previous.owner&&proof.session===previous.session,'account-or-session');
+      const changed=proof.foodPlan!==plan;proof={...proof,foodPlan:plan};
+      if(changed)notify();
+      return {...proof};
     }
     async function openVerified(session,g){
       const status=await verify(session,g);guard(g);
@@ -572,8 +587,9 @@
     // activation of any remaining legacy writer. The test boot owns this path.
     window.malixAccountDataReady=()=>!!active()&&store.ready();
     window.malixCommitFoodChanges=()=>{throw fail('unsupported-writer')};
-    window.malixTransactionalCloud=Object.freeze({signIn:transactionSignIn,restart,refreshSession,migrate,synchronize,signOut:transactionSignOut,suspend,erase,conflicts:()=>store.listConflicts(),restoreConflictCopy,recoveryCopies:()=>store.recoveryCopies(),identity:()=>active()?{owner:proof.owner,session:proof.session}:null,conflict:()=>active()&&conflict?.owner===proof.owner&&conflict.session===proof.session?structuredClone(conflict):null});
+    window.malixTransactionalCloud=Object.freeze({signIn:transactionSignIn,restart,refreshSession,refreshKitchenPlan:config.foodKitchen===true?refreshKitchenPlan:undefined,migrate,synchronize,signOut:transactionSignOut,suspend,erase,conflicts:()=>store.listConflicts(),restoreConflictCopy,recoveryCopies:()=>store.recoveryCopies(),identity:()=>active()?{owner:proof.owner,session:proof.session}:null,conflict:()=>active()&&conflict?.owner===proof.owner&&conflict.session===proof.session?structuredClone(conflict):null});
   }
   if(window.MALIX_TRANSACTIONAL_TEST){startTransactionalIntegration(window.MALIX_TRANSACTIONAL_TEST);return;}
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
 })();
+

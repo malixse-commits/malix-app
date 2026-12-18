@@ -9,6 +9,7 @@ on:
       - 'diary.js'
       - 'meal-log-polish.js'
       - 'food-history.js'
+      - 'smart-kitchen.js'
       - 'cloud-sync.js'
       - 'my-time-mobile.js'
       - 'my-day-summary.js'
@@ -89,3 +90,4 @@ jobs:
             supabase stop --no-backup
           fi
           rm -f "$RUNNER_TEMP/malix-local.env" "$RUNNER_TEMP/malix-supabase.js"
+
