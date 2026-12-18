@@ -444,6 +444,21 @@ async function runFoodMeals(){
  await p.locator('[data-reflection-delete]').click();await expect(p.locator('[data-food-reflection-status]')).toContainText('Matreflektionen är borttagen');
  assert.equal(JSON.parse((await durable(p)).raw[DAY])[d].foodReflection,undefined);assert.equal(JSON.parse((await durable(p)).raw[DAY])[d].good,'original');
  console.log('4B7C2 PASS actual food reflection save, cloud persistence, reload and scoped delete preserving Min dag');
+ // Inject a single abort into the disposable browser's real IDB write,
+ // after the put request is enqueued, and prove that the UI retains the
+ // draft, shows no success and can retry the same meal exactly once.
+ await manual(p,'Avbruten syntetisk måltid');
+ const beforeAbort=(await durable(p)).raw;
+ await p.evaluate(()=>{const original=IDBObjectStore.prototype.put;window.undoMealAbort=()=>{IDBObjectStore.prototype.put=original};IDBObjectStore.prototype.put=function(...args){const result=original.apply(this,args);if(this.name==='records'&&args[1]==='active'){window.undoMealAbort();this.transaction.abort()}return result}});
+ await p.locator('#mealForm button[type=submit]').click();
+ await expect(p.locator('#mealSaved')).toContainText('Uppgifterna kunde inte sparas');
+ assert.ok(!(await p.locator('#mealSaved').textContent()).includes('✓'));
+ assert.deepEqual((await durable(p)).raw,beforeAbort);
+ assert.ok(await p.evaluate(()=>malixMealDraftGet(document.querySelector('#mealForm')).some(x=>x.text==='Avbruten syntetisk måltid')));
+ await p.locator('#mealForm button[type=submit]').click();await expect(p.locator('#mealSaved')).toContainText('Måltiden är sparad');
+ assert.equal(JSON.parse((await durable(p)).raw[mk]).filter(x=>x.food==='Avbruten syntetisk måltid').length,1);
+ console.log('4B7C2 PASS actual transaction abort rolls back whole meal, draft retained and successful single retry');
+
  const status=await p.evaluate(async({mk,other})=>{const t=malixActiveStorage.capture(mk);try{await malixActiveStorage.mutateMeal({action:'add',date:other,values:{meal:'Lunch',food:'Locked',portion:'',taste:'',satiety:''},items:[]},t);return 'incorrect-success'}catch(e){return e.code}},{mk,other});assert.equal(status,'day-locked');
  await pick(p,other);await expect(p.locator('#mealForm button[type=submit]')).toBeDisabled();assert.equal(await p.locator('[data-food-reflection-form]').count(),0);
  await pick(p,d);
