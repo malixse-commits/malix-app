@@ -3,10 +3,13 @@
   const form = document.querySelector('#mealForm');
   if (!form) return;
   const localKey = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-  const mealDateKey = meal => meal.date ? localKey(new Date(meal.date)) : localKey(new Date());
+  const mealDateKey = meal => meal.date ? localKey(new Date(meal.date)) : window.malixActiveStorage?null:localKey(new Date());
   const todayKey = () => localKey(new Date());
   const activeKey = () => window.malixSelectedDateKey || todayKey();
-  const isLocked = key => window.malixFoodDayLocked ? window.malixFoodDayLocked(key) : localStorage.getItem(`malix-day-finalized-${key}`) === 'true';
+  const transactional=window.malixActiveStorage,storage=transactional||window.malixFoodStorage;
+  const session=()=>transactional?.sessionIdentity()||null;
+  let pending=false,shownSession=session();
+  const isLocked = key => transactional?transactional.foodDateLocked(key):window.malixFoodDayLocked ? window.malixFoodDayLocked(key) : localStorage.getItem(`malix-day-finalized-${key}`) === 'true';
   const commonVegetables = ['Tomat','Gurka','Gul lök','Rödlök','Vitlök','Purjolök','Sallad','Paprika','Morot','Broccoli','Blomkål','Vitkål','Rödkål','Spetskål','Spenat','Ärtor','Majs','Zucchini','Aubergine','Champinjoner','Selleri','Sockerärtor','Haricots verts','Rödbetor','Avokado','Wokgrönsaker'];
   const saucesSides = ['Sås','Tzatziki','Fetaostkräm','Filmjölkssås','Potatissallad','Coleslaw','Rödbetssallad','Inlagd gurka','Smörgåsgurka','Lingonsylt','Jordgubbssylt','Hallonsylt','Blåbärssylt','Blandsylt','Marmelad','Ketchup','Senap','Dijonsenap','Dressing','Vitlöksdressing','Caesardressing','Rhode Island-dressing','Hamburgerdressing','Majonnäs','Remouladsås'];
   const breakfastCatalog = {'Bröd & gryn':['Brödskiva','Knäckebröd','Rostat bröd','Müsli','Havregrynsgröt','Overnight oats'],'Mejeri':['Mjölk','Filmjölk','Yoghurt','Kvarg','Turkisk yoghurt'],'Pålägg':['Ostskiva','Ägg','Skinka','Kalkon','Brieost','Färskost','Kaviar','Leverpastej','Makrill i tomatsås','Salami','Mjukost','Messmör','Jordnötssmör','Marmelad','Lingonsylt','Jordgubbssylt','Hallonsylt','Blåbärssylt','Blandsylt','Honung','Avokado','Hummus'],'Frukt & grönt':['Banan','Äpple','Päron','Apelsin','Bär','Tomat','Gurka','Paprika','Sallad','Avokado','Rödlök'],'Dryck':['Kaffe','Te','Vatten','Juice']};
@@ -65,15 +68,16 @@
   function stopEditing(){editingStorageIndex=null;editingToken=null;if(submitButton)submitButton.textContent='Spara måltid';editNotice.textContent=''}
   window.malixAddRecipeToMealLog=(recipeName,recipeId='')=>{
     if(!recipeName)return;
+    if(transactional){storage.report(Error('Receptbankens måltidsflöde är ännu inte integrerat. Inget har sparats.'),'#mealSaved');return false;}
     const key=window.malixRecipeLogDateKey||activeKey();
     if(isLocked(key)){alert('Den här dagen är låst och kan inte ändras.');return}
     const mealType=window.malixRecipeLogMealType||mealSelect.value||'Middag';
-    const meals=window.malixFoodStorage.read('malix-meals');
+    const meals=storage.read('malix-meals');
     const date=new Date(`${key}T12:00:00`);
     const duplicate=meals.some(meal=>mealDateKey(meal)===key&&String(meal.meal||'')===mealType&&String(meal.food||'')===String(recipeName));
     if(!duplicate){
       meals.unshift({meal:mealType,food:recipeName,portion:'1 portion',taste:'',satiety:'',recipeId:recipeId||undefined,source:'receptbank',date:date.toISOString()});
-      window.malixFoodStorage.write('malix-meals',meals);
+      storage.write('malix-meals',meals);
     }
     window.malixSelectedDateKey=key;
     mealSelect.value=mealType;
@@ -206,8 +210,9 @@
   }
 
   mealSelect.addEventListener('change',()=>{if(editingStorageIndex!==null)return;selected.length=0;renderGroups();renderSelected()});
-  form.addEventListener('submit',event=>{
+  form.addEventListener('submit',async event=>{
     event.preventDefault();event.stopImmediatePropagation();
+    if(pending)return;
     if(editingStorageIndex!==null&&!validToken(editingToken)){staleMeal();return}
     const key=editingStorageIndex!==null?mealDateKey(JSON.parse(editingToken.raw)[editingStorageIndex]):activeKey();if(isLocked(key)){alert('Den här dagen är låst och kan inte ändras.');return}
     if(window.malixAccountDataReady?.(true)!==true){staleMeal();return}
@@ -216,15 +221,32 @@
     if(!foodText){alert('Välj minst ett livsmedel eller skriv vad du åt.');return}
     const values=Object.fromEntries(new FormData(form).entries());values.food=foodText;
     const items=typeof window.malixMealDraftGet==='function'?window.malixMealDraftGet(form):[];
-    let meals;try{meals=window.malixFoodStorage.read('malix-meals')}catch(e){window.malixFoodStorage.report(e,'#mealSaved');return}
+    let meals;try{meals=storage.read('malix-meals')}catch(e){storage.report(e,'#mealSaved');return}
+    if(transactional){
+      const started=session(),editing=editingStorageIndex!==null;
+      const expected=editing?editingToken:storage.token(meals);
+      // The exact history token and selected day are passed into the
+      // authoritative transaction; PLUS creation remains disabled there.
+      pending=true;form.inert=true;document.querySelector('#mealSaved').textContent='';
+      try{
+        await storage.mutateMeal({action:editing?'edit':'add',date:key,index:editingStorageIndex,values,items},expected);
+        if(session()!==started||!storage.ready()||activeKey()!==key)return;
+        if(editing)showEditedMealStatus(values.meal,{results:[]});else showNewMealSavedStatus({results:[]});
+        form.reset();selected.length=0;stopEditing();renderSelected();renderGroups();
+        document.dispatchEvent(new CustomEvent('malix-day-changed'));
+        document.dispatchEvent(new CustomEvent('malix-meals-updated'));
+      }catch(e){if(session()===started&&storage.ready())storage.report(e,'#mealSaved')}
+      finally{pending=false;form.inert=false;window.renderMeals()}
+      return;
+    }
     if(editingStorageIndex!==null&&meals[editingStorageIndex]){
       const original=meals[editingStorageIndex];
       meals[editingStorageIndex]={...original,...values,items,date:original.date};
       // Historical corrections describe what happened; never replay a past stock debit.
-      try{window.malixFoodStorage.commit([['malix-meals',meals]])}catch(e){window.malixFoodStorage.report(e,'#mealSaved');return}
+      try{storage.commit([['malix-meals',meals]])}catch(e){storage.report(e,'#mealSaved');return}
       showEditedMealStatus(values.meal,{results:[]});
     }else{
-      const date=new Date(`${key}T12:00:00`),store=window.malixFoodStorage;
+      const date=new Date(`${key}T12:00:00`),store=storage;
       try{
         const changes=[['malix-meals',meals]],linked=items.filter(x=>x?.source==='smart-kitchen-stock');
         let kitchenResult={updated:0,emptied:0,results:[]};
@@ -239,11 +261,21 @@
     }
     form.reset();selected.length=0;stopEditing();renderSelected();renderGroups();renderActiveDate();window.renderMeals();document.dispatchEvent(new CustomEvent('malix-day-changed'));
   },true);
-  const mealToken=()=>({raw:localStorage.getItem('malix-meals'),owner:localStorage.getItem('malixLocalOwnerV1')});
-  const validToken=t=>!!t?.owner&&window.malixAccountDataReady?.(true)===true&&t.owner===localStorage.getItem('malixLocalOwnerV1')&&t.raw===localStorage.getItem('malix-meals');
+  const validToken=t=>!!t?.owner&&window.malixAccountDataReady?.(true)===true&&storage.current(t);
   const staleMeal=()=>alert('Måltidshistoriken har ändrats. Öppna den igen innan du ändrar något.');
-  window.editMeal=(storageIndex,token=historyToken)=>{if(!validToken(token)){staleMeal();return}const meals=window.malixFoodStorage.read('malix-meals'),meal=meals[storageIndex];if(!meal)return;const key=mealDateKey(meal);if(isLocked(key)){alert('Den här dagen är låst och kan inte ändras.');return}window.malixSelectedDateKey=key;editingStorageIndex=storageIndex;editingToken=token;loadMealIntoPicker(meal);if(submitButton)submitButton.textContent=`Spara ändringar i ${meal.meal.toLowerCase()}`;editNotice.textContent=`✏️ Du redigerar ${meal.meal.toLowerCase()}. Lägg till eller ta bort val ovan och spara sedan ändringarna.`;form.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'start'})};
-  window.deleteMeal=(storageIndex,token=historyToken)=>{if(!validToken(token)){staleMeal();return}const meals=window.malixFoodStorage.read('malix-meals'),meal=meals[storageIndex];if(!meal)return;const key=mealDateKey(meal);if(isLocked(key)){alert('Den här dagen är låst och kan inte ändras.');return}if(!confirm(`Ta bort ${meal.meal.toLowerCase()} – ${escFood(meal.food)}?`))return;if(!validToken(token)||isLocked(key)){staleMeal();return}meals.splice(storageIndex,1);window.malixFoodStorage.write('malix-meals',meals);stopEditing();window.renderMeals();document.dispatchEvent(new CustomEvent('malix-day-changed'))};
-  window.renderMeals=()=>{const history=document.querySelector('#mealHistory');if(!history)return;let meals;try{meals=window.malixFoodStorage.read('malix-meals')}catch(e){history.textContent=e.message;historyToken=null;return}const token=window.malixFoodStorage.token(meals);historyToken=token;const key=activeKey(),shown=meals.map((meal,storageIndex)=>({meal,storageIndex})).filter(x=>mealDateKey(x.meal)===key);history.innerHTML=shown.length?shown.map(({meal,storageIndex})=>`<article class="recipe-card"><h3>${escFood(meal.meal)}</h3><p>${escFood(meal.food)}</p><small>${escFood([meal.portion,meal.taste,meal.satiety].filter(Boolean).join(' · '))}</small>${isLocked(key)?'<div class="badge">🔒 Låst dag</div>':`<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="secondary" data-meal-edit="${storageIndex}">✏️ Öppna ${escFood(meal.meal.toLowerCase())}</button><button type="button" class="secondary" data-meal-delete="${storageIndex}">Ta bort måltiden</button></div>`}</article>`).join(''):`<div class="empty">Ingen måltid sparad på ${activeDateLabel()} ännu.</div>`;history.querySelectorAll('[data-meal-edit]').forEach(b=>b.onclick=()=>window.editMeal(Number(b.dataset.mealEdit),token));history.querySelectorAll('[data-meal-delete]').forEach(b=>b.onclick=()=>window.deleteMeal(Number(b.dataset.mealDelete),token));renderActiveDate()};
+  window.editMeal=(storageIndex,token=historyToken)=>{if(pending)return;if(!validToken(token)){staleMeal();return}const meals=storage.read('malix-meals'),meal=meals[storageIndex];if(!meal)return;const key=mealDateKey(meal);if(isLocked(key)){alert('Den här dagen är låst och kan inte ändras.');return}window.malixSelectedDateKey=key;editingStorageIndex=storageIndex;editingToken=token;loadMealIntoPicker(meal);if(submitButton)submitButton.textContent=`Spara ändringar i ${meal.meal.toLowerCase()}`;editNotice.textContent=`✏️ Du redigerar ${meal.meal.toLowerCase()}. Lägg till eller ta bort val ovan och spara sedan ändringarna.`;form.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'start'})};
+  window.deleteMeal=(storageIndex,token=historyToken)=>{if(pending)return;if(!validToken(token)){staleMeal();return}const meals=storage.read('malix-meals'),meal=meals[storageIndex];if(!meal)return;const key=mealDateKey(meal);if(isLocked(key)){alert('Den här dagen är låst och kan inte ändras.');return}if(!confirm(`Ta bort ${meal.meal.toLowerCase()} – ${escFood(meal.food)}?`))return;if(!validToken(token)||isLocked(key)){staleMeal();return}if(transactional)return (async()=>{
+ const started=session();pending=true;form.inert=true;
+ try{await storage.mutateMeal({action:'delete',date:key,index:storageIndex},token);if(session()!==started||!storage.ready())return;stopEditing();document.dispatchEvent(new CustomEvent('malix-day-changed'))}
+ catch(e){if(session()===started&&storage.ready())storage.report(e,'#mealSaved')}
+ finally{pending=false;form.inert=false;window.renderMeals()}
+ return
+ })();meals.splice(storageIndex,1);storage.write('malix-meals',meals);stopEditing();window.renderMeals();document.dispatchEvent(new CustomEvent('malix-day-changed'))};
+  window.renderMeals=()=>{const history=document.querySelector('#mealHistory');if(!history)return;if(transactional&&!storage.ready()){history.textContent='Historiken visas när kontot är redo.';historyToken=null;renderActiveDate();return}let meals;try{meals=storage.read('malix-meals')}catch(e){history.textContent=e.message;historyToken=null;return}const token=storage.token(meals);historyToken=token;const key=activeKey(),shown=meals.map((meal,storageIndex)=>({meal,storageIndex})).filter(x=>mealDateKey(x.meal)===key);history.innerHTML=shown.length?shown.map(({meal,storageIndex})=>`<article class="recipe-card"><h3>${escFood(meal.meal)}</h3><p>${escFood(meal.food)}</p><small>${escFood([meal.portion,meal.taste,meal.satiety].filter(Boolean).join(' · '))}</small>${isLocked(key)?'<div class="badge">🔒 Låst dag</div>':`<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="secondary" data-meal-edit="${storageIndex}">✏️ Öppna ${escFood(meal.meal.toLowerCase())}</button><button type="button" class="secondary" data-meal-delete="${storageIndex}">Ta bort måltiden</button></div>`}</article>`).join(''):`<div class="empty">Ingen måltid sparad på ${activeDateLabel()} ännu.</div>`;history.querySelectorAll('[data-meal-edit]').forEach(b=>b.onclick=()=>window.editMeal(Number(b.dataset.mealEdit),token));history.querySelectorAll('[data-meal-delete]').forEach(b=>b.onclick=()=>window.deleteMeal(Number(b.dataset.mealDelete),token));renderActiveDate()};
   document.addEventListener('malix-log-date-changed',()=>{selected.length=0;stopEditing();renderSelected();renderGroups();window.renderMeals();renderActiveDate()});renderGroups();renderSelected();renderActiveDate();window.renderMeals();document.addEventListener('malix-account-data-ready',()=>{stopEditing();window.renderMeals()});
+  if(transactional)document.addEventListener('malix-transactional-updated',()=>{
+    const now=session();
+    if(now!==shownSession||!storage.ready()){shownSession=now;selected.length=0;stopEditing();form.reset();renderSelected();renderGroups();document.querySelector('#mealSaved').textContent=''}
+    if(!pending||!storage.ready())window.renderMeals()
+  });
 })();

@@ -194,7 +194,7 @@
     // The diary is the sole submit owner; it calls this before reading the draft.
     window.malixPrepareMealDraftForSave=target=>{
       if(target!==form)return false;
-      if(!owner||owner!==localStorage.getItem('malixLocalOwnerV1')){
+      if(!owner||owner!==accountIdentity()){
         window.alert('Kontot har ändrats. Öppna matloggen igen.');
         return false;
       }
@@ -210,7 +210,8 @@
       return true;
     };
     function searchFoods(query,type){if(window.MalixFoodBank?.search)return window.MalixFoodBank.search(query,type,18);const q=query.toLocaleLowerCase('sv-SE');return fallbackFoods.filter(food=>food.toLocaleLowerCase('sv-SE').includes(q)).slice(0,12)}
-    const store=window.malixFoodStorage;
+    const store=window.malixActiveStorage||window.malixFoodStorage;
+    const accountIdentity=()=>window.malixActiveStorage?window.malixActiveStorage.sessionIdentity():localStorage.getItem('malixLocalOwnerV1');
     function renderFoodChoice(type){
       choiceRoot.innerHTML=`
         <label>Sök mat, recept eller rester
@@ -241,7 +242,7 @@
           if(ready){
             const meals=store.read('malix-meals'), token=store.token(meals);
             const favorites=new Set(window.malixRecipeFavorites().map(x=>String(x.recipeId)));
-            const recipes=window.malixInspirationRecipes().filter(r=>r.name&&(q?matches(r.name):favorites.has(String(r.id))));
+            const recipes=(window.malixInspirationRecipes?.()||[]).filter(r=>r.name&&(q?matches(r.name):favorites.has(String(r.id))));
             const previous=new Map();
             for(const m of meals){
               const name=String(m.food||'').trim();
@@ -283,14 +284,16 @@
     for(const event of ['malix-food-preferences-changed','malix-smart-kitchen-updated','malix-recipe-favorites-changed']){
       document.addEventListener(event,()=>choiceRoot.querySelector('input')?.oninput());
     }
-    let owner=localStorage.getItem('malixLocalOwnerV1');
-    document.addEventListener('malix-account-data-ready',()=>{
-      const next=localStorage.getItem('malixLocalOwnerV1');
+    let owner=accountIdentity();
+    const onAccount=()=>{
+      const next=accountIdentity();
       if(next===owner){choiceRoot.querySelector('input')?.oninput();return}
       owner=next;
       choiceRoot.replaceChildren();resetDraft(form);manualInput.value='';manualInput.dataset.editManualId='';manualPanel.hidden=true;form.reset();
       document.querySelector('#foodQuantityDialog[open]')?.close();
-    });
+    };
+    document.addEventListener('malix-account-data-ready',onAccount);
+    if(window.malixActiveStorage)document.addEventListener('malix-transactional-updated',()=>{if(owner!==accountIdentity()||!store.ready())onAccount()});
     function chooseMeal(type){
       if(!manualPanel.hidden&&manualInput.value.trim()&&!window.malixPrepareMealDraftForSave(form))return;
       mealSelect.value=type;mealSelect.dispatchEvent(new Event('change',{bubbles:true}));sessionStorage.setItem('malix-selected-meal-type',type);form.dataset.simpleStep='food';mealFor.textContent=`Du loggar: ${type}`;flow.querySelectorAll('[data-simple-meal]').forEach(b=>b.setAttribute('aria-pressed',String(b.classList.toggle('active',b.dataset.simpleMeal===type))));renderFoodChoice(type);const recipeAllowed=mealTypes.some(([name])=>name===type),readyAllowed=['Lunch','Middag'].includes(type);extraRoot.innerHTML=`${recipeAllowed?'<button type="button" class="secondary" data-simple-action="recipe">📖 Välj recept</button>':''}${readyAllowed?'<button type="button" class="secondary" data-simple-action="ready">⚡ Färdigt & enkelt</button>':''}<button type="button" class="secondary" data-simple-action="other">➕ Skriv själv</button>`;step2.hidden=false;manualPanel.hidden=true;renderSelected(form)}

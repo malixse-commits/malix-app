@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  const store=window.malixFoodStorage,DAY='malix-my-day-v1',MEALS='malix-meals',LEGACY='malix-reflection-diary-v2';
+  const transactional=window.malixActiveStorage,store=transactional||window.malixFoodStorage,DAY='malix-my-day-v1',MEALS='malix-meals',LEGACY='malix-reflection-diary-v2';
   const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const key=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
   const valid=k=>typeof k==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(k)&&key(new Date(k+'T12:00:00'))===k;
@@ -11,17 +11,17 @@
   const fields={liked:'Vad tyckte jag om idag?',pleasant:'Var det något som gjorde matstunden trevlig?',again:'Finns det något jag gärna skulle vilja laga igen?',easier:'Vad skulle kunna göra nästa matstund enklare?'};
   const oldFields={good:'Vad blev bra idag?',different:'Vad ville jag göra annorlunda?',keep:'Vad ville jag behålla?'};
   const ready=()=>window.malixAccountDataReady?.(true)===true;
-  const locked=k=>{try{const raw=localStorage.getItem('malix-time-day-locks-v1'),v=raw===null?{}:JSON.parse(raw);return !v||typeof v!=='object'||Array.isArray(v)||!!v[k]||window.malixFoodDayLocked?.(k)!==false}catch{return true}};
+  const locked=k=>{if(transactional)return transactional.foodDateLocked(k);try{const raw=localStorage.getItem('malix-time-day-locks-v1'),v=raw===null?{}:JSON.parse(raw);return !v||typeof v!=='object'||Array.isArray(v)||!!v[k]||window.malixFoodDayLocked?.(k)!==false}catch{return true}};
   const plain=v=>!!v&&typeof v==='object'&&!Array.isArray(v);
   let selected=key(new Date()),cursor=selected,mode='week',appPage=0,grid,title,detail,controls,appreciated,reflectionHost;
-  const drafts=new Map();let draftOwner=null;
-  function syncDraftOwner(){const owner=localStorage.getItem('malixLocalOwnerV1');if(owner!==draftOwner){drafts.clear();draftOwner=owner}return owner}
-  function legacy(){const raw=localStorage.getItem(LEGACY);if(raw===null)return{};const v=JSON.parse(raw);if(!plain(v))throw Error('Äldre reflektioner kunde inte läsas säkert.');return v}
+  const drafts=new Map();let draftOwner=null,pendingReflection=null;
+  function syncDraftOwner(){const owner=transactional?(transactional.ready()?transactional.sessionIdentity():null):localStorage.getItem('malixLocalOwnerV1');if(owner!==draftOwner){drafts.clear();draftOwner=owner}return owner}
+  function legacy(){const raw=transactional?transactional.get(LEGACY):localStorage.getItem(LEGACY);if(raw===null)return{};const v=JSON.parse(raw);if(!plain(v))throw Error('Äldre reflektioner kunde inte läsas säkert.');return v}
   function state(){const meals=store.read(MEALS),days=store.read(DAY);return{meals,days,old:legacy(),token:store.token(meals),dayToken:store.token(days)}}
   const textFields=(v,labels)=>Object.entries(labels).filter(([k])=>typeof v?.[k]==='string'&&v[k].trim()).map(([k,l])=>'<p><strong>'+esc(l)+'</strong><br>'+esc(v[k])+'</p>').join('');
-  function choose(k){if(!valid(k))return;selected=k;cursor=k;window.malixSelectedDateKey=k;document.dispatchEvent(new CustomEvent('malix-log-date-changed'));render()}
+  function choose(k){if(!valid(k)||pendingReflection)return;selected=k;cursor=k;window.malixSelectedDateKey=k;document.dispatchEvent(new CustomEvent('malix-log-date-changed'));render()}
   function mealCard(m,i,token,k){const el=document.createElement('article');el.className='recipe-card';el.innerHTML='<strong>'+esc(m.meal||'Måltid')+'</strong><p>'+esc(m.food||'')+'</p>'+([m.portion,m.taste].filter(Boolean).length?'<small>'+esc([m.portion,m.taste].filter(Boolean).join(' · '))+'</small>':'');
-    if(k&& !locked(k)){for(const [action,caption] of [['edit','Rätta måltiden'],['delete','Ta bort måltiden']]){const b=document.createElement('button');b.type='button';b.className='secondary';b.dataset['history'+(action==='edit'?'Edit':'Delete')]=String(i);b.textContent=caption;b.onclick=()=>{try{store.requireCurrent(token);if(!b.isConnected)throw Error('Öppna historiken igen.');if(action==='edit'){choose(k);window.editMeal(i,token)}else{window.deleteMeal(i,token);render()}}catch(e){store.report(e,controls.querySelector('[data-history-status]'))}};el.append(b)}}return el}
+    if(k&& !locked(k)){for(const [action,caption] of [['edit','Rätta måltiden'],['delete','Ta bort måltiden']]){const b=document.createElement('button');b.type='button';b.className='secondary';b.dataset['history'+(action==='edit'?'Edit':'Delete')]=String(i);b.textContent=caption;b.onclick=async()=>{try{store.requireCurrent(token);if(!b.isConnected)throw Error('Öppna historiken igen.');if(action==='edit'){choose(k);window.editMeal(i,token)}else{await window.deleteMeal(i,token);render()}}catch(e){store.report(e,controls.querySelector('[data-history-status]'))}};el.append(b)}}return el}
   function renderReflection(st){
     const k=selected,entry=st.days[k]||{},food=entry.foodReflection;
     const owner=syncDraftOwner(),savedRaw=JSON.stringify(food??null),draft=drafts.get(k);
@@ -37,12 +37,31 @@
     form.oninput=()=>{if(owner&&owner===syncDraftOwner())drafts.set(k,{values:valuesOf(),base:draft?.base??savedRaw})};
     const msg=form.querySelector('[data-food-reflection-status]'),guard=()=>{if(!form.isConnected||selected!==k||!owner||owner!==syncDraftOwner()||locked(k))throw Error('Dagen har ändrats eller är låst. Öppna den igen.');store.requireCurrent(st.dayToken)};
     if(draft&&draft.base!==savedRaw){msg.textContent='En sparad matreflektion har ändrats. Din osparade text finns kvar. Kontrollera båda versionerna innan du sparar.';const d=document.createElement('details');d.innerHTML='<summary>Visa senast sparad matreflektion</summary>'+textFields(food,fields);form.prepend(d);const b=document.createElement('button');b.type='button';b.textContent='Använd min text efter kontroll';b.onclick=()=>{try{guard();drafts.set(k,{values:valuesOf(),base:savedRaw});render()}catch(e){msg.textContent=e.message}};form.append(b)}
-    const save=(remove=false)=>{try{guard();if(drafts.get(k)&&drafts.get(k).base!==savedRaw)throw Error('Kontrollera den ändrade matreflektionen först.');const values=Object.fromEntries(Object.keys(fields).map(n=>[n,form.elements[n].value.trim()]));if(!remove&&!food&&!Object.values(values).some(Boolean)){msg.textContent='Inget behöver sparas.';return}const next={...st.days},day={...entry};if(remove)delete day.foodReflection;else day.foodReflection={...food,...values};next[k]=day;guard();store.write(DAY,next,st.dayToken);drafts.delete(k);document.dispatchEvent(new CustomEvent('malix-food-reflection-changed',{detail:{date:k}}));render();reflectionHost.querySelector('[data-food-reflection-status]')?.append(document.createTextNode(remove?'Matreflektionen är borttagen.':'Matreflektionen är sparad.'))}catch(e){msg.textContent=e.message}};
+    const save=async(remove=false)=>{
+      if(pendingReflection)return;
+      try{
+        guard();if(drafts.get(k)&&drafts.get(k).base!==savedRaw)throw Error('Kontrollera den ändrade matreflektionen först.');
+        const values=Object.fromEntries(Object.keys(fields).map(n=>[n,form.elements[n].value.trim()]));
+        if(!remove&&!food&&!Object.values(values).some(Boolean)){msg.textContent='Inget behöver sparas.';return}
+        if(transactional){
+          pendingReflection={owner,date:k};form.inert=true;msg.textContent='';
+          await store.saveFoodReflection(k,values,remove,st.dayToken);
+          if(owner!==syncDraftOwner()||selected!==k)return;
+        }else{
+          const next={...st.days},day={...entry};if(remove)delete day.foodReflection;else day.foodReflection={...food,...values};next[k]=day;guard();store.write(DAY,next,st.dayToken);
+        }
+        pendingReflection=null;drafts.delete(k);
+        document.dispatchEvent(new CustomEvent('malix-food-reflection-changed',{detail:{date:k}}));
+        render();reflectionHost.querySelector('[data-food-reflection-status]')?.append(document.createTextNode(remove?'Matreflektionen är borttagen.':'Matreflektionen är sparad.'));
+      }catch(e){if(owner===syncDraftOwner()&&form.isConnected)msg.textContent=e.message}
+      finally{if(pendingReflection?.owner===owner){pendingReflection=null;form.inert=false;if(owner!==syncDraftOwner())render()}}
+    };
     form.onsubmit=e=>{e.preventDefault();save()};const del=form.querySelector('[data-reflection-delete]');del.hidden=!food;del.onclick=()=>{try{guard();if(confirm('Ta bort endast matreflektionen för den här dagen?'))save(true)}catch(e){msg.textContent=e.message}};reflectionHost.append(form)
   }
   function render(){
     if(!grid)return;
-    syncDraftOwner();
+    const owner=syncDraftOwner();
+    if(pendingReflection&&owner===pendingReflection.owner&&ready())return;
     if(!ready()){grid.replaceChildren();detail.textContent='Historiken visas när kontot är redo.';appreciated.replaceChildren();reflectionHost.replaceChildren();controls.querySelector('[data-undated]').hidden=true;controls.querySelector('[data-undated] div').replaceChildren();return}
     try{const st=state();controls.querySelector('[data-history-date]').value=selected;controls.querySelectorAll('[data-history-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.historyMode===mode)));
       const days=mode==='week'?Array.from({length:7},(_,i)=>shift(monday(cursor),i)):Array.from({length:new Date(new Date(cursor+'T12:00:00').getFullYear(),new Date(cursor+'T12:00:00').getMonth()+1,0).getDate()},(_,i)=>cursor.slice(0,7)+'-'+String(i+1).padStart(2,'0'));
@@ -64,7 +83,7 @@
     document.querySelector('#calendarPrev').onclick=()=>step(-1);document.querySelector('#calendarNext').onclick=()=>step(1);
     controls.querySelector('[data-liked-prev]').onclick=()=>{appPage--;render()};controls.querySelector('[data-liked-next]').onclick=()=>{appPage++;render()};
     for(const e of ['malix-meals-updated','malix-day-changed','malix-cloud-updated','malix-account-data-ready','malix-day-lock-changed'])document.addEventListener(e,render);
-    window.addEventListener('storage',render);render();
+    if(transactional)document.addEventListener('malix-transactional-updated',render);else window.addEventListener('storage',render);render();
   }
   window.malixOpenFoodHistoryDate=k=>{
     if(!valid(k)||!ready())return;

@@ -6,6 +6,9 @@ on:
       - '.github/workflows/my-day-cloud-idb-4b7b.yml'
       - 'storage-transaction.js'
       - 'food-favorites.js'
+      - 'diary.js'
+      - 'meal-log-polish.js'
+      - 'food-history.js'
       - 'cloud-sync.js'
       - 'my-time-mobile.js'
       - 'my-day-summary.js'
@@ -24,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [full, lifecycle, favorites]
+        suite: [full, lifecycle, favorites, meals]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -75,6 +78,7 @@ jobs:
           export MALIX_TEST_SDK="$RUNNER_TEMP/malix-supabase.js"
           if [ "${{ matrix.suite }}" = lifecycle ]; then export MALIX_LIFECYCLE_ONLY=1; fi
           if [ "${{ matrix.suite }}" = favorites ]; then export MALIX_FAVORITES_ONLY=1; fi
+          if [ "${{ matrix.suite }}" = meals ]; then export MALIX_MEALS_ONLY=1; fi
           node tests/browser/cloud-idb-4b7b.cjs
       - name: Stop disposable database
         if: always()

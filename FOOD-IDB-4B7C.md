@@ -33,3 +33,29 @@ de 26 matgrupperna kan ännu inte köras som integrerad matdel. Den nya
 riktade riktiga Supabase-körningen är en separat matfavoritsvit; tidigare
 4B-körningar och legacy-regression är fortsatt separata. Inga
 produktions-, publicerings- eller slutgodkännanden följer av detta delsteg.
+
+## 4B.7c.2 – isolerad måltids- och reflektionskandidat
+
+Bas: 8e6d5efbf59b5f1630a18c1b60a08a66e79ab14e.
+Det befintliga måltidsformuläret, förenklade matloggen och matkalendern
+kan nu monteras tillsammans med den isolerade lagringsmotorn. Skrivningarna
+har avgränsade kommandon för registrering, historisk rättelse, borttagning
+och matreflektion. Kontot, sessionen, revisionen, råvärdet och båda typerna
+av daglås kontrolleras i den auktoritativa transaktionen. En matreflektion
+ändrar endast sitt eget fält i Min dag. Befintliga äldre poster utan tydligt
+datum visas men ges ingen ny datumtolkning eller skrivväg.
+
+Nya måltider är begränsade till konton med verifierad FREE-behörighet i
+den isolerade körningen; PLUS och okänd behörighet avvisas innan skrivning.
+Historiska rättelser/borttagningar spelar enligt befintligt beslut inte om
+lageravdrag. Inget lager- eller receptbankflöde aktiveras halvvägs.
+Följande måste integreras innan PLUS-registrering öppnas: smart-kitchen
+lageravdrag, manuell lagerjustering, PLUS-lista, tillagnings- och
+portionskopplingar samt receptbankens direkta måltidsskrivningar.
+Övriga läsare, receptvyer och den fullständiga daglåsskrivningen återstår.
+Ingen ny ordinarie appstart eller localStorage-reservväg finns i kandidaten.
+
+Testmiljön laddar befintlig HTML från index, de faktiska tre matmodulerna,
+Min dag, molnmodulen och IndexedDB-adaptern. Den särskilda måltidssviten
+använder endast lokal Supabase och syntetiska konton, även ett PLUS-konto.
+Äldre matregression och de riktade integrationsfallen redovisas separat.

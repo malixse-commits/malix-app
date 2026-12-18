@@ -392,7 +392,15 @@
       require(g===generation&&data.user?.id===c.sub&&typeof c.session_id==='string'&&c.exp*1000>Date.now(),'authentication');
       const status=await bridge(session.access_token,'status');
       require(g===generation,'account-or-session');
-      proof={owner:data.user.id,session:c.session_id,verified:true,expires:c.exp*1000};access=session.access_token;
+      // The isolated meal slice requires an actual account-scoped entitlement
+      // read. No synthetic default and no changes to the ordinary app boot.
+      let foodPlan=null;
+      if(config.foodMeals===true){
+        const entitlement=await sdk.from('user_plus_entitlements').select('user_id').eq('user_id',data.user.id).maybeSingle();
+        require(g===generation,'account-or-session');
+        if(!entitlement.error)foodPlan=entitlement.data?'plus':'free';
+      }
+      proof={owner:data.user.id,session:c.session_id,verified:true,expires:c.exp*1000,foodPlan};access=session.access_token;
       clearTimeout(expiryTimer);expiryTimer=setTimeout(()=>{if(g===generation)invalidate()},Math.max(0,proof.expires-Date.now()));
       return status
     }

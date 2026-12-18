@@ -293,12 +293,60 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null}){
    return {record:next,result:!selected,write:true};
   });
  }
+ // Narrow food commands, not a generic replacement of the meals/day arrays.
+ const MEALS='malix-meals',foodFields=['liked','pleasant','again','easier'];
+ const mealFields=['meal','food','portion','taste','satiety'];
+ const mealDate=m=>{if(typeof m?.date!=='string')return null;const d=new Date(m.date);if(!Number.isFinite(d.getTime()))return null;return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')};
+ function foodDateLocked(d){try{return locked(ensure().raw,d,'day')}catch{return true}}
+ function foodExpected(r,t,k,d){
+  check(t?.key===k&&t.owner===r.owner&&sameToken(t.version,token(r))&&t.raw===value(r.raw,k),'stale');
+  check(!locked(r.raw,d,'day'),'day-locked','Dagen är låst. Inga uppgifter ändrades.');
+ }
+ function mutateMeal(operation,expected){
+  const op=copy(operation),t=copy(expected);check(obj(op)&&['add','edit','delete'].includes(op.action)&&dateOK(op.date),'invalid-operation');
+  return run('readwrite',(r,s)=>{
+   authorized(r,s);foodExpected(r,t,MEALS,op.date);
+   const rows=parse(r.raw,MEALS,[]);
+   if(op.action!=='add')check(Number.isInteger(op.index)&&op.index>=0&&op.index<rows.length&&mealDate(rows[op.index])===op.date,'invalid-meal');
+   if(op.action==='delete')rows.splice(op.index,1);
+   else{
+    check(obj(op.values)&&Object.keys(op.values).length===mealFields.length&&mealFields.every(k=>typeof op.values[k]==='string')&&op.values.food.trim()&&['Frukost','Lunch','Middag','Mellanmål','Kvällsmål'].includes(op.values.meal),'invalid-meal');
+    check(Array.isArray(op.items)&&op.items.every(obj),'invalid-meal');
+    if(op.action==='add'){
+     // No creation in PLUS or unverified entitlement: that flow may change
+     // stock and shopping even for manually entered food.
+     check(s.foodPlan==='free'&&session()?.foodPlan==='free','food-dependency','Måltidens lagerkoppling är inte integrerad. Inget har sparats.');
+     check(op.items.every(x=>x.source!=='smart-kitchen-stock'&&!own(x,'stockId')&&!own(x,'stockAmountAtSelection')),'food-dependency');
+     const date=new Date(op.date+'T12:00:00').toISOString();
+     rows.unshift({...op.values,items:op.items,date,stockEffects:[]});
+    }else{
+     // Historical corrections describe what happened; never replay a debit.
+     const previous=rows[op.index];rows[op.index]={...previous,...op.values,items:op.items,date:previous.date};
+    }
+   }
+   const next={...r,revision:r.revision+1,dirty:true,raw:{...r.raw,[MEALS]:JSON.stringify(rows)}};
+   return {record:next,result:token(next),write:true};
+  });
+ }
+ function saveFoodReflection(d,fields,remove,expected){
+  const t=copy(expected),v=copy(fields);check(dateOK(d)&&typeof remove==='boolean'&&obj(v)&&Object.keys(v).length===foodFields.length&&foodFields.every(k=>typeof v[k]==='string'),'invalid-operation');
+  return run('readwrite',(r,s)=>{
+   authorized(r,s);foodExpected(r,t,DAY,d);
+   const days=parse(r.raw,DAY,{}),day={...(days[d]||{})},old=day.foodReflection;
+   check(old===undefined||obj(old),'invalid-shape');
+   if(remove)delete day.foodReflection;else day.foodReflection={...old,...v};
+   days[d]=day;
+   const next={...r,revision:r.revision+1,dirty:true,raw:{...r.raw,[DAY]:JSON.stringify(days)}};
+   return {record:next,result:token(next),write:true};
+  });
+ }
+ function report(e,target){const el=typeof target==='string'?document.querySelector(target):target;if(el)el.textContent=e?.message||message;else window.alert(e?.message||message)}
  function writeDay(k,v,t,dependencies,date,lockPolicy){
   requireCurrent(t);check(t.key===k&&shapes[k]?.(v),'invalid-change');
   for(const d of dependencies)requireCurrent(d);
   return commit({version:t.version,expected:[t,...dependencies.filter(d=>d.key!==k)].map(d=>[d.key,d.raw]),changes:[[k,JSON.stringify(v)]],date,lockPolicy});
  }
- const api=Object.freeze({bootstrap,refresh,resumeVerified,prepareVerified,syncView,settleSync,recordConflict,listConflicts,restoreConflictCopy,recoveryCopies,lifecycleView,beginLifecycle,releaseClean,clearDeleted,invalidate(){projection=null},get,capture,captureMany,current,requireCurrent,read,token:v=>versions.get(v),commit,writeDay,toggleRecipeFavorite,owner:()=>{const s=session();return ownerOK(s)?s.owner:null},sessionIdentity:()=>{const s=session();return ownerOK(s)?s.owner+':'+s.session:null},ready:()=>{try{ensure();return true}catch{return false}},snapshot:()=>copy(ensure().raw),version:()=>token(ensure()),close(){closed=true;projection=null;channel?.close();db?.close();db=null}});
+ const api=Object.freeze({bootstrap,refresh,resumeVerified,prepareVerified,syncView,settleSync,recordConflict,listConflicts,restoreConflictCopy,recoveryCopies,lifecycleView,beginLifecycle,releaseClean,clearDeleted,invalidate(){projection=null},get,capture,captureMany,current,requireCurrent,read,token:v=>versions.get(v),commit,writeDay,toggleRecipeFavorite,mutateMeal,saveFoodReflection,foodDateLocked,report,owner:()=>{const s=session();return ownerOK(s)?s.owner:null},sessionIdentity:()=>{const s=session();return ownerOK(s)?s.owner+':'+s.session:null},ready:()=>{try{ensure();return true}catch{return false}},snapshot:()=>copy(ensure().raw),version:()=>token(ensure()),close(){closed=true;projection=null;channel?.close();db?.close();db=null}});
  let readGeneration=0;
  const refreshVisible=()=>{if(closed||!ownerOK(session()))return;const generation=++readGeneration;refresh().then(()=>{if(generation===readGeneration)document.dispatchEvent(new CustomEvent('malix-transactional-updated'))}).catch(()=>{if(generation===readGeneration){projection=null;document.dispatchEvent(new CustomEvent('malix-transactional-updated'))}})};
  if(channel)channel.onmessage=refreshVisible;

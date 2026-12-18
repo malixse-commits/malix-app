@@ -18,7 +18,7 @@ async function create(email){return (await json(await req('/auth/v1/admin/users'
 async function login(email){return (await json(await req('/auth/v1/token?grant_type=password',{method:'POST',body:{email,password}}),'login')).access_token}
 async function row(table,id,token){const r=await json(await req('/rest/v1/'+table+'?user_id=eq.'+id+'&select=state,updated_at',{token}),'read');return r[0]||null}
 async function seed(id,token,state){return (await json(await req('/rest/v1/user_app_state?select=state,updated_at',{token,method:'POST',body:{user_id:id,state},prefer:'return=representation'}),'seed'))[0]}
-let origin,holdResponse=null,held=null,browser;const allowed=new Set(['cloud-sync.js','storage-transaction.js','my-time-mobile.js','my-day-summary.js','food-favorites.js']);
+let origin,holdResponse=null,held=null,browser;const allowed=new Set(['cloud-sync.js','storage-transaction.js','my-time-mobile.js','my-day-summary.js','food-favorites.js','diary.js','meal-log-polish.js','food-history.js']);
 const server=http.createServer(async(req,res)=>{
  res.setHeader('Cache-Control','no-store');const n=new URL(req.url,'http://127.0.0.1').pathname;
  if(n==='/sdk.js'){res.setHeader('Content-Type','text/javascript');return res.end(sdk)}
@@ -43,8 +43,13 @@ const server=http.createServer(async(req,res)=>{
   }catch(e){res.writeHead(409);res.end(JSON.stringify({ok:false,code:e.code||'test-bridge-error'}))}
   return
  }
- const config={url:api.origin,anonKey:anon,bridge:'/bridge',name:'malix-4b7-integration-auth',manualTest:n!=='/automatic'};
- res.setHeader('Content-Type','text/html');res.end('<!doctype html><meta charset="utf-8"><title>Malix actual auth integration</title><main><section id="home"></section><section id="dayHub"></section></main><script src="/sdk.js"></script><script src="/storage-transaction.js"></script><script>window.MALIX_TRANSACTIONAL_TEST='+JSON.stringify(config)+'</script><script src="/cloud-sync.js"></script><script src="/my-time-mobile.js"></script><script src="/my-day-summary.js"></script><script src="/food-favorites.js"></script>')
+ const foodMeals=process.env.MALIX_MEALS_ONLY==='1';
+ const config={url:api.origin,anonKey:anon,bridge:'/bridge',name:'malix-4b7-integration-auth',manualTest:n!=='/automatic',foodMeals};
+ const html=foodMeals?fs.readFileSync(path.join(root,'index.html'),'utf8'):'';
+ const food=foodMeals?html.slice(html.indexOf('<section id="foodLog"'),html.indexOf('<section id="recipeBank"')):'';
+ if(foodMeals)assert.ok(food.includes('id="mealForm"')&&food.includes('id="calendarGrid"'));
+ const foodScripts=foodMeals?'<script src="/diary.js"></script><script src="/meal-log-polish.js"></script><script src="/food-history.js"></script>':'';
+ res.setHeader('Content-Type','text/html');res.end('<!doctype html><meta charset="utf-8"><title>Malix actual auth integration</title><main><section id="home"></section><section id="dayHub"></section>'+food+'</main><script src="/sdk.js"></script><script src="/storage-transaction.js"></script><script>window.MALIX_TRANSACTIONAL_TEST='+JSON.stringify(config)+'</script><script src="/cloud-sync.js"></script><script src="/my-time-mobile.js"></script><script src="/my-day-summary.js"></script><script src="/food-favorites.js"></script>'+foodScripts)
 });
 const pass=x=>console.log('PASS 4B7B '+x);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -406,5 +411,52 @@ async function runFoodFavorites(){
  console.log('4B7C PASS favorites old account token rejected after verified account switch');
  await c.close();
 }
-(process.env.MALIX_FAVORITES_ONLY==='1'?runFoodFavorites():process.env.MALIX_LIFECYCLE_ONLY==='1'?runLifecycle():run()).catch(e=>{console.error(e);process.exitCode=1}).finally(async()=>{if(held)release();if(browser)await browser.close();server.close()});
+async function runFoodMeals(){
+ await new Promise((res,rej)=>server.listen(0,'127.0.0.1',res).once('error',rej));origin='http://127.0.0.1:'+server.address().port;browser=await chromium.launch();
+ const mk='malix-meals',kk='malix-smart-kitchen-v1';
+ const oldMeal={meal:'Lunch',food:'Äldre måltid',portion:'',taste:'',satiety:'',date:new Date(d+'T12:00:00').toISOString(),unknown:{keep:7},items:[{id:'old-item',kind:'manual',source:'manual',text:'Äldre måltid',extra:42}]};
+ const undated={meal:'Middag',food:'Utan datum',extra:9},oldReflection={liked:'Tidigare',pleasant:'',again:'',easier:'',unknown:8};
+ const raw={...original,[mk]:JSON.stringify([oldMeal,undated]),[DAY]:JSON.stringify({...JSON.parse(original[DAY]),[d]:{good:'original',unknown:7,foodReflection:oldReflection}}),[FL]:JSON.stringify({[other]:{locked:true}}),[kk]:JSON.stringify({stock:[{id:'untouched',amount:'2 l'}],shopping:[],unknown:9})};
+ const a=await newFixture('meals-a',raw),b=await newFixture('meals-plus',raw);
+ await json(await req('/rest/v1/user_plus_entitlements',{key:admin,method:'POST',body:{user_id:b.id},prefer:'return=representation'}),'synthetic plus setup');
+ const {c,p}=await startFixture(a);p.on('dialog',dlg=>dlg.accept());
+ const pick=async(page,date)=>{await page.evaluate(date=>{malixOpenFoodHistoryDate(date);document.querySelectorAll('#foodLog details').forEach(x=>x.open=true)},date);await page.waitForFunction(()=>document.querySelector('#mealForm')&&!document.querySelector('#mealForm').inert)};
+ const manual=async(page,food)=>{await page.locator('[data-simple-meal="Lunch"]').click();await page.locator('[data-simple-action="other"]').click();await page.locator('#manualMealText').fill(food);await page.locator('#saveManualMeal').click()};
+ await pick(p,d);await manual(p,'Syntetisk ny måltid');await c.setOffline(true);
+ await holdDB(p);await p.locator('#mealForm button[type=submit]').click();await p.waitForFunction(()=>document.querySelector('#mealForm').inert);
+ assert.ok(!(await p.locator('#mealSaved').textContent()).includes('✓'));await releaseDB(p);
+ await expect(p.locator('#mealSaved')).toContainText('Måltiden är sparad');
+ let snap=(await durable(p)).raw,rows=JSON.parse(snap[mk]);
+ assert.equal(rows[0].food,'Syntetisk ny måltid');assert.deepEqual(rows.slice(1),[oldMeal,undated]);assert.equal(snap[kk],raw[kk]);assert.equal(snap[DAY],raw[DAY]);
+ assert.equal(await p.evaluate(k=>localStorage.getItem(k),mk),null);
+ console.log('4B7C2 PASS actual meal form offline with delayed commit and unchanged older meals and stock');
+ await p.locator('#mealHistory [data-meal-edit="1"]').click();await p.locator('#mealNotes').evaluate(x=>x.open=true);await p.locator('#mealForm select[name=taste]').selectOption('😋 Väldigt gott');
+ await p.locator('#mealForm button[type=submit]').click();await expect(p.locator('#mealSaved')).toContainText('är uppdaterad');
+ rows=JSON.parse((await durable(p)).raw[mk]);assert.equal(rows[1].date,oldMeal.date);assert.deepEqual(rows[1].unknown,oldMeal.unknown);assert.equal(rows[1].items[0].extra,42);assert.equal(rows[1].taste,'😋 Väldigt gott');assert.equal((await durable(p)).raw[kk],raw[kk]);
+ await p.locator('#mealHistory [data-meal-delete="0"]').click();await expect(p.locator('#mealHistory')).not.toContainText('Syntetisk ny måltid');assert.equal(JSON.parse((await durable(p)).raw[mk]).length,2);
+ console.log('4B7C2 PASS actual historical edit and delete preserve original date, unknown fields and stock');
+ const reflection=p.locator('[data-food-reflection-form]');await reflection.locator('[name=liked]').fill('Ny matreflektion');
+ await reflection.locator('button[type=submit]').click();await expect(p.locator('[data-food-reflection-status]')).toContainText('Matreflektionen är sparad');
+ let days=JSON.parse((await durable(p)).raw[DAY]);assert.equal(days[d].foodReflection.liked,'Ny matreflektion');assert.equal(days[d].foodReflection.unknown,8);assert.equal(days[d].good,'original');assert.equal(days[d].unknown,7);assert.deepEqual(days[other],JSON.parse(raw[DAY])[other]);
+ await c.setOffline(false);assert.equal(await call(p,'synchronize'),'synced');assert.equal((await row('malix_4b5_state',a.id,a.token)).state[DAY],(await durable(p)).raw[DAY]);
+ await p.reload();await p.waitForFunction(()=>window.malixTransactionalCloud);assert.equal(await call(p,'restart'),'active');await pick(p,d);
+ await expect(p.locator('[data-food-reflection-form] [name=liked]')).toHaveValue('Ny matreflektion');
+ await p.locator('[data-reflection-delete]').click();await expect(p.locator('[data-food-reflection-status]')).toContainText('Matreflektionen är borttagen');
+ assert.equal(JSON.parse((await durable(p)).raw[DAY])[d].foodReflection,undefined);assert.equal(JSON.parse((await durable(p)).raw[DAY])[d].good,'original');
+ console.log('4B7C2 PASS actual food reflection save, cloud persistence, reload and scoped delete preserving Min dag');
+ const status=await p.evaluate(async({mk,other})=>{const t=malixActiveStorage.capture(mk);try{await malixActiveStorage.mutateMeal({action:'add',date:other,values:{meal:'Lunch',food:'Locked',portion:'',taste:'',satiety:''},items:[]},t);return 'incorrect-success'}catch(e){return e.code}},{mk,other});assert.equal(status,'day-locked');
+ await pick(p,other);await expect(p.locator('#mealForm button[type=submit]')).toBeDisabled();assert.equal(await p.locator('[data-food-reflection-form]').count(),0);
+ await pick(p,d);
+ const outcomes=await p.evaluate(async({mk,d})=>{const t=malixActiveStorage.capture(mk),op={action:'add',date:d,values:{meal:'Lunch',food:'Concurrent',portion:'',taste:'',satiety:''},items:[]};return (await Promise.allSettled([malixActiveStorage.mutateMeal(op,t),malixActiveStorage.mutateMeal(op,t)])).map(x=>x.status==='fulfilled'?'committed':x.reason.code)},{mk,d});
+ assert.deepEqual(outcomes.sort(),['committed','stale']);assert.equal(JSON.parse((await durable(p)).raw[mk]).filter(x=>x.food==='Concurrent').length,1);
+ console.log('4B7C2 PASS locked day rejected and concurrent same-revision command commits exactly once');
+ await call(p,'synchronize');const stale=await p.evaluate(k=>malixActiveStorage.capture(k),mk);
+ assert.equal(await call(p,'signOut'),'signed-out');assert.equal(await call(p,'signIn',b.email,password),'legacy');assert.equal(await migrateWhenIdle(p,b),'active');await pick(p,d);
+ const denied=await p.evaluate(async({mk,d,stale})=>{const op={action:'add',date:d,values:{meal:'Lunch',food:'PLUS blocked',portion:'',taste:'',satiety:''},items:[]};const invoke=async t=>{try{await malixActiveStorage.mutateMeal(op,t);return 'incorrect-success'}catch(e){return e.code}};return [await invoke(stale),await invoke(malixActiveStorage.capture(mk))]},{mk,d,stale});
+ assert.deepEqual(denied,['stale','food-dependency']);assert.equal((await durable(p)).raw[mk],raw[mk]);assert.equal((await durable(p)).raw[kk],raw[kk]);
+ console.log('4B7C2 PASS verified different account and PLUS dependency fail closed with no partial writes');
+ await c.close();
+}
+(process.env.MALIX_MEALS_ONLY==='1'?runFoodMeals():process.env.MALIX_FAVORITES_ONLY==='1'?runFoodFavorites():process.env.MALIX_LIFECYCLE_ONLY==='1'?runLifecycle():run()).catch(e=>{console.error(e);process.exitCode=1}).finally(async()=>{if(held)release();if(browser)await browser.close();server.close()});
+
 
