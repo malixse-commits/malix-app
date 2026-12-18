@@ -10,6 +10,7 @@ on:
       - 'meal-log-polish.js'
       - 'food-history.js'
       - 'smart-kitchen.js'
+      - 'meal-stock-bridge.js'
       - 'cloud-sync.js'
       - 'my-time-mobile.js'
       - 'my-day-summary.js'

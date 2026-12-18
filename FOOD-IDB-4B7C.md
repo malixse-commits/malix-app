@@ -70,3 +70,19 @@ skrivning; offline/okänd behörighet stoppar skrivningen. Inga ändringar av
 ordinarie appstart. Externa synkrona köksskrivare är fortsatt blockerade i
 den isolerade körningen; nya PLUS-måltider och tillagning har ännu inte
 aktiverats. Den befintliga molnkonfliktpolicyn är oförändrad.
+
+## 4B.7c.3 – sammanhängande kandidatarbete
+Bas 8c76d1e40d4c2b06d40e99ae8d1e02e967adc385.
+Förråds-/PLUS-transaktioner använder fortsatt samma IDB-post. Vid tillagning
+och PLUS-måltid används ett avgränsat kommando som återspelar de bekräftade
+avdragen på den auktoritativa förrådsversionen, med befintliga enhetsregler.
+Kokhistorik, måltid, rester och berörd inköpslista skrivs samtidigt.
+Historisk rättelse går fortsatt genom den separata måltidsvägen utan avdrag.
+Befintlig receptpanels beräknade saknade varor sparas genom kökskommandot.
+Vid explicit offline tillåts endast tidigare verifierad plan inom samma
+oavbrutna, ännu giltiga sessionsbevis i minnet. Ingen offlinebehörighet
+återställs från localStorage eller vid omladdning utan ny verifiering.
+Nya nätanslutna skrivningar kontrollerar plan på nytt; tidigare accepterade
+lokala uppgifter raderas inte vid indragen plan och synkas eller bevaras
+som konflikt enligt befintlig konfliktpolicy. Inget aktiveras i ordinarie
+appstart. Veckoplanering och egna recept är fortsatt utanför denna kandidat.

@@ -330,6 +330,92 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null,refreshFo
    return {record:next,result:token(next),write:true};
   });
  }
+ // The caller stages user confirmations; the actual deductions are replayed
+ // exactly once on the authoritative record, with the established unit engine.
+ const COOKED='malix-cooked-recipes';
+ const mealTypes=['Frukost','Lunch','Middag','Mellanmål','Kvällsmål'];
+ const effectsEqual=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+ function replayFoodEffects(stock,effects,items,recipe,servings){
+  check(Array.isArray(effects)&&effects.every(obj),'invalid-effects');
+  const staged=copy(stock);staged.stock??=[];staged.shopping??=[];
+  let offset=0;
+  if(items){
+   const linked=window.malixStageMealStock(staged,items).results;
+   check(effectsEqual(effects.slice(0,linked.length),linked),'invalid-effects');
+   offset=linked.length;
+  }
+  // Recipe deductions must correspond to complete confirmed ingredient
+  // allocations from the exact original stock and selected serving count.
+  const allowed=recipe?window.malixAssessRecipeSnapshot(recipe,stock.stock||[],servings).filter(x=>x.status==='enough').map(x=>x.allocation):null;
+  if(allowed){
+   const used=effects.filter(x=>['updated','emptied'].includes(x.status));
+   let cursor=0;
+   for(const allocation of allowed){
+    if(allocation.every((part,i)=>used[cursor+i]?.stockId===part.id&&used[cursor+i]?.requestedAmount===part.quantity))cursor+=allocation.length;
+   }
+   check(cursor===used.length,'invalid-recipe-deduction');
+  }
+  for(const effect of effects.slice(offset)){
+   if(['updated','emptied'].includes(effect.status)){
+    check(typeof effect.stockId==='string'&&effect.stockId,'invalid-effects');
+    const before=staged.stock.find(x=>String(x.id)===effect.stockId);
+    check(before&&before.item===effect.item,'invalid-effects');
+    const result=effect.requestedAmount?window.malixStageKitchenDeduction(staged,effect.stockId,effect.requestedAmount,effect.currentAmount):(!recipe&&effect.status==='emptied'?window.malixStageMealEmpty(staged,effect.stockId):null);
+    check(result&&effectsEqual(result.results[0],effect),'invalid-effects');
+   }else if(effect.shoppingAction==='added'){
+    check(!recipe&&effect.status==='no_match'&&typeof effect.item==='string'&&window.malixStageMealShopping(staged,effect.item),'invalid-effects');
+   }else check(['no_match','multiple_matches','invalid_amount','incompatible_unit','insufficient_stock','skipped_unstructured','user_left_unchanged','missing','short','unknown'].includes(effect.status),'invalid-effects');
+  }
+  return staged;
+ }
+ async function registerFoodOperation(operation,expected){
+  const op=copy(operation),t=copy(expected);
+  check(obj(op)&&['meal','cook'].includes(op.kind)&&dateOK(op.date)&&typeof op.id==='string'&&op.id.length>0&&obj(t),'invalid-operation');
+  check(typeof refreshFoodPlan==='function','food-dependency');
+  const verified=await refreshFoodPlan();
+  check(['free','plus'].includes(verified?.foodPlan),'food-entitlement');
+  return run('readwrite',(r,s)=>{
+   authorized(r,s);foodExpected(r,t.meals,MEALS,op.date);
+   const plus=verified.foodPlan==='plus';
+   check(s.foodPlan===verified.foodPlan&&session()?.foodPlan===verified.foodPlan&&verified.owner===r.owner&&verified.session===r.session&&op.plus===plus,'food-entitlement','Behörigheten har ändrats. Inget har sparats.');
+   const meals=parse(r.raw,MEALS,[]),isCook=op.kind==='cook',effects=op.effects;
+   check(Array.isArray(effects)&&effects.every(obj)&&!meals.some(x=>x.operationId===op.id),'duplicate-operation');
+   let stock,cooked,record;
+   if(plus){
+    foodExpected(r,t.kitchen,KITCHEN,op.date);
+    const original=parse(r.raw,KITCHEN,{stock:[],shopping:[]});
+    check(typeof window.malixStageMealStock==='function'&&typeof window.malixStageKitchenDeduction==='function','food-dependency');
+    stock=replayFoodEffects(original,effects,isCook?null:op.items,isCook?op.recipe:null,op.servings);
+   }else check(effects.length===0,'food-entitlement');
+   if(isCook){
+    foodExpected(r,t.cooked,COOKED,op.date);
+    cooked=parse(r.raw,COOKED,[]);
+    const recipe=op.recipe,servings=op.servings,portions=op.portions,now=new Date(op.at);
+    check(obj(recipe)&&typeof recipe.id==='string'&&recipe.id&&typeof recipe.name==='string'&&recipe.name.trim()&&mealTypes.includes(op.meal)&&mealDate({date:op.at})===op.date,'invalid-recipe');
+    check(servings===null||Number.isSafeInteger(servings)&&servings>0,'invalid-portions');
+    check(Number.isFinite(portions)&&portions>=0&&(plus||portions===0)&&(servings===null||portions<=Math.max(0,servings-1)),'invalid-portions');
+    check(!cooked.some(x=>x.operationId===op.id)&&!meals.some(x=>String(x.recipeId||'')===recipe.id&&x.meal===op.meal&&x.date&&Math.abs(now.getTime()-new Date(x.date).getTime())<2000),'duplicate-operation');
+    if(portions>0){
+     const amount=op.portionText+' portion',parsed=window.malixParseStrictKitchenAmount(amount);
+     check(parsed&&Number(op.portionText.replace(',','.'))===portions&&['Kyl','Frys'].includes(op.place),'invalid-portions');
+     const id='leftover-'+op.id;check(!stock.stock.some(x=>x.id===id),'duplicate-operation');
+     stock.stock.push({id,item:recipe.name,place:op.place,amount,kind:'leftover',recipeId:recipe.id,cookedOperationId:op.id});
+    }
+    cooked.unshift({recipeId:recipe.id,name:recipe.name,date:op.at,operationId:op.id,leftoverPortions:portions,servings});
+    record={meal:op.meal,food:recipe.name,portion:'1 portion',taste:'',satiety:'',recipeId:recipe.id,source:'receptbank',date:op.at,operationId:op.id,stockEffects:effects};
+   }else{
+    check(obj(op.values)&&Object.keys(op.values).length===mealFields.length&&mealFields.every(k=>typeof op.values[k]==='string')&&op.values.food.trim()&&mealTypes.includes(op.values.meal)&&Array.isArray(op.items)&&op.items.every(obj),'invalid-meal');
+    if(!plus)check(op.items.every(x=>x.source!=='smart-kitchen-stock'&&!own(x,'stockId')&&!own(x,'stockAmountAtSelection')),'food-dependency');
+    record={...op.values,items:op.items,date:new Date(op.date+'T12:00:00').toISOString(),operationId:op.id,stockEffects:effects};
+   }
+   meals.unshift(record);
+   const raw={...r.raw,[MEALS]:JSON.stringify(meals)};
+   if(cooked)raw[COOKED]=JSON.stringify(cooked);
+   if(stock)raw[KITCHEN]=JSON.stringify(stock);
+   const next={...r,revision:r.revision+1,dirty:true,raw};
+   return {record:next,result:token(next),write:true};
+  });
+ }
  // Manual kitchen and PLUS shopping changes are one key/one durable write.
  // This command is not exposed as a general storage writer; meal/cooking
  // creation still needs its separate cross-key integration.
@@ -350,6 +436,10 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null,refreshFo
     for(const row of next){
      const id=String(row.id??'');check(id&&!ids.has(id),'invalid-id');ids.add(id);
      const matches=prior.filter(x=>String(x.id??'')===id);check(matches.length<=1,'invalid-id');
+     if(key==='stock'&&(!matches.length||matches[0].amount!==row.amount))check(!!window.malixParseStrictKitchenAmount?.(row.amount),'invalid-amount');
+     if(key==='stock'&&(!matches.length||matches[0].place!==row.place))check(['Kyl','Frys','Skafferi'].includes(row.place),'invalid-place');
+     if(key==='shopping'&&row.requestedAmount&&(!matches.length||matches[0].requestedAmount!==row.requestedAmount))check(!!window.malixParseStrictKitchenAmount?.(row.requestedAmount),'invalid-amount');
+
      if(matches.length){
       const mutable=key==='stock'?['amount','place','stockBatchId']:['requestedAmount'];
       for(const [field,val] of Object.entries(matches[0]))if(!mutable.includes(field))check(own(row,field)&&same(val,row[field]),'unknown-field');
@@ -379,7 +469,7 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null,refreshFo
   for(const d of dependencies)requireCurrent(d);
   return commit({version:t.version,expected:[t,...dependencies.filter(d=>d.key!==k)].map(d=>[d.key,d.raw]),changes:[[k,JSON.stringify(v)]],date,lockPolicy});
  }
- const api=Object.freeze({bootstrap,refresh,resumeVerified,prepareVerified,syncView,settleSync,recordConflict,listConflicts,restoreConflictCopy,recoveryCopies,lifecycleView,beginLifecycle,releaseClean,clearDeleted,invalidate(){projection=null},get,capture,captureMany,current,requireCurrent,read,token:v=>versions.get(v),commit,writeDay,toggleRecipeFavorite,mutateMeal,saveFoodReflection,saveManualKitchen,foodPlan,foodDateLocked,report,owner:()=>{const s=session();return ownerOK(s)?s.owner:null},sessionIdentity:()=>{const s=session();return ownerOK(s)?s.owner+':'+s.session:null},ready:()=>{try{ensure();return true}catch{return false}},snapshot:()=>copy(ensure().raw),version:()=>token(ensure()),close(){closed=true;projection=null;channel?.close();db?.close();db=null}});
+ const api=Object.freeze({bootstrap,refresh,resumeVerified,prepareVerified,syncView,settleSync,recordConflict,listConflicts,restoreConflictCopy,recoveryCopies,lifecycleView,beginLifecycle,releaseClean,clearDeleted,invalidate(){projection=null},get,capture,captureMany,current,requireCurrent,read,token:v=>versions.get(v),commit,writeDay,toggleRecipeFavorite,mutateMeal,registerFoodOperation,saveFoodReflection,saveManualKitchen,foodPlan,foodDateLocked,report,owner:()=>{const s=session();return ownerOK(s)?s.owner:null},sessionIdentity:()=>{const s=session();return ownerOK(s)?s.owner+':'+s.session:null},ready:()=>{try{ensure();return true}catch{return false}},snapshot:()=>copy(ensure().raw),version:()=>token(ensure()),close(){closed=true;projection=null;channel?.close();db?.close();db=null}});
  let readGeneration=0;
  const refreshVisible=()=>{if(closed||!ownerOK(session()))return;const generation=++readGeneration;refresh().then(()=>{if(generation===readGeneration)document.dispatchEvent(new CustomEvent('malix-transactional-updated'))}).catch(()=>{if(generation===readGeneration){projection=null;document.dispatchEvent(new CustomEvent('malix-transactional-updated'))}})};
  if(channel)channel.onmessage=refreshVisible;

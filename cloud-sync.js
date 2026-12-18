@@ -405,9 +405,11 @@
       return status
     }
     // Refresh the account-scoped entitlement before manual kitchen writes.
-    // Unknown/offline access must not authorize a new PLUS write.
+    // During a genuinely offline interval retain only the last verified plan
+    // in the still-valid in-memory account/session proof; never persist a lease.
     async function refreshKitchenPlan(){
       const g=generation,previous=proof;guard(g);
+      if(navigator.onLine===false)return {...previous};
       let plan=null;
       try{
         const result=await sdk.from('user_plus_entitlements').select('user_id').eq('user_id',previous.owner).maybeSingle();

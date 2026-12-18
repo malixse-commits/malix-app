@@ -226,12 +226,17 @@
       const started=session(),editing=editingStorageIndex!==null;
       const expected=editing?editingToken:storage.token(meals);
       // The exact history token and selected day are passed into the
-      // authoritative transaction; PLUS creation remains disabled there.
+      // authoritative transaction; the PLUS path commits all affected keys.
       pending=true;form.inert=true;document.querySelector('#mealSaved').textContent='';
       try{
-        await storage.mutateMeal({action:editing?'edit':'add',date:key,index:editingStorageIndex,values,items},expected);
+        let kitchenResult={results:[],updated:0,emptied:0};
+        if(!editing&&storage.foodPlan()==='plus'){
+          const stock=storage.read('malix-smart-kitchen-v1'),kt=storage.token(stock);
+          kitchenResult=processNewMealKitchen(items,stock);
+          await storage.registerFoodOperation({kind:'meal',id:crypto.randomUUID(),date:key,plus:true,values,items,effects:kitchenResult.results},{meals:expected,kitchen:kt});
+        }else await storage.mutateMeal({action:editing?'edit':'add',date:key,index:editingStorageIndex,values,items},expected);
         if(session()!==started||!storage.ready()||activeKey()!==key)return;
-        if(editing)showEditedMealStatus(values.meal,{results:[]});else showNewMealSavedStatus({results:[]});
+        if(editing)showEditedMealStatus(values.meal,{results:[]});else showNewMealSavedStatus(kitchenResult);
         form.reset();selected.length=0;stopEditing();renderSelected();renderGroups();
         document.dispatchEvent(new CustomEvent('malix-day-changed'));
         document.dispatchEvent(new CustomEvent('malix-meals-updated'));

@@ -485,7 +485,7 @@ requireKitchenAccess();store.requireCurrent(viewToken);if(transactional)await sa
         }
       }else if(addEmptyShopping(st,row.food,'Saknas till recept',metadata)){st.shopping[st.shopping.length-1].requestedAmount=row.missingQuantity;count++}
     }
-    if(count){guard();if(requirePlus&&(window.malixEntitlement?.status!=='plus'||!window.malixEntitlement.isPlus))throw Error('PLUS behövs för den här inköpsfunktionen.');store.requireCurrent(token);save(st);renderData()}return count;
+    if(count){guard();if(requirePlus&&(window.malixEntitlement?.status!=='plus'||!window.malixEntitlement.isPlus))throw Error('PLUS behövs för den här inköpsfunktionen.');store.requireCurrent(token);if(transactional){if(requirePlus)throw Error('Veckoplaneringens skrivväg är ännu inte integrerad.');return saveManual(st).then(()=>{renderData();return count})}save(st);renderData()}return count;
   }
   renderView();
   document.addEventListener('malix-food-preferences-changed',renderData);document.addEventListener('malix-account-data-ready',renderData);document.addEventListener('malix-cloud-updated',renderData);document.addEventListener('malix-entitlement-changed',renderData);if(transactional){document.addEventListener('malix-transactional-updated',renderData);const recheck=()=>{if(window.malixAccountDataReady?.(true))window.malixTransactionalCloud?.refreshKitchenPlan?.().catch(()=>{})};window.addEventListener('online',recheck);window.addEventListener('focus',recheck)}
