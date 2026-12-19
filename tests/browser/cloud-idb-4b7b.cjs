@@ -18,7 +18,7 @@ async function create(email){return (await json(await req('/auth/v1/admin/users'
 async function login(email){return (await json(await req('/auth/v1/token?grant_type=password',{method:'POST',body:{email,password}}),'login')).access_token}
 async function row(table,id,token){const r=await json(await req('/rest/v1/'+table+'?user_id=eq.'+id+'&select=state,updated_at',{token}),'read');return r[0]||null}
 async function seed(id,token,state){return (await json(await req('/rest/v1/user_app_state?select=state,updated_at',{token,method:'POST',body:{user_id:id,state},prefer:'return=representation'}),'seed'))[0]}
-let origin,holdResponse=null,held=null,browser;const allowed=new Set(['cloud-sync.js','storage-transaction.js','my-time-mobile.js','my-day-summary.js','food-favorites.js','diary.js','meal-log-polish.js','food-history.js','smart-kitchen.js','meal-stock-bridge.js']);
+let origin,holdResponse=null,held=null,browser;const allowed=new Set(['cloud-sync.js','storage-transaction.js','my-time-mobile.js','my-day-summary.js','food-favorites.js','diary.js','meal-log-polish.js','food-history.js','smart-kitchen.js','meal-stock-bridge.js','recipe-schema.js','ingredient-catalog.js','user-recipes.js','smart-week-plan.js','recipe-nutrition-v1.js']);
 const server=http.createServer(async(req,res)=>{
  res.setHeader('Cache-Control','no-store');const n=new URL(req.url,'http://127.0.0.1').pathname;
  if(n==='/sdk.js'){res.setHeader('Content-Type','text/javascript');return res.end(sdk)}
@@ -43,13 +43,16 @@ const server=http.createServer(async(req,res)=>{
   }catch(e){res.writeHead(409);res.end(JSON.stringify({ok:false,code:e.code||'test-bridge-error'}))}
   return
  }
- const foodMeals=process.env.MALIX_MEALS_ONLY==='1';
+ const planning=process.env.MALIX_PLANNING_ONLY==='1',foodMeals=process.env.MALIX_MEALS_ONLY==='1'||planning;
  const config={url:api.origin,anonKey:anon,bridge:'/bridge',name:'malix-4b7-integration-auth',manualTest:n!=='/automatic',foodMeals,foodKitchen:foodMeals};
  const html=foodMeals?fs.readFileSync(path.join(root,'index.html'),'utf8'):'';
  const food=foodMeals?html.slice(html.indexOf('<section id="foodLog"'),html.indexOf('<section id="recipeBank"')):'';
  if(foodMeals)assert.ok(food.includes('id="mealForm"')&&food.includes('id="calendarGrid"'));
+ const section=id=>{const i=html.indexOf('<section id="'+id+'"');assert.ok(i>=0);return html.slice(i,html.indexOf('</section>',i)+10)};
+ const planningSections=planning?section('recipeBank')+section('weekPlan'):'';
+ const planningScripts=planning?'<script src="/recipe-schema.js"></script><script src="/ingredient-catalog.js"></script><script src="/user-recipes.js"></script><script src="/smart-week-plan.js"></script><script src="/recipe-nutrition-v1.js"></script>':'';
  const foodScripts=foodMeals?'<script src="/diary.js"></script><script src="/meal-log-polish.js"></script><script src="/food-history.js"></script><script src="/smart-kitchen.js"></script><script src="/meal-stock-bridge.js"></script>':'';
- res.setHeader('Content-Type','text/html');res.end('<!doctype html><meta charset="utf-8"><title>Malix actual auth integration</title><main><section id="home"></section><section id="dayHub"></section>'+food+(foodMeals?'<section id="recipeDetail"><div class="recipe-detail"></div></section>':'')+'</main><script src="/sdk.js"></script><script src="/storage-transaction.js"></script><script>window.MALIX_TRANSACTIONAL_TEST='+JSON.stringify(config)+'</script><script src="/cloud-sync.js"></script><script src="/my-time-mobile.js"></script><script src="/my-day-summary.js"></script><script src="/food-favorites.js"></script>'+foodScripts)
+ res.setHeader('Content-Type','text/html');res.end('<!doctype html><meta charset="utf-8"><title>Malix actual auth integration</title><main><section id="home"></section><section id="dayHub"></section>'+food+(foodMeals?'<section id="recipeDetail"><div class="recipe-detail"></div></section>':'') +planningSections+'</main><script src="/sdk.js"></script><script src="/storage-transaction.js"></script><script>window.MALIX_TRANSACTIONAL_TEST='+JSON.stringify(config)+'</script><script src="/cloud-sync.js"></script><script src="/my-time-mobile.js"></script><script src="/my-day-summary.js"></script><script src="/food-favorites.js"></script>'+foodScripts+planningScripts)
 });
 const pass=x=>console.log('PASS 4B7B '+x);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -649,6 +652,90 @@ async function runFoodMeals(){
  console.log('4B7C3 PASS verified account change removes prior recipe controls and FREE cooking leaves both kitchens intact');
  await c.close();
 }
-(process.env.MALIX_MEALS_ONLY==='1'?runFoodMeals():process.env.MALIX_FAVORITES_ONLY==='1'?runFoodFavorites():process.env.MALIX_LIFECYCLE_ONLY==='1'?runLifecycle():run()).catch(e=>{console.error(e);process.exitCode=1}).finally(async()=>{if(held)release();if(browser)await browser.close();server.close()});
+
+async function runFoodPlanning(){
+ await new Promise((res,rej)=>server.listen(0,'127.0.0.1',res).once('error',rej));origin='http://127.0.0.1:'+server.address().port;browser=await chromium.launch();
+ const rk='malix-user-recipes-v1',wk='malix-week-plan-v1',kk='malix-smart-kitchen-v1';
+ const oldRecipe={id:'user-recipe-old',schemaVersion:1,name:'Tidigare eget recept',language:'sv',tags:[],ingredients:[{rawText:'100 g Potatis',ingredientId:'potatis',amount:100,unit:'g',unknown:7}],steps:['Koka'],servings:2,source:{kind:'user-created'},media:[],createdAt:'2026-10-01T10:00:00Z',updatedAt:'2026-10-01T10:00:00Z',unknown:9};
+ const oldPlan={id:'old-plan',date:d,meal:'Lunch',kind:'text',name:'Tidigare plan',unknown:8};
+ const raw={...original,[rk]:JSON.stringify([oldRecipe]),[wk]:JSON.stringify([oldPlan]),[kk]:JSON.stringify({stock:[{id:'raw-potatis',item:'Potatis',ingredientId:'potatis',kind:'raw',amount:'350 g',place:'Skafferi'},{id:'rest',item:'Syntetisk rest',kind:'leftover',amount:'2 portion',place:'Kyl'}],shopping:[],unknown:5})};
+ const a=await newFixture('planning-plus',raw),b=await newFixture('planning-free',original);
+ await json(await req('/rest/v1/user_plus_entitlements',{key:admin,method:'POST',body:{user_id:a.id},prefer:'return=representation'}),'synthetic plus setup');
+ const {c,p}=await startFixture(a);p.on('dialog',dlg=>dlg.accept());
+ await expect(p.locator('#userRecipeResults')).toContainText('Tidigare eget recept');
+ await p.locator('[data-user-new]').click();const form=p.locator('#userRecipeForm');
+ await form.locator('[name=name]').fill('Syntetisk potatisgryta');
+ await form.locator('[name=servings]').fill('2');
+ await form.locator('[name=ingredients]').fill('500 g Potatis');
+ await form.locator('[name=steps]').fill('Koka potatisen');
+ await c.setOffline(true);
+ await form.locator('button[type=submit]').click();await expect(p.locator('#userRecipeResults')).toContainText('Syntetisk potatisgryta');
+ const newRaw=(await durable(p)).raw,created=JSON.parse(newRaw[rk])[0],id=created.id;
+ assert.deepEqual(JSON.parse(newRaw[rk])[1],oldRecipe);assert.equal(newRaw[wk],raw[wk]);assert.equal(newRaw[kk],raw[kk]);assert.equal(await p.evaluate(k=>localStorage.getItem(k),rk),null);
+ console.log('4B7C4 PASS actual own-recipe form saves offline with exact older data retained');
+ await p.locator('[data-user-open="'+id+'"]').click();await expect(p.locator('#recipeDetail')).toContainText('Syntetisk potatisgryta');
+ await p.locator('[data-user-edit="'+id+'"]').click();await form.locator('[name=tags]').fill('middag');
+ const beforeAbort=(await durable(p)).raw;
+ await p.evaluate(()=>{const original=IDBObjectStore.prototype.put;IDBObjectStore.prototype.put=function(...args){const result=original.apply(this,args);if(this.name==='records'&&args[1]==='active'){IDBObjectStore.prototype.put=original;this.transaction.abort()}return result}});
+ await form.locator('button[type=submit]').click();await expect(form.locator('[data-user-status]')).toContainText('Uppgifterna kunde inte sparas');
+ await expect(form.locator('[name=tags]')).toHaveValue('middag');assert.deepEqual((await durable(p)).raw,beforeAbort);
+ await form.locator('button[type=submit]').click();await expect(p.locator('#userRecipeForm')).toHaveCount(0);
+ assert.deepEqual(JSON.parse((await durable(p)).raw[rk])[0].tags,['middag']);
+ console.log('4B7C4 PASS actual own-recipe edit abort retains draft and retry commits once');
+ const nutrition=await p.evaluate(async id=>MalixUserRecipes.updateIngredientNutrition(id,0,{nutritionGrams:500}),id);assert.equal(nutrition.saved,true);
+ assert.equal(JSON.parse((await durable(p)).raw[rk])[0].ingredients[0].nutritionGrams,500);
+ console.log('4B7C4 PASS existing nutrition update preserves own recipe and unrelated data with verified PLUS');
+ const addButton=p.locator('[data-week-add]').first(),date=await addButton.getAttribute('data-week-add');
+ await addButton.click();const plan=p.locator('[data-week-form]');
+ await plan.locator('[name=kind]').selectOption('recipe');await plan.locator('[name=recipeId]').selectOption(id);
+ await plan.locator('[name=servings]').fill('4');await plan.locator('button[type=submit]').click();await expect(p.locator('[data-week-status]')).toHaveText('Planeringen är sparad.');
+ const planned=(await durable(p)).raw,entry=JSON.parse(planned[wk]).find(x=>x.recipeId===id);assert.equal(entry.servings,4);assert.deepEqual(JSON.parse(planned[wk]).find(x=>x.id===oldPlan.id),oldPlan);
+ assert.equal(planned[kk],raw[kk]);assert.equal(planned['malix-meals'],raw['malix-meals']);
+ await p.locator('[data-week-edit="'+entry.id+'"]').click();await plan.locator('[name=meal]').selectOption('Lunch');await plan.locator('button[type=submit]').click();await expect(p.locator('[data-week-editor] form')).toHaveCount(0);
+ assert.equal(JSON.parse((await durable(p)).raw[wk]).find(x=>x.id===entry.id).meal,'Lunch');
+ console.log('4B7C4 PASS actual planning selects saved own recipe and edits without reserving or debiting stock');
+ await p.locator('[data-week-calculate]').click();await expect(p.locator('[data-week-preview]')).toContainText('Saknas 650 g');
+ await p.locator('[data-week-transfer]').click();await expect(p.locator('[data-week-status]')).toContainText('Inköpslistan är uppdaterad.');
+ let kitchen=JSON.parse((await durable(p)).raw[kk]);assert.deepEqual(kitchen.stock,JSON.parse(raw[kk]).stock);assert.equal(kitchen.shopping.length,1);assert.equal(kitchen.shopping[0].requestedAmount,'650 g');assert.equal(kitchen.unknown,5);
+ await p.locator('[data-week-calculate]').click();await p.locator('[data-week-transfer]').click();await expect(p.locator('[data-week-status]')).toContainText('Inga nya inköpsposter.');
+ assert.equal(JSON.parse((await durable(p)).raw[kk]).shopping.length,1);
+ console.log('4B7C4 PASS actual scaled weekly shopping transfer preserves stock and avoids duplicate entries');
+ await p.locator('[data-week-add="'+date+'"]').click();await plan.locator('[name=kind]').selectOption('leftover');await plan.locator('[name=stockId]').selectOption('rest');await plan.locator('button[type=submit]').click();await expect(p.locator('[data-week-editor] form')).toHaveCount(0);
+ const rest=JSON.parse((await durable(p)).raw[wk]).find(x=>x.stockId==='rest');assert.ok(rest);
+ await p.locator('[data-week-delete="'+rest.id+'"]').click();await expect(p.locator('[data-week-delete="'+rest.id+'"]')).toHaveCount(0);
+ assert.deepEqual(JSON.parse((await durable(p)).raw[kk]).stock,JSON.parse(raw[kk]).stock);
+ await c.setOffline(false);assert.equal(await call(p,'synchronize'),'synced');
+ const aState=(await row('malix_4b5_state',a.id,a.token)).state;for(const k of [rk,wk,kk])assert.equal(aState[k],(await durable(p)).raw[k]);
+ console.log('4B7C4 PASS leftover planning and removal have no stock effects; offline changes sync exact data');
+ // Same-origin stale editor after another legitimate save.
+ const ev=p.waitForEvent('popup');await p.evaluate(()=>window.open(location.href,'_blank'));const tab=await ev;await tab.waitForFunction(()=>window.malixTransactionalCloud);
+ assert.equal(await call(tab,'restart'),'active');
+ await tab.locator('[data-user-new]').click();await tab.locator('#userRecipeForm [name=name]').fill('Gammalt utkast');await tab.locator('#userRecipeForm [name=ingredients]').fill('100 g Potatis');await tab.locator('#userRecipeForm [name=steps]').fill('Koka');
+ await p.locator('[data-week-add]').first().click();await plan.locator('[name=name]').fill('Nyare plan');await plan.locator('button[type=submit]').click();await expect(p.locator('[data-week-editor] form')).toHaveCount(0);
+ await tab.locator('#userRecipeForm button[type=submit]').click();await expect(tab.locator('[data-user-status]')).toContainText('Uppgifterna har ändrats');await expect(tab.locator('#userRecipeForm [name=name]')).toHaveValue('Gammalt utkast');
+ assert.ok(!JSON.parse((await durable(p)).raw[rk]).some(x=>x.name==='Gammalt utkast'));await tab.close();
+ assert.equal(await call(p,'synchronize'),'synced');
+ console.log('4B7C4 PASS stale same-origin editor keeps draft and cannot overwrite a newer revision');
+ // Divergence on two independent devices: preserve both whole versions.
+ const dc=await context(),dp=await open(dc);assert.equal(await call(dp,'signIn',a.email,password),'active');
+ async function planText(page,name){await page.locator('[data-week-add]').first().click();const f=page.locator('[data-week-form]');await f.locator('[name=name]').fill(name);await f.locator('button[type=submit]').click();await expect(page.locator('[data-week-editor] form')).toHaveCount(0)}
+ await c.setOffline(true);await dc.setOffline(true);await planText(p,'Plan enhet A');await planText(dp,'Plan enhet B');
+ const deviceB=(await durable(dp)).raw;await c.setOffline(false);assert.equal(await call(p,'synchronize'),'synced');await dc.setOffline(false);assert.equal(await call(dp,'synchronize'),'conflict');assert.deepEqual((await durable(dp)).raw,deviceB);await dc.close();
+ console.log('4B7C4 PASS independent offline planning versions preserve conflict copies');
+ // Entitlement revocation preserves existing data and account switch clears UI.
+ await req('/rest/v1/user_plus_entitlements?user_id=eq.'+a.id,{key:admin,method:'DELETE'});await call(p,'refreshKitchenPlan');
+ assert.equal(await p.evaluate(()=>malixHasKitchenAccess()),false);await expect(p.locator('[data-week-calculate]')).toBeHidden();
+ const beforeRevoke=(await durable(p)).raw;await p.locator('[data-week-add]').first().click();await expect(plan.locator('[name=kind] option[value=leftover]')).toHaveCount(0);
+ assert.deepEqual((await durable(p)).raw,beforeRevoke);
+ await p.locator('[data-user-new]').click();await form.locator('[name=name]').fill('Privat utkast');
+ assert.equal(await call(p,'signOut'),'signed-out');await expect(p.locator('#userRecipeForm')).toHaveCount(0);await expect(p.locator('[data-week-form]')).toHaveCount(0);
+ assert.equal(await call(p,'signIn',b.email,password),'legacy');assert.equal(await migrateWhenIdle(p,b),'active');
+ assert.equal((await durable(p)).raw[rk],undefined);assert.equal((await durable(p)).raw[wk],undefined);
+ await expect(p.locator('#userRecipeResults')).not.toContainText('Syntetisk potatisgryta');
+ assert.deepEqual((await row('malix_4b5_state',a.id,a.token)).state,beforeRevoke);
+ console.log('4B7C4 PASS revoked PLUS and verified account change preserve data and clear old drafts');
+ await c.close();
+}
+(process.env.MALIX_PLANNING_ONLY==='1'?runFoodPlanning():process.env.MALIX_MEALS_ONLY==='1'?runFoodMeals():process.env.MALIX_FAVORITES_ONLY==='1'?runFoodFavorites():process.env.MALIX_LIFECYCLE_ONLY==='1'?runLifecycle():run()).catch(e=>{console.error(e);process.exitCode=1}).finally(async()=>{if(held)release();if(browser)await browser.close();server.close()});
 
 

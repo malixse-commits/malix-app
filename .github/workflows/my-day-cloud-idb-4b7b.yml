@@ -11,6 +11,9 @@ on:
       - 'food-history.js'
       - 'smart-kitchen.js'
       - 'meal-stock-bridge.js'
+      - 'smart-week-plan.js'
+      - 'user-recipes.js'
+      - 'recipe-nutrition-v1.js'
       - 'cloud-sync.js'
       - 'my-time-mobile.js'
       - 'my-day-summary.js'
@@ -29,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [full, lifecycle, favorites, meals]
+        suite: [full, lifecycle, favorites, meals, planning]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -43,6 +46,9 @@ jobs:
           node --check storage-transaction.js
           node --check cloud-sync.js
           node --check food-favorites.js
+          node --check smart-week-plan.js
+          node --check user-recipes.js
+          node --check recipe-nutrition-v1.js
           npm install --prefix "$RUNNER_TEMP/malix-tools" --no-audit --no-fund --save-exact supabase@2.122.0 @playwright/test@1.56.1
           echo "$RUNNER_TEMP/malix-tools/node_modules/.bin" >> "$GITHUB_PATH"
           echo "MALIX_TEST_TOOLS=$RUNNER_TEMP/malix-tools" >> "$GITHUB_ENV"
@@ -81,6 +87,7 @@ jobs:
           if [ "${{ matrix.suite }}" = lifecycle ]; then export MALIX_LIFECYCLE_ONLY=1; fi
           if [ "${{ matrix.suite }}" = favorites ]; then export MALIX_FAVORITES_ONLY=1; fi
           if [ "${{ matrix.suite }}" = meals ]; then export MALIX_MEALS_ONLY=1; fi
+          if [ "${{ matrix.suite }}" = planning ]; then export MALIX_PLANNING_ONLY=1; fi
           node tests/browser/cloud-idb-4b7b.cjs
       - name: Stop disposable database
         if: always()

@@ -6,7 +6,9 @@
   const num=value=>{const n=Number(String(value??'').replace(',','.'));return Number.isFinite(n)?n:null};
   const data=()=>window.MalixNutritionDataV1;
   const calculator=()=>window.MalixNutritionPlusV1;
-  const isPlus=()=>window.malixAccountDataReady?.(true)===true&&window.malixEntitlement?.status==='plus'&&window.malixEntitlement.isPlus===true;
+  const transactional=window.malixActiveStorage;
+  const identity=()=>transactional?transactional.sessionIdentity():localStorage.getItem('malixLocalOwnerV1');
+  const isPlus=()=>window.malixAccountDataReady?.(true)===true&&(transactional?transactional.foodPlan()==='plus':window.malixEntitlement?.status==='plus'&&window.malixEntitlement.isPlus===true);
   const validServings=value=>typeof value==='number'&&Number.isFinite(value)&&value>0;
 
   function gramsForIngredient(ingredient){
@@ -100,11 +102,11 @@
       .trim();
   }
 
-  function updateUserIngredient(recipeId,index,patch){if(!isPlus())return {saved:false};
-    return window.MalixUserRecipes?.updateIngredientNutrition?.(recipeId,index,patch)||{saved:false};
+  function updateUserIngredient(recipeId,index,patch,expected){if(!isPlus())return {saved:false};
+    return window.MalixUserRecipes?.updateIngredientNutrition?.(recipeId,index,patch,expected)||{saved:false};
   }
 
-  function chooseFood(recipeId,index,ingredient){if(!isPlus())return;
+  async function chooseFood(recipeId,index,ingredient,expected){if(!isPlus())return;const started=identity();
     const initial=cleanSearchText(ingredient?.rawText),query=window.prompt('Sök i Livsmedelsverkets lokala näringsdata. Texten används bara för kandidater – du väljer själv exakt livsmedel.',initial);
     if(query===null)return;
     const matches=data()?.search?.(query,8)||[];
@@ -114,19 +116,20 @@
     if(answer===null)return;
     const chosen=matches[Number(answer)-1];
     if(!chosen){window.alert('Ogiltigt val. Ingen koppling gjordes.');return}
-    const saved=updateUserIngredient(recipeId,index,{nutritionRef:{source:'livsmedelsverket',foodNumber:chosen.foodNumber,sourceVersion:data()?.datasetVersion}});
+    try{let saved=updateUserIngredient(recipeId,index,{nutritionRef:{source:'livsmedelsverket',foodNumber:chosen.foodNumber,sourceVersion:data()?.datasetVersion}},expected);
+    if(transactional)saved=await saved;if(started!==identity()||!isPlus())return;
     if(!saved?.saved){window.alert('Kopplingen kunde inte sparas.');return}
-    window.openRecipe?.(recipeId);
+    window.openRecipe?.(recipeId)}catch(e){if(started===identity()&&isPlus())window.alert(e.message)}
   }
 
-  function setGrams(recipeId,index){if(!isPlus())return;
+  async function setGrams(recipeId,index,expected){if(!isPlus())return;const started=identity();
     const answer=window.prompt('Ange den faktiska vikten i gram.','');
     if(answer===null)return;
     const grams=num(answer);
     if(grams==null||grams<=0){window.alert('Ange en vikt större än 0 gram.');return}
-    const saved=updateUserIngredient(recipeId,index,{nutritionGrams:grams});
+    try{let saved=updateUserIngredient(recipeId,index,{nutritionGrams:grams},expected);if(transactional)saved=await saved;if(started!==identity()||!isPlus())return;
     if(!saved?.saved){window.alert('Vikten kunde inte sparas.');return}
-    window.openRecipe?.(recipeId);
+    window.openRecipe?.(recipeId)}catch(e){if(started===identity()&&isPlus())window.alert(e.message)}
   }
 
   function userControlsHtml(recipe){
@@ -150,7 +153,7 @@
     const root=document.querySelector('#recipeDetail');
     if(!root)return;
     const previous=root.querySelector('[data-recipe-nutrition-v1]'),article=root.querySelector('[data-user-recipe-id]');
-    const owner=localStorage.getItem('malixLocalOwnerV1');
+    const owner=identity();
     if(!isPlus()||!article||article.dataset.userRecipeId!==String(id)||article.dataset.recipeOwner!==owner){previous?.remove();return}
     const wasOpen=previous?.querySelector('details')?.open===true;previous?.remove();
 
@@ -171,8 +174,9 @@
     if(cooked)article.insertBefore(section,cooked);else article.appendChild(section);
 
     if(userRecipe){
-      section.querySelectorAll('[data-recipe-nutrition-link]').forEach(button=>button.addEventListener('click',()=>chooseFood(recipe.id,Number(button.dataset.recipeNutritionLink),recipe.ingredients[Number(button.dataset.recipeNutritionLink)])));
-      section.querySelectorAll('[data-recipe-nutrition-grams]').forEach(button=>button.addEventListener('click',()=>setGrams(recipe.id,Number(button.dataset.recipeNutritionGrams))));
+      const expected=transactional?.capture('malix-user-recipes-v1');
+      section.querySelectorAll('[data-recipe-nutrition-link]').forEach(button=>button.addEventListener('click',()=>chooseFood(recipe.id,Number(button.dataset.recipeNutritionLink),recipe.ingredients[Number(button.dataset.recipeNutritionLink)],expected)));
+      section.querySelectorAll('[data-recipe-nutrition-grams]').forEach(button=>button.addEventListener('click',()=>setGrams(recipe.id,Number(button.dataset.recipeNutritionGrams),expected)));
     }
   }
 
@@ -186,7 +190,7 @@
     return result;
   };
 
-  for(const event of ['malix-account-data-ready','malix-entitlement-changed','malix-cloud-updated'])document.addEventListener(event,()=>{
+  for(const event of ['malix-account-data-ready','malix-entitlement-changed','malix-cloud-updated',...(transactional?['malix-transactional-updated']:[])])document.addEventListener(event,()=>{
     if(currentRecipeId==null)return;
     renderCurrent();
   });

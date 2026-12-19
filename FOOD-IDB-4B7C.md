@@ -86,3 +86,41 @@ Nya nätanslutna skrivningar kontrollerar plan på nytt; tidigare accepterade
 lokala uppgifter raderas inte vid indragen plan och synkas eller bevaras
 som konflikt enligt befintlig konfliktpolicy. Inget aktiveras i ordinarie
 appstart. Veckoplanering och egna recept är fortsatt utanför denna kandidat.
+
+## 4B.7c.4 – veckoplanering och egna recept (kandidat)
+Bas: ba5ea032058236d81ee52cab3ee3d709b185f807. Endast my-day-review och den isolerade teststarten.
+
+- `smart-week-plan.js`: läsning av veckoplan, recept/favoriter, förråd och
+  preferensrevision; nya separata kommandon för tillägg, ändring/flytt och
+  borttagning. Planering är inte en måltidsregistrering, reserverar inte
+  förråd och ändrar inte historik eller daglås. PLUS krävs fortsatt vid
+  val av rester och inköpsberäkning. Referenser kontrolleras mot aktuell
+  transaktion; saknade äldre recept kan fortfarande visas och tas bort.
+- `user-recipes.js`: läsning, eget receptformulär, detalj, redigering,
+  borttagning och frivillig näringskoppling väljer den aktiva IDB-vägen
+  när den isolerade monte­ringen är aktiv. Receptvalideringen återanvänds
+  och ändring av en post byter inte ut övriga rader. Äldre fält, källor,
+  media och skapandedatum bevaras; nutrition ändrar endast en ingrediens
+  och kräver verifierad PLUS-plan. Befintliga receptreferenser i
+  historik, favoriter och veckoplan raderas inte tillsammans med receptet.
+- `recipe-nutrition-v1.js`: befintliga frivilliga kopplingskontroller
+  använder aktiv sessionsidentitet, exakt receptversion och inväntar
+  sparbeskedet. Ingen ny näringsberäkning.
+- `smart-kitchen.js`: veckans beräknade inköpsbehov använder samma
+  beräkningsmotor och befintligt avgränsat kökskommando. Ingen råvaru­
+  förbrukning vid planering. Samma IDB-revision skyddar alla beroenden.
+- Den befintliga konservativa molnkonfliktpolicyn används även för dessa
+  nycklar; konflikt innebär bevarande av båda versionerna, inte blind
+  sammanslagning. Offlinebehörigheten följer den verifierade sessionen.
+- Redaktionella läsare: inspirationslistan hämtar egna recept via
+  `MalixUserRecipes.list`, receptdetalj via `getById`; favoriter och
+  kokpanel återanvänder de tidigare delmomentens gränssnitt.
+
+Testsviten `planning` monterar faktiska recept- och veckoplanformulär,
+schema och ingredienskatalog, köksmodul samt befintlig lokal Supabase-
+och IDB-testmiljö med syntetiska konton. Näringskopplingens skrivkommando
+testas via modulens befintliga API, inte hela Livsmedelsverkets sökvy.
+Ingen ändring av `index.html`, ordinarie appstart eller produktionsdata.
+FREE-handlingslista, automatisk köksrensning, matdelens egna låskontroller,
+övriga legacy-läsare och fullständig appstart är ännu inte helt anslutna.
+Detta är en kandidat, inte slutgodkänd innan körning och granskning.
