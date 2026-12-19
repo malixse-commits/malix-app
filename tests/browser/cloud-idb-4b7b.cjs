@@ -18,7 +18,7 @@ async function create(email){return (await json(await req('/auth/v1/admin/users'
 async function login(email){return (await json(await req('/auth/v1/token?grant_type=password',{method:'POST',body:{email,password}}),'login')).access_token}
 async function row(table,id,token){const r=await json(await req('/rest/v1/'+table+'?user_id=eq.'+id+'&select=state,updated_at',{token}),'read');return r[0]||null}
 async function seed(id,token,state){return (await json(await req('/rest/v1/user_app_state?select=state,updated_at',{token,method:'POST',body:{user_id:id,state},prefer:'return=representation'}),'seed'))[0]}
-let origin,holdResponse=null,held=null,browser;const allowed=new Set(['cloud-sync.js','storage-transaction.js','my-time-mobile.js','my-day-summary.js','food-favorites.js','diary.js','meal-log-polish.js','food-history.js','smart-kitchen.js','meal-stock-bridge.js','recipe-schema.js','ingredient-catalog.js','user-recipes.js','smart-week-plan.js','nutrition-data-v1.js','recipe-nutrition-v1.js']);
+let origin,holdResponse=null,held=null,browser;const allowed=new Set(['cloud-sync.js','storage-transaction.js','my-time-mobile.js','my-day-summary.js','food-favorites.js','diary.js','meal-log-polish.js','food-history.js','smart-kitchen.js','meal-stock-bridge.js','recipe-schema.js','ingredient-catalog.js','user-recipes.js','smart-week-plan.js','nutrition-data-v1.js','recipe-nutrition-v1.js','food-day-lock.js','calm-navigation.js','kitchen-item-cleanup.js','nutrition-plus.js','food-preferences.js','food-bank.js']);
 const server=http.createServer(async(req,res)=>{
  res.setHeader('Cache-Control','no-store');const n=new URL(req.url,'http://127.0.0.1').pathname;
  if(n==='/sdk.js'){res.setHeader('Content-Type','text/javascript');return res.end(sdk)}
@@ -43,7 +43,7 @@ const server=http.createServer(async(req,res)=>{
   }catch(e){res.writeHead(409);res.end(JSON.stringify({ok:false,code:e.code||'test-bridge-error'}))}
   return
  }
- const planning=process.env.MALIX_PLANNING_ONLY==='1',foodMeals=process.env.MALIX_MEALS_ONLY==='1'||planning;
+ const remaining=process.env.MALIX_REMAINING_FOOD_ONLY==='1',planning=process.env.MALIX_PLANNING_ONLY==='1',foodMeals=process.env.MALIX_MEALS_ONLY==='1'||planning||remaining;
  const config={url:api.origin,anonKey:anon,bridge:'/bridge',name:'malix-4b7-integration-auth',manualTest:n!=='/automatic',foodMeals,foodKitchen:foodMeals};
  const html=foodMeals?fs.readFileSync(path.join(root,'index.html'),'utf8'):'';
  const food=foodMeals?html.slice(html.indexOf('<section id="foodLog"'),html.indexOf('<section id="recipeBank"')):'';
@@ -51,8 +51,12 @@ const server=http.createServer(async(req,res)=>{
  const section=id=>{const i=html.indexOf('<section id="'+id+'"');assert.ok(i>=0);return html.slice(i,html.indexOf('</section>',i)+10)};
  const planningSections=planning?section('recipeBank')+section('weekPlan'):'';
  const planningScripts=planning?'<script src="/recipe-schema.js"></script><script src="/ingredient-catalog.js"></script><script src="/user-recipes.js"></script><script src="/smart-week-plan.js"></script><script src="/nutrition-data-v1.js"></script><script src="/recipe-nutrition-v1.js"></script>':'';
+ const dashboard=remaining?html.match(/<section class="panel dashboard-panel">[\s\S]*?<\/section>/)?.[0]||'':'';
+ if(remaining)assert.ok(dashboard.includes('id="dayLockButton"'));
+ const home=remaining?'<section id="home" class="view active-view">'+dashboard+'</section><section id="dayHub" class="view"></section>':'<section id="home"></section><section id="dayHub"></section>';
+ const remainingScripts=remaining?'<script src="/calm-navigation.js"></script><script src="/food-preferences.js"></script><script src="/food-bank.js"></script><script src="/nutrition-data-v1.js"></script><script src="/nutrition-plus.js"></script><script src="/food-day-lock.js"></script><script src="/kitchen-item-cleanup.js"></script>':'';
  const foodScripts=foodMeals?'<script src="/diary.js"></script><script src="/meal-log-polish.js"></script><script src="/food-history.js"></script><script src="/smart-kitchen.js"></script><script src="/meal-stock-bridge.js"></script>':'';
- res.setHeader('Content-Type','text/html');res.end('<!doctype html><meta charset="utf-8"><title>Malix actual auth integration</title><main><section id="home"></section><section id="dayHub"></section>'+food+(foodMeals?'<section id="recipeDetail"><div class="recipe-detail"></div></section>':'') +planningSections+'</main><script src="/sdk.js"></script><script src="/storage-transaction.js"></script><script>window.MALIX_TRANSACTIONAL_TEST='+JSON.stringify(config)+'</script><script src="/cloud-sync.js"></script><script src="/my-time-mobile.js"></script><script src="/my-day-summary.js"></script><script src="/food-favorites.js"></script>'+foodScripts+planningScripts)
+ res.setHeader('Content-Type','text/html');res.end('<!doctype html><meta charset="utf-8"><title>Malix actual auth integration</title><main>'+home+food+(foodMeals?'<section id="recipeDetail"><div class="recipe-detail"></div></section>':'') +planningSections+'</main><script src="/sdk.js"></script><script src="/storage-transaction.js"></script><script>window.MALIX_TRANSACTIONAL_TEST='+JSON.stringify(config)+'</script><script src="/cloud-sync.js"></script><script src="/my-time-mobile.js"></script><script src="/my-day-summary.js"></script><script src="/food-favorites.js"></script>'+foodScripts+planningScripts+remainingScripts)
 });
 const pass=x=>console.log('PASS 4B7B '+x);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -820,6 +824,85 @@ async function verifyPlanningReview(){
  }finally{await c.close()}
 }
 
-(process.env.MALIX_PLANNING_ONLY==='1'?runFoodPlanning():process.env.MALIX_MEALS_ONLY==='1'?runFoodMeals():process.env.MALIX_FAVORITES_ONLY==='1'?runFoodFavorites():process.env.MALIX_LIFECYCLE_ONLY==='1'?runLifecycle():run()).catch(e=>{console.error(e);process.exitCode=1}).finally(async()=>{if(held)release();if(browser)await browser.close();server.close()});
+
+async function runRemainingFood(){
+ await new Promise((res,rej)=>server.listen(0,'127.0.0.1',res).once('error',rej));origin='http://127.0.0.1:'+server.address().port;browser=await chromium.launch();
+ const sk='malix-shopping-list-v1',kk='malix-smart-kitchen-v1',pk='malix-food-preferences-v1',mk='malix-meals',legacyKey='malix-day-finalized-'+d;
+ const oldShop={id:'old-shopping',text:'Tidigare vara',done:false,source:'egen',createdAt:'2026-10-01T10:00:00Z',unknown:9};
+ const oldStock={id:'old-stock',item:'200 g Potatis',amount:'500 g',place:'Skafferi',unknown:8},protectedStock={id:'protected',item:'100 g Skyddad identitet',amount:'100 g',place:'Kyl',kind:'raw',unknown:7},oldAuto={id:'old-auto',item:'2 st Äpple',requestedAmount:'2 st',unknown:6};
+ const kitchen={stock:[oldStock,protectedStock],shopping:[oldAuto],unknown:5};
+ const raw={...original,[sk]:JSON.stringify([oldShop]),[kk]:JSON.stringify(kitchen),[pk]:JSON.stringify({glutenFree:false,lactoseFree:false,unknown:8}),[FL]:JSON.stringify({[other]:{locked:true,unknown:7}}),[LK]:JSON.stringify({[other]:{lockedAt:'2026-10-02T10:00:00Z'}}),[legacyKey]:'true'};
+ const a=await newFixture('remaining-free',raw),b=await newFixture('remaining-plus',raw);
+ await json(await req('/rest/v1/user_plus_entitlements',{key:admin,method:'POST',body:{user_id:b.id},prefer:'return=representation'}),'synthetic plus setup');
+ const snapshot=async p=>(await durable(p)).raw,unchanged=(before,after,k)=>assert.deepEqual(Object.fromEntries(Object.entries(after).filter(([x])=>x!==k)),Object.fromEntries(Object.entries(before).filter(([x])=>x!==k)));
+ const sync=async(p,f)=>{assert.equal(await call(p,'synchronize'),'synced');assert.deepEqual((await row('malix_4b5_state',f.id,f.token)).state,await snapshot(p))};
+ const abortNext=async p=>p.evaluate(()=>{const original=IDBObjectStore.prototype.put;IDBObjectStore.prototype.put=function(...args){const result=original.apply(this,args);if(this.name==='records'&&args[1]==='active'){IDBObjectStore.prototype.put=original;this.transaction.abort()}return result}});
+ const pick=async(p,date)=>{await p.evaluate(date=>{malixOpenFoodHistoryDate(date);document.querySelectorAll('#foodLog details').forEach(x=>x.open=true)},date);await p.waitForFunction(()=>window.malixSelectedDateKey===date,date)};
+ const openShop=async p=>{await p.locator('#home [data-calm-open="foodHub"]').click();await p.locator('#foodHub [data-calm-open="freeShoppingList"]').click();await expect(p.locator('#freeShoppingList')).toHaveClass(/active-view/)};
+ const {c,p}=await startFixture(a);p.on('dialog',dlg=>dlg.accept());
+ try{
+  await openShop(p);const input=p.locator('#freeShoppingInput'),status=p.locator('#freeShoppingStatus');
+  await expect(p.locator('#freeShoppingItems')).toContainText(oldShop.text);const before=await snapshot(p);
+  assert.equal(before[kk],raw[kk]);await c.setOffline(true);
+  await input.fill('Syntetisk mjölk');await abortNext(p);await p.locator('#freeShoppingAdd').click();
+  await expect(status).toContainText('Uppgifterna kunde inte sparas');await expect(input).toHaveValue('Syntetisk mjölk');assert.deepEqual(await snapshot(p),before);
+  await p.locator('#freeShoppingAdd').click();await expect(status).toContainText('Tillagt');const created=JSON.parse((await snapshot(p))[sk]).find(x=>x.text==='Syntetisk mjölk');assert.ok(created);
+  await input.fill('syntetisk mjölk');await p.locator('#freeShoppingAdd').click();await expect(status).toContainText('finns redan');
+  await p.locator('[data-free-shop-check="'+created.id+'"]').check();await expect(status).toContainText('uppdaterad');
+  assert.equal(JSON.parse((await snapshot(p))[sk]).find(x=>x.id===created.id).done,true);
+  await p.locator('[data-free-shop-delete="'+created.id+'"]').click();await expect(status).toContainText('Borttaget');
+  assert.deepEqual(JSON.parse((await snapshot(p))[sk]),[oldShop]);unchanged(before,await snapshot(p),sk);
+  await input.fill('Sparad FREE-vara');await p.locator('#freeShoppingAdd').click();await expect(status).toContainText('Tillagt');await c.setOffline(false);await sync(p,a);
+  const saved=await snapshot(p);await p.reload();await p.waitForFunction(()=>window.malixTransactionalCloud);assert.equal(await call(p,'restart'),'active');assert.deepEqual(await snapshot(p),saved);await openShop(p);await expect(p.locator('#freeShoppingItems')).toContainText('Sparad FREE-vara');assert.equal(await p.evaluate(k=>localStorage.getItem(k),sk),null);
+  console.log('4B7C5 PASS actual FREE list add, duplicate check, durable abort/retry, checkbox and delete; exact kitchen unchanged and offline sync/reload');
+
+  await pick(p,d);const lock=p.locator('#dayLockButton'),lockStatus=p.locator('#dayLockStatus');
+  await expect(lock).toContainText('Lås upp');const beforeLock=await snapshot(p);
+  await lock.click();await expect(lock).toContainText('Avsluta och lås');let after=await snapshot(p);
+  assert.equal(JSON.parse(after[FL])[d].locked,false);assert.deepEqual(JSON.parse(after[FL])[other],JSON.parse(beforeLock[FL])[other]);unchanged(beforeLock,after,FL);
+  await lock.click();await expect(lock).toContainText('Lås upp');await expect(p.locator('#mealForm button[type=submit]')).toBeDisabled();assert.equal(JSON.parse((await snapshot(p))[FL])[d].locked,true);
+  const locked=await snapshot(p);await abortNext(p);await lock.click();await expect(lockStatus).toContainText('Uppgifterna kunde inte sparas');assert.deepEqual(await snapshot(p),locked);await expect(lock).toContainText('Lås upp');
+  await lock.click();await expect(lock).toContainText('Avsluta och lås');await expect(p.locator('#mealForm button[type=submit]')).toBeEnabled();
+  await pick(p,other);await lock.click();await expect(lock).toContainText('Avsluta och lås');await expect(p.locator('#mealForm button[type=submit]')).toBeDisabled();assert.equal((await snapshot(p))[LK],raw[LK]);assert.deepEqual(JSON.parse((await snapshot(p))[FL])[other],{locked:false,unknown:7});await sync(p,a);
+  console.log('4B7C5 PASS actual food day lock/unlock, legacy marker override, abort/retry, meal disabled by either lock and time lock unchanged');
+
+  const prefsBefore=await snapshot(p);await p.locator('#home [data-calm-open="settingsHub"]').click();await p.locator('#foodPreferences summary').click();await expect(p.locator('#glutenFreeChoice')).toBeEnabled();
+  await p.locator('#glutenFreeChoice').check();await expect.poll(async()=>JSON.parse((await snapshot(p))[pk]).glutenFree).toBe(true);
+  assert.deepEqual(JSON.parse((await snapshot(p))[pk]),{glutenFree:true,lactoseFree:false,unknown:8});unchanged(prefsBefore,await snapshot(p),pk);await sync(p,a);
+  console.log('4B7C5 PASS actual preferences checkbox writes only preference key and keeps older fields');
+ }finally{await c.close()}
+
+ const {c:pc,p:pp}=await startFixture(b);const prompts=[],answers=[];
+ pp.on('dialog',async dlg=>{prompts.push({type:dlg.type(),message:dlg.message()});if(dlg.type()==='prompt'){const answer=answers.shift();if(answer===undefined)await dlg.dismiss();else await dlg.accept(answer)}else if(dlg.type()==='confirm'&&/PLUS-listan|justera en lagerpost/.test(dlg.message()))await dlg.dismiss();else await dlg.accept()});
+ try{
+  await expect.poll(async()=>JSON.parse((await snapshot(pp))[kk]).stock[0].item).toBe('Potatis');
+  const cleaned=await snapshot(pp),cleanKitchen=JSON.parse(cleaned[kk]);assert.deepEqual(cleanKitchen,{...kitchen,stock:[{...oldStock,item:'Potatis'},protectedStock],shopping:[{...oldAuto,item:'Äpple'}]});
+  unchanged(raw,cleaned,kk);await sync(pp,b);
+  console.log('4B7C5 PASS automatic legacy kitchen name cleanup changes names only, preserves identity-tagged rows and exact cloud state; free account untouched');
+
+  await pick(pp,d);await pp.locator('#dayLockButton').click();await expect(pp.locator('#dayLockButton')).toContainText('Avsluta och lås');
+  await pp.locator('[data-simple-meal="Lunch"]').click();await pp.locator('#simpleFoodSearch').fill('Äpple');await pp.locator('[data-search-food="Äpple"]').click();
+  await pp.locator('#foodQuantityAmount').fill('1');await pp.locator('#foodQuantityUnit').selectOption('st');await pp.locator('#foodQuantityForm button[type=submit]').click();
+  const panel=pp.locator('#nutritionPlusDraft'),details=panel.locator('details');
+  await expect(panel).toBeVisible();await details.locator('summary').click();
+  const expected=await pp.evaluate(()=>{const data=MalixNutritionDataV1,f=data.search('Äpple',8)[0];return f?{foodNumber:f.foodNumber,name:f.name,version:data.datasetVersion}:null});assert.ok(expected);
+  const starting=await snapshot(pp),n=prompts.length;answers.push('Äpple','1');await panel.locator('[data-nutrition-link]').click();await expect.poll(()=>prompts.length).toBe(n+2);await expect(panel).toContainText('Kopplat: '+expected.name+' · SLV '+expected.foodNumber);
+  answers.push('125');await panel.locator('[data-nutrition-grams]').click();await expect(panel).toContainText('125 g');assert.deepEqual(await snapshot(pp),starting);
+  await abortNext(pp);await pp.locator('#mealForm button[type=submit]').click();await expect(pp.locator('#mealSaved')).toContainText('Uppgifterna kunde inte sparas');assert.deepEqual(await snapshot(pp),starting);await expect(panel).toContainText('125 g');
+  await pp.locator('#mealForm button[type=submit]').click();await expect(pp.locator('#mealSaved')).toContainText('Måltiden är sparad');const saved=await snapshot(pp),meals=JSON.parse(saved[mk]),item=meals[0].items[0];assert.deepEqual(item.nutritionRef,{source:'livsmedelsverket',foodNumber:expected.foodNumber,sourceVersion:expected.version});assert.equal(item.nutritionGrams,125);assert.equal(item.amount,'1');assert.equal(item.unit,'st');assert.equal(saved[kk],starting[kk]);await sync(pp,b);
+  await pp.reload();await pp.waitForFunction(()=>window.malixTransactionalCloud);assert.equal(await call(pp,'restart'),'active');assert.deepEqual(await snapshot(pp),saved);await pick(pp,d);await pp.locator('#mealHistory [data-meal-edit="0"]').click();await expect(panel).toContainText('125 g');
+  console.log('4B7C5 PASS actual meal nutrition search, selection, grams, transaction abort/draft retry and exact cloud/reload readback without new nutrition totals');
+  // New nutrition must not be persisted after verified PLUS revocation;
+  // previously committed nutrition references remain intact.
+  if(!await details.evaluate(x=>x.open))await details.locator('summary').click();
+  answers.push('Potatis','1');await panel.locator('[data-nutrition-link]').click();
+  await expect(panel).not.toContainText('Kopplat: '+expected.name+' · SLV '+expected.foodNumber);
+  await req('/rest/v1/user_plus_entitlements?user_id=eq.'+b.id,{key:admin,method:'DELETE'});await call(pp,'refreshKitchenPlan');await expect(panel).toBeHidden();
+  const beforeRevoke=await snapshot(pp);await pp.locator('#mealForm button[type=submit]').click();await expect(pp.locator('#mealSaved')).toContainText('PLUS-behörigheten har ändrats');assert.deepEqual(await snapshot(pp),beforeRevoke);
+  console.log('4B7C5 PASS verified entitlement revocation rejects changed nutrition draft without altering previously saved meal');
+ }finally{await pc.close()}
+}
+
+(process.env.MALIX_REMAINING_FOOD_ONLY==='1'?runRemainingFood():process.env.MALIX_PLANNING_ONLY==='1'?runFoodPlanning():process.env.MALIX_MEALS_ONLY==='1'?runFoodMeals():process.env.MALIX_FAVORITES_ONLY==='1'?runFoodFavorites():process.env.MALIX_LIFECYCLE_ONLY==='1'?runLifecycle():run()).catch(e=>{console.error(e);process.exitCode=1}).finally(async()=>{if(held)release();if(browser)await browser.close();server.close()});
 
 

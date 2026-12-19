@@ -14,6 +14,11 @@ on:
       - 'smart-week-plan.js'
       - 'user-recipes.js'
       - 'recipe-nutrition-v1.js'
+      - 'nutrition-plus.js'
+      - 'calm-navigation.js'
+      - 'food-day-lock.js'
+      - 'food-preferences.js'
+      - 'kitchen-item-cleanup.js'
       - 'cloud-sync.js'
       - 'my-time-mobile.js'
       - 'my-day-summary.js'
@@ -32,7 +37,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [full, lifecycle, favorites, meals, planning]
+        suite: [full, lifecycle, favorites, meals, planning, remaining]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -88,6 +93,7 @@ jobs:
           if [ "${{ matrix.suite }}" = favorites ]; then export MALIX_FAVORITES_ONLY=1; fi
           if [ "${{ matrix.suite }}" = meals ]; then export MALIX_MEALS_ONLY=1; fi
           if [ "${{ matrix.suite }}" = planning ]; then export MALIX_PLANNING_ONLY=1; fi
+          if [ "${{ matrix.suite }}" = remaining ]; then export MALIX_REMAINING_FOOD_ONLY=1; fi
           node tests/browser/cloud-idb-4b7b.cjs
       - name: Stop disposable database
         if: always()

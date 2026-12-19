@@ -31,6 +31,7 @@ const shapes={
  'malix-recipe-favorites-v1':x=>Array.isArray(x)&&x.every(obj),
  'malix-week-plan-v1':x=>Array.isArray(x)&&x.every(obj),
  'malix-shopping-list-v1':x=>Array.isArray(x)&&x.every(obj),
+ 'malix-food-preferences-v1':obj,
  'malix-inventory-v1':x=>Array.isArray(x)&&x.every(obj)
 };
 const dateOK=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&!Number.isNaN(Date.parse(d+'T12:00:00Z'))&&new Date(d+'T12:00:00Z').toISOString().slice(0,10)===d;
@@ -255,7 +256,7 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null,refreshFo
  function captureMany(keys){const r=ensure();return {owner:r.owner,version:token(r),raw:keys.map(k=>{check(keyOK(k),'invalid-key');return[k,value(r.raw,k)]})}}
  function current(t){try{return !!t&&sameToken(t.version,token(ensure()))&&t.owner===ensure().owner&&get(t.key)===t.raw}catch{return false}}
  function requireCurrent(t){check(current(t),'stale')}
- function read(k){const t=capture(k),v=parse(ensure().raw,k,[DAY,LK,FL,KITCHEN].includes(k)?{}:[]);if(k===KITCHEN){v.stock??=[];v.shopping??=[]}versions.set(v,t);return v}
+ function read(k){const t=capture(k),v=parse(ensure().raw,k,[DAY,LK,FL,KITCHEN,'malix-food-preferences-v1'].includes(k)?{}:[]);if(k===KITCHEN){v.stock??=[];v.shopping??=[]}versions.set(v,t);return v}
  function commit({version,expected,changes,date,lockPolicy}){
   check(Array.isArray(expected)&&Array.isArray(changes)&&changes.length>0,'invalid-operation');
   const frozen=copy({version,expected,changes,date,lockPolicy});
@@ -304,12 +305,18 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null,refreshFo
   check(t?.key===k&&t.owner===r.owner&&sameToken(t.version,token(r))&&t.raw===value(r.raw,k),'stale');
   check(!locked(r.raw,d,'day'),'day-locked','Dagen är låst. Inga uppgifter ändrades.');
  }
+ function nutritionAdded(items,previous=[]){
+  return (items||[]).some(x=>['nutritionRef','nutritionGrams'].some(k=>own(x,k)&&x[k]!=null&&!previous.some(old=>old.id===x.id&&own(old,k)&&JSON.stringify(old[k])===JSON.stringify(x[k]))));
+ }
  async function mutateMeal(operation,expected){
   const op=copy(operation),t=copy(expected);check(obj(op)&&['add','edit','delete'].includes(op.action)&&dateOK(op.date),'invalid-operation');
-  const verified=op.action==='add'&&typeof refreshFoodPlan==='function'?await refreshFoodPlan():null;
+  const prior=op.action==='edit'&&t?.raw?JSON.parse(t.raw)[op.index]?.items||[]:[];
+  const needsNutrition=op.action!=='delete'&&Array.isArray(op.items)&&nutritionAdded(op.items,prior);
+  const verified=(op.action==='add'||needsNutrition)&&typeof refreshFoodPlan==='function'?await refreshFoodPlan():null;
   return run('readwrite',(r,s)=>{
    authorized(r,s);foodExpected(r,t,MEALS,op.date);
    const rows=parse(r.raw,MEALS,[]);
+   if(op.action!=='delete'&&Array.isArray(op.items)&&nutritionAdded(op.items,op.action==='edit'?rows[op.index]?.items||[]:[]))check(op.action==='edit'&&verified?.foodPlan==='plus'&&s.foodPlan==='plus'&&session()?.foodPlan==='plus'&&sameAccount(verified,r),'food-entitlement','PLUS-behörigheten har ändrats. Inget har sparats.');
    if(op.action!=='add')check(Number.isInteger(op.index)&&op.index>=0&&op.index<rows.length&&mealDate(rows[op.index])===op.date,'invalid-meal');
    if(op.action==='delete')rows.splice(op.index,1);
    else{
@@ -407,7 +414,7 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null,refreshFo
     record={meal:op.meal,food:recipe.name,portion:'1 portion',taste:'',satiety:'',recipeId:recipe.id,source:'receptbank',date:op.at,operationId:op.id,stockEffects:effects};
    }else{
     check(obj(op.values)&&Object.keys(op.values).length===mealFields.length&&mealFields.every(k=>typeof op.values[k]==='string')&&op.values.food.trim()&&mealTypes.includes(op.values.meal)&&Array.isArray(op.items)&&op.items.every(obj),'invalid-meal');
-    if(!plus)check(op.items.every(x=>x.source!=='smart-kitchen-stock'&&!own(x,'stockId')&&!own(x,'stockAmountAtSelection')),'food-dependency');
+    if(!plus)check(!nutritionAdded(op.items)&&op.items.every(x=>x.source!=='smart-kitchen-stock'&&!own(x,'stockId')&&!own(x,'stockAmountAtSelection')),'food-dependency');
     record={...op.values,items:op.items,date:new Date(op.date+'T12:00:00').toISOString(),operationId:op.id,stockEffects:effects};
    }
    meals.unshift(record);
@@ -456,6 +463,69 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null,refreshFo
  // not a historical food registration and must never debit stock or meals.
  const WEEK='malix-week-plan-v1',OWN_RECIPE='malix-user-recipes-v1';
  function expectedKey(r,t,k){check(t?.key===k&&t.owner===r.owner&&sameToken(t.version,token(r))&&t.raw===value(r.raw,k),'stale')}
+ // 4B.7c.5: separate narrow commands for the remaining food writers.
+ const SHOP='malix-shopping-list-v1',PREF='malix-food-preferences-v1';
+ function mutateFreeShopping(operation,expected){
+  const op=copy(operation),t=copy(expected);check(obj(op)&&['add','check','delete'].includes(op.action),'invalid-operation');
+  return run('readwrite',(r,s)=>{
+   authorized(r,s);expectedKey(r,t,SHOP);
+   const rows=parse(r.raw,SHOP,[]);let result;
+   if(op.action==='add'){
+    check(Array.isArray(op.items)&&op.items.every(x=>typeof x==='string'&&x.trim())&&typeof op.source==='string','invalid-operation');
+    result=0;
+    for(const text of op.items.map(x=>x.trim())){
+     if(!rows.some(i=>String(i.text||'').toLowerCase()===text.toLowerCase()&&!i.done)){
+      rows.push({id:'shop-'+crypto.randomUUID(),text,done:false,source:op.source,createdAt:new Date().toISOString()});result++;
+     }
+    }
+    if(!result)return {record:r,result,write:false};
+   }else{
+    check(typeof op.id==='string'&&op.id,'invalid-id');const hits=rows.map((x,i)=>String(x.id)===op.id?i:-1).filter(i=>i>=0);check(hits.length===1,'invalid-id');
+    if(op.action==='delete')rows.splice(hits[0],1);else{check(typeof op.done==='boolean','invalid-operation');rows[hits[0]]={...rows[hits[0]],done:op.done}}result=true;
+   }
+   const next={...r,revision:r.revision+1,dirty:true,raw:{...r.raw,[SHOP]:JSON.stringify(rows)}};
+   return {record:next,result,write:true};
+  });
+ }
+ function foodOwnDateLocked(d){try{check(dateOK(d),'invalid-date');const raw=ensure().raw,entry=parse(raw,FL,{})[d];return entry?.locked===false?false:value(raw,'malix-day-finalized-'+d)==='true'||!!entry}catch{return true}}
+ function setFoodDayLock(d,lockedValue,expected,legacyExpected){
+  const t=copy(expected),l=copy(legacyExpected);check(dateOK(d)&&typeof lockedValue==='boolean','invalid-operation');
+  return run('readwrite',(r,s)=>{
+   authorized(r,s);expectedKey(r,t,FL);expectedKey(r,l,'malix-day-finalized-'+d);
+   const rows=parse(r.raw,FL,{}),old=rows[d],fields=obj(old)?old:{};
+   const wasLocked=old?.locked===false?false:l.raw==='true'||!!old;check(wasLocked!==lockedValue,'stale');
+   if(lockedValue)rows[d]={...fields,locked:true,lockedAt:new Date().toISOString()};
+   else if(l.raw==='true'||Object.keys(fields).some(k=>!['locked','lockedAt'].includes(k)))rows[d]={...fields,locked:false};
+   else delete rows[d];
+   const next={...r,revision:r.revision+1,dirty:true,raw:{...r.raw,[FL]:JSON.stringify(rows)}};
+   return {record:next,result:token(next),write:true};
+  });
+ }
+ async function normalizeLegacyKitchenNames(expected){
+  const t=copy(expected);const verified=await refreshFoodPlan?.();
+  check(verified?.foodPlan==='plus','food-entitlement');
+  return run('readwrite',(r,s)=>{
+   authorized(r,s);expectedKey(r,t,KITCHEN);
+   check(s.foodPlan==='plus'&&session()?.foodPlan==='plus'&&sameAccount(verified,r),'food-entitlement');
+   const v=parse(r.raw,KITCHEN,{}),clean=window.malixCleanLegacyKitchenName;check(typeof clean==='function','food-dependency');
+   let count=0;
+   for(const rows of [v.stock||[],v.shopping||[]])for(const x of rows){
+    if(x.kind||x.ingredientId||x.recipeId||x.identityVersion)continue;
+    const name=clean(x.item);if(name&&name!==x.item){x.item=name;count++}
+   }
+   if(!count)return {record:r,result:0,write:false};
+   const next={...r,revision:r.revision+1,dirty:true,raw:{...r.raw,[KITCHEN]:JSON.stringify(v)}};
+   return {record:next,result:count,write:true};
+  });
+ }
+ function setFoodPreferences(values,expected){
+  const v=copy(values),t=copy(expected);check(obj(v)&&Object.keys(v).length===2&&typeof v.glutenFree==='boolean'&&typeof v.lactoseFree==='boolean','invalid-operation');
+  return run('readwrite',(r,s)=>{
+   authorized(r,s);expectedKey(r,t,PREF);const prior=parse(r.raw,PREF,{});
+   const next={...r,revision:r.revision+1,dirty:true,raw:{...r.raw,[PREF]:JSON.stringify({...prior,...v})}};
+   return {record:next,result:token(next),write:true};
+  });
+ }
  function uniqueRows(rows){const ids=new Set();for(const x of rows){check(typeof x.id==='string'&&x.id&&!ids.has(x.id),'invalid-id');ids.add(x.id)}return rows}
  const sameData=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
  function unchangedFields(old,next,mutable){
@@ -541,7 +611,7 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null,refreshFo
   for(const d of dependencies)requireCurrent(d);
   return commit({version:t.version,expected:[t,...dependencies.filter(d=>d.key!==k)].map(d=>[d.key,d.raw]),changes:[[k,JSON.stringify(v)]],date,lockPolicy});
  }
- const api=Object.freeze({bootstrap,refresh,resumeVerified,prepareVerified,syncView,settleSync,recordConflict,listConflicts,restoreConflictCopy,recoveryCopies,lifecycleView,beginLifecycle,releaseClean,clearDeleted,invalidate(){projection=null},get,capture,captureMany,current,requireCurrent,read,token:v=>versions.get(v),commit,writeDay,toggleRecipeFavorite,mutateMeal,registerFoodOperation,saveFoodReflection,saveManualKitchen,mutateWeekPlan,mutateUserRecipe,foodPlan,foodDateLocked,report,owner:()=>{const s=session();return ownerOK(s)?s.owner:null},sessionIdentity:()=>{const s=session();return ownerOK(s)?s.owner+':'+s.session:null},ready:()=>{try{ensure();return true}catch{return false}},snapshot:()=>copy(ensure().raw),version:()=>token(ensure()),close(){closed=true;projection=null;channel?.close();db?.close();db=null}});
+ const api=Object.freeze({bootstrap,refresh,resumeVerified,prepareVerified,syncView,settleSync,recordConflict,listConflicts,restoreConflictCopy,recoveryCopies,lifecycleView,beginLifecycle,releaseClean,clearDeleted,invalidate(){projection=null},get,capture,captureMany,current,requireCurrent,read,token:v=>versions.get(v),commit,writeDay,toggleRecipeFavorite,mutateMeal,registerFoodOperation,saveFoodReflection,saveManualKitchen,mutateWeekPlan,mutateUserRecipe,mutateFreeShopping,setFoodDayLock,foodOwnDateLocked,normalizeLegacyKitchenNames,setFoodPreferences,foodPlan,foodDateLocked,report,owner:()=>{const s=session();return ownerOK(s)?s.owner:null},sessionIdentity:()=>{const s=session();return ownerOK(s)?s.owner+':'+s.session:null},ready:()=>{try{ensure();return true}catch{return false}},snapshot:()=>copy(ensure().raw),version:()=>token(ensure()),close(){closed=true;projection=null;channel?.close();db?.close();db=null}});
  let readGeneration=0;
  const refreshVisible=()=>{if(closed||!ownerOK(session()))return;const generation=++readGeneration;refresh().then(()=>{if(generation===readGeneration)document.dispatchEvent(new CustomEvent('malix-transactional-updated'))}).catch(()=>{if(generation===readGeneration){projection=null;document.dispatchEvent(new CustomEvent('malix-transactional-updated'))}})};
  if(channel)channel.onmessage=refreshVisible;

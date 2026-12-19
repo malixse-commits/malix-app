@@ -124,3 +124,29 @@ Ingen ändring av `index.html`, ordinarie appstart eller produktionsdata.
 FREE-handlingslista, automatisk köksrensning, matdelens egna låskontroller,
 övriga legacy-läsare och fullständig appstart är ännu inte helt anslutna.
 Detta är en kandidat, inte slutgodkänd innan körning och granskning.
+
+
+## 4B.7c.5 – återstående matvägar, första avgränsade kandidat
+Bas: c4629c2c3dcf68068289fc191cd06b20ef34d388. Endast my-day-review,
+isolerad teststart och befintlig transaktionsmotor.
+
+| Läs-/skrivväg | Kandidatens omfattning |
+| --- | --- |
+| FREE-handlingslista, calm-navigation.js | Tillägg (samma dubblettregel), avprickning och borttagning i egna listnyckeln, exakt revision/session, kvitto före bekräftelse; ingen lagerpåverkan. |
+| Automatisk köksrensning, kitchen-item-cleanup.js | Återanvänder exakt befintlig namnnormalisering för äldre identitetslösa rader. Endast namn får ändras. I IDB-kandidaten krävs verifierad PLUS innan automatisk ändring av köksdata; sparade PLUS-uppgifter för FREE lämnas orörda. |
+| Matens dagslås, food-day-lock.js | Endast matens låsnyckel får ändras; gamla datumflaggor/okända fält bevaras. Ett separat tidslås kan aldrig låsas upp här. Den auktoritativa måltidsvägen kontrollerar båda låsen. |
+| Näringskoppling i måltidsutkast, nutrition-plus.js | Faktiska lokala SLV-sök- och gramdialoger; samma sessions-/datumgräns som måltidsutkastet. Befintlig transaktion sparar uppgifterna; nya/ändrade näringskopplingar kräver PLUS även på historisk redigering. Tidigare sparade uppgifter får ligga kvar. Inga nya personliga näringstotaler. |
+| Matinställningar, food-preferences.js | Två befintliga val skrivs avgränsat med exakt revision, och äldre fält bevaras. |
+| Mat i startsidans översikt, calm-navigation.js | Läser den aktiva IDB-projektionen i den isolerade monteringen; äldre otydliga/odaterade måltider tilldelas inte dagens datum. |
+
+Kvarvarande vägar, inte godkända genom denna kandidat: äldre app.js
+(inventory-vyn, reservskrivare, uppskattade måltider och tillagad-historik
+för inspiration), diary.js äldre direkta recept-till-matlogg API,
+finder-v2.js och rescue-plus.js (läsvägar/ägargräns), diary-history.js,
+food-monthly.js (ej ordinarie monterad i index), evening-meal-mirror.js
+(självomsorgsdata), samt samordning av den fullständiga appstarten.
+Övriga statiska recept-, food-bank-, näringsdata-, mängd- och
+fridge-check-moduler i kartläggningen saknar egna beständiga mat-skrivare.
+Ingen aktivering av dem eller ny produktregel beställs här.
+Testsviten `remaining` är tillagd utan att ta bort någon tidigare svit.
+Kandidatstatus ska avgöras av GitHub-körning och oberoende granskning.

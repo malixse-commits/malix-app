@@ -1,12 +1,14 @@
 (() => {
   'use strict';
+  const transactional=window.malixActiveStorage;
   const data=()=>window.MalixNutritionDataV1;
+  const identity=()=>transactional?transactional.sessionIdentity():null;
   const esc=value=>String(value??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
   const num=value=>{const n=Number(String(value??'').replace(',','.'));return Number.isFinite(n)?n:null};
   const localKey=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-  const mealDateKey=meal=>window.malixMealDateKey?.(meal)||(meal?.date?localKey(new Date(meal.date)):localKey(new Date()));
+  const mealDateKey=meal=>transactional?(meal?.date?localKey(new Date(meal.date)):null):window.malixMealDateKey?.(meal)||(meal?.date?localKey(new Date(meal.date)):localKey(new Date()));
   const activeKey=()=>window.malixSelectedDateKey||localKey(new Date());
-  const isPlus=()=>window.malixAccountDataReady?.(true)===true&&window.malixEntitlement?.status==='plus'&&window.malixEntitlement.isPlus===true;
+  const isPlus=()=>window.malixAccountDataReady?.(true)===true&&(transactional?transactional.ready()&&transactional.foodPlan()==='plus':window.malixEntitlement?.status==='plus'&&window.malixEntitlement.isPlus===true);
   function gramsForItem(item){
     const explicit=Number(item?.nutritionGrams);
     if(Number.isFinite(explicit)&&explicit>0)return explicit;
@@ -54,7 +56,7 @@
     const all=[];(meals||[]).forEach(meal=>all.push(...mealItems(meal)));return calculateItems(all);
   }
   function dayMeals(key=activeKey()){
-    try{const rows=JSON.parse(localStorage.getItem('malix-meals')||'[]');return Array.isArray(rows)?rows.filter(m=>mealDateKey(m)===key):[]}catch{return[]}
+    try{const rows=transactional?transactional.read('malix-meals'):JSON.parse(localStorage.getItem('malix-meals')||'[]');return Array.isArray(rows)?rows.filter(m=>mealDateKey(m)===key):[]}catch{return[]}
   }
   const fmt=(value,unit)=>{if(!Number.isFinite(value))return'–';const decimals=Math.abs(value)>=100?0:Math.abs(value)>=10?1:2;return`${value.toLocaleString('sv-SE',{maximumFractionDigits:decimals})} ${unit}`};
   function ensureDayPanel(){
@@ -85,19 +87,19 @@
 
   }
 
-  function searchForDraft(id){if(!isPlus())return;
+  function searchForDraft(id){if(!isPlus())return;const started=identity(),date=activeKey();
     const q=window.prompt('Sök i Livsmedelsverkets lokala näringsdata. Skriv minst två bokstäver.','');if(q===null)return;
     const matches=data()?.search(q,8)||[];
     if(!matches.length){window.alert('Ingen kandidat hittades i den lokala referensdatan.');return}
     const list=matches.map((food,i)=>`${i+1}. ${food.name} · SLV ${food.foodNumber}`).join('\n');
     const answer=window.prompt(`Välj exakt livsmedel genom att skriva numret:\n\n${list}`,'1');if(answer===null)return;
     const chosen=matches[Number(answer)-1];if(!chosen){window.alert('Ogiltigt val. Ingen koppling gjordes.');return}
-    setFoodForDraft(id,chosen);
+    if(!transactional||started===identity()&&date===activeKey()&&isPlus())setFoodForDraft(id,chosen);
   }
-  function setDraftGrams(id){if(!isPlus())return;
+  function setDraftGrams(id){if(!isPlus())return;const started=identity(),date=activeKey();
     const form=document.querySelector('#mealForm'),entries=window.malixMealDraftGet?.(form)||[],item=entries.find(x=>String(x.id)===String(id));if(!item)return;
     const answer=window.prompt('Ange den faktiska vikten i gram.','');if(answer===null)return;const g=num(answer);if(!g||g<=0){window.alert('Ange en vikt större än 0 gram.');return}
-    if(!isPlus())return;updateDraft(form,id,{nutritionGrams:g});
+    if(!isPlus()||transactional&&(started!==identity()||date!==activeKey()))return;updateDraft(form,id,{nutritionGrams:g});
   }
   function renderDraft(){
     const root=ensureDraftPanel();if(!root)return;
@@ -110,7 +112,7 @@
   }
   function renderAll(){renderDraft();renderDay();renderHome()}
   window.MalixNutritionPlusV1=Object.freeze({gramsForItem,itemStatus,calculateItems,calculateMeals,dayMeals,renderMealSummaries,render:renderAll});
-  ['malix-account-data-ready','malix-entitlement-changed','malix-meal-draft-changed','malix-meals-updated','malix-day-changed','malix-log-date-changed','malix-cloud-updated'].forEach(name=>document.addEventListener(name,()=>setTimeout(renderAll,0)));
+  ['malix-account-data-ready','malix-entitlement-changed','malix-meal-draft-changed','malix-meals-updated','malix-day-changed','malix-log-date-changed','malix-cloud-updated',...(transactional?['malix-transactional-updated']:[])].forEach(name=>document.addEventListener(name,()=>setTimeout(renderAll,0)));
   window.addEventListener('storage',()=>setTimeout(renderAll,0));
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>setTimeout(renderAll,0),{once:true});else setTimeout(renderAll,0);
 })();
