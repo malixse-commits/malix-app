@@ -837,7 +837,7 @@ async function runRemainingFood(){
  const snapshot=async p=>(await durable(p)).raw,unchanged=(before,after,k)=>assert.deepEqual(Object.fromEntries(Object.entries(after).filter(([x])=>x!==k)),Object.fromEntries(Object.entries(before).filter(([x])=>x!==k)));
  const sync=async(p,f)=>{assert.equal(await call(p,'synchronize'),'synced');assert.deepEqual((await row('malix_4b5_state',f.id,f.token)).state,await snapshot(p))};
  const abortNext=async p=>p.evaluate(()=>{const original=IDBObjectStore.prototype.put;IDBObjectStore.prototype.put=function(...args){const result=original.apply(this,args);if(this.name==='records'&&args[1]==='active'){IDBObjectStore.prototype.put=original;this.transaction.abort()}return result}});
- const pick=async(p,date)=>{await p.evaluate(date=>{malixOpenFoodHistoryDate(date);document.querySelectorAll('#foodLog details').forEach(x=>x.open=true)},date);await p.waitForFunction(()=>window.malixSelectedDateKey===date,date)};
+ const pick=async(p,date)=>{await p.evaluate(date=>{malixOpenFoodHistoryDate(date);document.querySelectorAll('#foodLog details').forEach(x=>x.open=true)},date);await p.waitForFunction(date=>window.malixSelectedDateKey===date,date)};
  const openShop=async p=>{await p.locator('#home [data-calm-open="foodHub"]').click();await p.locator('#foodHub [data-calm-open="freeShoppingList"]').click();await expect(p.locator('#freeShoppingList')).toHaveClass(/active-view/)};
  const {c,p}=await startFixture(a);p.on('dialog',dlg=>dlg.accept());
  try{
