@@ -52,3 +52,11 @@ den kanoniska katalogen. Endast den isolerade startvägen väntar nu på en expl
 statisk skriptbarriär och bekräftad frukostimport innan huvudvyn öppnas. Ingen
 receptdata ändras och den ordinarie importvägen har inte ändrats. Misslyckad
 profilverifiering håller vyn stängd och tillåter ny uttrycklig inloggning.
+
+Kandidat bbccd8d verifierade START-4B-01, inklusive förlorad preparations- och
+aktiveringskvittens. Den andra profilen fick avvisad äldre synkning och tydlig
+pausstatus, men övergången stoppades när det lokala test-HTTP-gränssnittet
+saknade anslutning för den befintliga verifierade importen. Testbryggan kopplas
+därför uttryckligen till gatewayns redan befintliga issueImport/importLegacy.
+Detta är inte någon ändring av en produktionsserver. Hela testet måste köras
+igen innan START-4B-02/03 kan godkännas.

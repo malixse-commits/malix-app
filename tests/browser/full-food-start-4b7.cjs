@@ -1032,6 +1032,7 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   await expect(late.p.locator('#malixCloudPanel [data-cloud-summary-status]')).toHaveText('Pausad');
   assert.deepEqual(await sourceMap(late.p),oldB);
   assert.deepEqual((await row('malix_4b5_state',f.id,aToken)).state,oldA);
+  console.log('START-4B-02 CHECK old sync rejected, visible paused status, exact source and authority retained');
   // This device now uses the same isolated profile migration start. The
   // server verifies the old common base and applies its existing import.
   await late.p.goto('about:blank');await profileOpen(late.p);await loginForm(late.p,f);await loaded(late.p);

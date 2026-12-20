@@ -28,14 +28,18 @@ const server=http.createServer(async(req,res)=>{
  if(n==='/sdk.js'){res.setHeader('Content-Type','text/javascript');return res.end(sdk)}
  if(allowed.has(n.slice(1))){res.setHeader('Content-Type','text/javascript');return fs.createReadStream(path.join(root,n.slice(1))).pipe(res)}
  if(n==='/bridge'&&req.method==='POST'){
-  res.setHeader('Content-Type','application/json');try{
+  res.setHeader('Content-Type','application/json');let action='unknown';try{
    assert.equal(req.headers.origin,origin);let body='';for await(const chunk of req){body+=chunk;if(body.length>12*1024*1024)throw Error('limit')}
-   const token=String(req.headers.authorization||'').replace(/^Bearer /,''),c=JSON.parse(body),id=await gw.identity(token);let out;
+   const token=String(req.headers.authorization||'').replace(/^Bearer /,''),c=JSON.parse(body),id=await gw.identity(token);let out;action=c.action;
    if(c.action==='status')out=await gw.status(token);
    else if(c.action==='prepare')out={ok:true,...await gw.prepare(token,c.exported,c.attempt)};
    else if(c.action==='activate'){
     assert.equal(c.readback.token.owner,id.uid);assert.equal(c.readback.token.session,id.sid);
     out=await gw.activate(token,c.prepared,{...c.readback,token:{...c.readback.token,owner:'synthetic-'+id.uid}});
+   }else if(c.action==='profile-import'){
+    // Reuse the local gateway's authenticated import and verified base.
+    const envelope=await gw.issueImport(token,c.exported,c.attempt);
+    out=await gw.importLegacy(token,envelope);
    }else if(c.action==='read'){
     const state=await gw.status(token);if(state.phase!=='active')throw Object.assign(Error('phase'),{code:state.phase==='deleted'?'deleted':'phase'});
     const r=await row('malix_4b5_state',id.uid,token);if(!r)throw Error('missing active row');out={ok:true,state:r.state,version:r.updated_at}
@@ -44,7 +48,7 @@ const server=http.createServer(async(req,res)=>{
    else throw Error('unknown action');
    if(holdResponse===c.action){holdResponse=null;await new Promise(resolve=>{held={action:c.action,resolve}})}
    res.end(JSON.stringify(out))
-  }catch(e){res.writeHead(409);res.end(JSON.stringify({ok:false,code:e.code||'test-bridge-error'}))}
+  }catch(e){console.log('LOCAL BRIDGE RESULT',action,e.code||'test-bridge-error',e.name||'Error');res.writeHead(409);res.end(JSON.stringify({ok:false,code:e.code||'test-bridge-error'}))}
   return
  }
  const remaining=process.env.MALIX_REMAINING_FOOD_ONLY==='1',planning=process.env.MALIX_PLANNING_ONLY==='1',foodMeals=process.env.MALIX_MEALS_ONLY==='1'||planning||remaining;
