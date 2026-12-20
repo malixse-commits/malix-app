@@ -366,13 +366,14 @@
   function startTransactionalIntegration(config){
     if(location.hostname!=='127.0.0.1'||new URL(config.url).origin!=='http://127.0.0.1:54321'||new URL(config.bridge,location.origin).origin!==location.origin||!window.MalixTransactionalStorage||!window.supabase)throw Error('integration-only');
     const sdk=window.supabase.createClient(config.url,config.anonKey,{auth:{persistSession:true,autoRefreshToken:!config.manualTest,detectSessionInUrl:false,storage:sessionStorage}});
-    let proof=null,access=null,generation=0,busy=false,conflict=null,expiryTimer=null,syncTimer=null,gateOpen=null,refreshing=false;const automatic=!config.manualTest;
+    let proof=null,access=null,generation=0,busy=false,conflict=null,expiryTimer=null,syncTimer=null,gateOpen=null,refreshing=false,waking=false;const automatic=!config.manualTest;
     const store=window.MalixTransactionalStorage.mountForIntegration({name:config.name,session:()=>proof,cloudMerge:mergeSnapshotsV1,refreshFoodPlan:config.foodKitchen===true?refreshKitchenPlan:null});
     const fail=code=>Object.assign(Error(code),{code});
     const require=(v,code)=>{if(!v)throw fail(code)};
     const active=()=>proof&&Date.now()<proof.expires;
     const notify=()=>{document.dispatchEvent(new CustomEvent('malix-transactional-updated'));if(automatic){const open=!active()||!store.ready();if(open!==gateOpen){gateOpen=open;if(open)showGate();else hideGate()}}};
-    function invalidate(){generation++;clearTimeout(expiryTimer);clearTimeout(syncTimer);expiryTimer=null;syncTimer=null;proof=null;access=null;conflict=null;store.invalidate();notify()}
+    const traceAvailability=(event,detail)=>{if(config.traceAvailability===true)console.info('4B7 availability',event,detail??'',navigator.onLine)};
+    function invalidate(reason='lifecycle'){traceAvailability('invalidate',reason);generation++;clearTimeout(expiryTimer);clearTimeout(syncTimer);expiryTimer=null;syncTimer=null;proof=null;access=null;conflict=null;store.invalidate();notify()}
     function claims(session){const x=session.access_token.split('.')[1];return JSON.parse(atob(x.replace(/-/g,'+').replace(/_/g,'/')))}
     function guard(g){require(g===generation&&active(),'account-or-session')}
     async function bridge(token,action,args={}){
@@ -387,7 +388,7 @@
     async function verify(session,g){
       require(session?.access_token,'signed-out');
       const {data,error}=await sdk.auth.getUser(session.access_token);
-      if(error)throw fail('authentication');
+      if(error){traceAvailability('verify-error',String(error.name||'unknown')+' '+String(error.status??'unknown'));throw fail('authentication')}
       const c=claims(session);
       require(g===generation&&data.user?.id===c.sub&&typeof c.session_id==='string'&&c.exp*1000>Date.now(),'authentication');
       const status=await bridge(session.access_token,'status');
@@ -401,7 +402,7 @@
         if(!entitlement.error)foodPlan=entitlement.data?'plus':'free';
       }
       proof={owner:data.user.id,session:c.session_id,verified:true,expires:c.exp*1000,foodPlan};access=session.access_token;
-      clearTimeout(expiryTimer);expiryTimer=setTimeout(()=>{if(g===generation)invalidate()},Math.max(0,proof.expires-Date.now()));
+      clearTimeout(expiryTimer);expiryTimer=setTimeout(()=>{if(g===generation)invalidate('expired')},Math.max(0,proof.expires-Date.now()));
       return status
     }
     // Refresh the account-scoped entitlement before manual kitchen writes.
@@ -436,7 +437,7 @@
     }
     // Supabase auth callbacks must not await SDK calls while its lock is held.
     sdk.auth.onAuthStateChange((ev,session)=>{
-      if(ev==='SIGNED_OUT'){invalidate();return}
+      if(ev==='SIGNED_OUT'){invalidate('signed-out');return}
       if(proof&&session){try{const c=claims(session);if(c.sub!==proof.owner||c.session_id!==proof.session)invalidate()}catch{invalidate()}}
       if(automatic&&ev==='TOKEN_REFRESHED'&&session)setTimeout(()=>acceptRefresh(session).catch(()=>{}),0);
     });
@@ -539,7 +540,7 @@
       },delay)
     }
     async function acceptRefresh(session){
-      if(!automatic||busy||refreshing)return;refreshing=true;const g=generation;
+      if(!automatic||busy||refreshing||!navigator.onLine)return;refreshing=true;const g=generation;
       try{
         const c=claims(session);
         if(proof&&proof.owner===c.sub&&proof.session===c.session_id){
@@ -554,15 +555,20 @@
           notify()
         }else if(!proof){await openVerified(session,g)}
         scheduleSync()
-      }catch(e){if(g===generation&&['authentication','session','deleted','foreign-local-state'].includes(e.code))invalidate()}
+      }catch(e){if(g===generation&&['authentication','session','deleted','foreign-local-state'].includes(e.code))invalidate(e.code)}
       finally{refreshing=false}
     }
     async function wake(){
-      if(!automatic||busy||refreshing||!navigator.onLine)return;
+      if(!automatic||busy||refreshing||waking||!navigator.onLine)return;
+      waking=true;
       try{
-        const r=await sdk.auth.getSession();if(r.error||!r.data.session){if(proof)invalidate();return}
+        const r=await sdk.auth.getSession();
+        if(r.error||!r.data.session){if(proof)invalidate('get-session');return}
+        // Focus, visibility and SDK callbacks can overlap a network change.
+        // Never start a new verification when the browser is already offline.
+        if(!navigator.onLine)return;
         await acceptRefresh(r.data.session)
-      }catch{}
+      }catch{}finally{waking=false}
     }
     if(automatic){
       // Existing login gate markup, not a second visual design. Account creation

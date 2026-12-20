@@ -21,3 +21,7 @@ B4B2-01 kvarstår som äldre baslinje. Tidigare timeout i food-transaction-3a3.c
 ### Öppen uppföljning av vatten efter flikstängning
 
 Kandidat c7293a6 visade att översikten kan bli otillgänglig när den andra fliken stängs offline. Den sparade mängden var oförändrad. Det experimentella ändringsförsöket i autentiseringssamordnaren löste inte detta och har återställts. Kontroll av kontinuerlig tillgänglighet vid denna fokusövergång kvarstår öppen. Körningen loggar observationen och kräver bevarad rådata och korrekt synkning efter återanslutning. Ingen ändring av sessionens säkerhetskrav.
+
+### Fortsatt kontroll av offlinefokus
+
+Bakgrundskontroller startas seriellt och kontrollerar nätstatus före en ny verifiering. Expirationskontroll, serveravvisning och kontoisolering har samma krav som tidigare. Full-start-testet kräver nu att vattnets aktuella mängd, Min månad, måltider och äldre historik är tillgängliga efter flikstängning också före återanslutning och efter nästa periodiska kontroll. Testet loggar enbart syntetiska händelsekategorier och nätstatus. Resultatet avgör om den kvarvarande tillgänglighetsbristen kan stängas.

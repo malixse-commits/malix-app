@@ -10,7 +10,7 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
  assert.equal(sources.length,new Set(sources).size);assert.ok(sources.includes(cdn));assert.ok(!files.includes('food-monthly.js'));
  assert.ok(files.every(x=>/^[a-z0-9-]+\.js$/.test(x)));assert.ok(files.includes('cloud-config.js')&&files.includes('cloud-sync.js'));
  const imports=['recipe-wikibooks-pilot.js','recipe-wikibooks-batch2.js','recipe-breakfast-expansion.js'];
- const config={url:api.origin,anonKey:anon,bridge:'/bridge',name:'malix-4b7-integration-auth',manualTest:false,foodMeals:true,foodKitchen:true};
+ const config={url:api.origin,anonKey:anon,bridge:'/bridge',name:'malix-4b7-integration-auth',manualTest:false,traceAvailability:true,foodMeals:true,foodKitchen:true};
  // The coordinator must mount first because modules capture their adapter on load.
  // Preserve the actual order of all other scripts and do not trim the DOM.
  let target=index;
@@ -30,6 +30,7 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   documents.set('/index.html',idb?target:index);
   const c=await browser.newContext({serviceWorkers:'block',timezoneId:'UTC',locale:'sv-SE',reducedMotion:'reduce'});
   const p=await c.newPage();p.setDefaultTimeout(12000);
+  p.on('console',m=>{if(m.text().startsWith('4B7 availability '))console.log('4B7 FULL '+m.text())});
   p.on('pageerror',e=>{errors.push(e.message);console.error('4B7 FULL browser error',e.stack?.slice(0,450))});
   p.on('response',r=>{if(r.request().resourceType()==='script'&&r.status()!==200)errors.push('script '+fileOf(r.url())+' '+r.status())});
   if(idb){
@@ -237,16 +238,27 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   assert.deepEqual(JSON.parse(added[water]),{[today]:675,[past]:175});assert.deepEqual({...added,[water]:final[water]},final);
   assert.deepEqual((await row('malix_4b5_state',a.id,a.token)).state,final);final=added;
   await expect(tab.locator('#waterSummary')).toHaveText('675 ml idag');
-  // The focus transition after closing the popup can suspend the local
-  // account while offline. This outstanding availability finding remains
-  // separate from the mandatory durable-data and reconnect checks.
+  // Check continuous availability on the remaining page, including a
+  // periodic background-check boundary, before permitting reconnect.
+  await p.evaluate(()=>{window.fullOfflineEvents=[];for(const e of ['focus','online','offline','visibilitychange'])window.addEventListener(e,()=>fullOfflineEvents.push([e,navigator.onLine]))});
   await tab.close();
   assert.deepEqual((await durable(p)).raw,final);
   const stateAfterClose=await p.evaluate(()=>({
-   ready:malixActiveStorage.ready(),
-   summary:document.querySelector('#waterSummary')?.textContent
+   ready:malixActiveStorage.ready(),online:navigator.onLine,
+   summary:document.querySelector('#waterSummary')?.textContent,
+   events:fullOfflineEvents
   }));
   console.log('4B7 FULL offline tab closure observation',JSON.stringify(stateAfterClose));
+  await expect(p.locator('main')).toBeVisible();
+  await expect(p.locator('#waterSummary')).toHaveText('675 ml idag');
+  assert.ok(await p.evaluate(()=>malixAccountDataReady()&&malixActiveStorage.ready()&&!navigator.onLine));
+  await openMonth();await expect(count).toHaveText('2');
+  await go(p,'foodToday');await expect(p.locator('#foodTodayMeals article')).toHaveCount(2);
+  await history(p,past);await expect(p.locator('#calendarDayDetail')).toContainText(old.food);
+  await p.waitForTimeout(5500);
+  assert.ok(await p.evaluate(()=>malixAccountDataReady()&&malixActiveStorage.ready()&&!navigator.onLine));
+  assert.deepEqual(await raw(),final);
+  pass('G4B7-06 continuous offline availability after popup closure for water, month, meals and history');
   await c.setOffline(false);
   await p.waitForFunction(()=>window.malixActiveStorage?.ready(),null,{timeout:30000});
   await expect.poll(async()=> (await durable(p)).dirty,{timeout:20000}).toBe(false);
