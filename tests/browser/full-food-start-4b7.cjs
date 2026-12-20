@@ -16,7 +16,7 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
  let target=index;
  for(const tag of tags)if(tag[1]===cdn||['cloud-config.js','cloud-sync.js'].includes(fileOf(tag[1])))target=target.replace(tag[0],'');
  target=target.replace(tags[0][0],()=>'<script src="/storage-transaction.js"></script><script src="'+cdn+'"></script><script>window.MALIX_TRANSACTIONAL_TEST='+JSON.stringify(config)+'</script><script src="/cloud-sync.js"></script>'+tags[0][0]);
- const mk='malix-meals',ck='malix-cooked-recipes',rk='malix-user-recipes-v1',fk='malix-recipe-favorites-v1',wk='malix-week-plan-v1',kk='malix-smart-kitchen-v1',sk='malix-shopping-list-v1',day='malix-my-day-v1',water='malix-water-v1',clean='malix-cleaning-square-v2',compass='malix-inner-compass-v1',compassDaily='malix-daily-compass-v2',presence='malix-presence-reflections-v1',presenceDone='malix-presence-done-v1',care='malix-self-care-v1';
+ const mk='malix-meals',ck='malix-cooked-recipes',rk='malix-user-recipes-v1',fk='malix-recipe-favorites-v1',wk='malix-week-plan-v1',kk='malix-smart-kitchen-v1',sk='malix-shopping-list-v1',day='malix-my-day-v1',water='malix-water-v1',clean='malix-cleaning-square-v2',compass='malix-inner-compass-v1',compassDaily='malix-daily-compass-v2',presence='malix-presence-reflections-v1',presenceDone='malix-presence-done-v1',care='malix-self-care-v1',sleep='malix-sleep-reflection-v1';
  const today=new Date().toISOString().slice(0,10),past='2020-03-05',old={meal:'Lunch',food:'Äldre testmåltid',date:past+'T12:00:00Z',unknown:29};
  const oldClean={rooms:{'Kök':{tasks:['Torka bord','Diska'],priority:['Torka bord'],unknown:9}},schedule:{[new Date().getUTCDay()]:'Kök'},done:{[past]:{'Kök::Torka bord':true,'osäker post':true}},dailyTasks:{[past]:[{id:'old-daily',text:'Äldre uppgift',extra:12}]},reflections:{[past]:{managed:'Äldre text',note:'Bevara',extraUnknown:22}},activityLog:{[past]:[{room:'Kök',text:'Äldre fri registrering',createdAt:1,extra:3}]},futureField:{v:17}};
  const oldCompass={circle:'red',why:'Äldre kompassreflektion',notice:'Äldre upplevelse',unknown:29,systemReflection:{noticed:'Äldre fördjupning',extra:12}};
@@ -28,7 +28,8 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
  const oldTraining={id:16001,date:'2020-04-05T12:00:00Z',type:'🏃 Träning',text:'Syntetisk äldre träning',extra:'35 min · 2 km · Skönt',unknown:91};
  const oldCare={date:'2020-04-04T12:00:00Z',type:'🌙 Reflektion',text:'Äldre egenomsorg',extra:'Äldre ord',unknown:92};
  const removeCare={id:16002,date:'2020-04-03T12:00:00Z',type:'💚 Mjuka tankar',text:'Äldre separat tanke',extra:'Test',unknown:93};
- const source={[care]:JSON.stringify([oldTraining,oldCare,removeCare]),[presence]:JSON.stringify([removePresence,oldPresence]),[presenceDone]:JSON.stringify([oldPresenceDone]),[compass]:JSON.stringify({[past]:oldCompass,[today]:oldCompassToday}),[compassDaily]:JSON.stringify({[past]:oldDailyCompass,[today]:{unknown:77}}),[clean]:JSON.stringify(oldClean),[mk]:JSON.stringify([old]),[day]:JSON.stringify({[past]:{good:'Tidigare dag',foodReflection:{liked:'Äldre matstund',extra:42}}}),
+ const oldSleep=Array.from({length:8},(_,i)=>({date:'2020-05-0'+(8-i)+'T06:00:00Z',wake:i===0?'Trött':'Okej',night:'Lugn',dream:i===0?'Ja':'Nej',body:'Äldre kropp '+i,dreamText:'Äldre dröm '+i,need:'Äldre sömnbehov '+i,unknown:{v:i}}));
+ const source={[sleep]:JSON.stringify(oldSleep),[care]:JSON.stringify([oldTraining,oldCare,removeCare]),[presence]:JSON.stringify([removePresence,oldPresence]),[presenceDone]:JSON.stringify([oldPresenceDone]),[compass]:JSON.stringify({[past]:oldCompass,[today]:oldCompassToday}),[compassDaily]:JSON.stringify({[past]:oldDailyCompass,[today]:{unknown:77}}),[clean]:JSON.stringify(oldClean),[mk]:JSON.stringify([old]),[day]:JSON.stringify({[past]:{good:'Tidigare dag',foodReflection:{liked:'Äldre matstund',extra:42}}}),
   [kk]:JSON.stringify({stock:[],shopping:[],extra:7}),[wk]:'[]',[sk]:'[]',[ck]:'[]',[fk]:'[]',[rk]:'[]',
   'malix-reflection-snapshots-v1':JSON.stringify({weeks:{},months:{'2020-03':{period:'2020-03',summary:{mealsCount:7}}}}),
   [water]:JSON.stringify({[today]:350,[past]:175}),'malix-my-time-v1':'[]','malix-future-test':' {"v":23} '};
@@ -146,7 +147,7 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   }
  };
  const checked=async()=>{
-  const audit=await p.evaluate(()=>({writes:foodStartAudit.writes,keys:Object.keys(localStorage),reads:foodStartAudit.reads.filter(k=>/^malix-(?:meals|cooked-recipes|user-recipes-v1|recipe-favorites-v1|week-plan-v1|smart-kitchen-v1|shopping-list-v1|inventory-v1|cleaning-square-v2|inner-compass-v1|daily-compass-v2|presence-reflections-v1|presence-done-v1|self-care-v1|food-)/.test(k))}));
+  const audit=await p.evaluate(()=>({writes:foodStartAudit.writes,keys:Object.keys(localStorage),reads:foodStartAudit.reads.filter(k=>/^malix-(?:meals|cooked-recipes|user-recipes-v1|recipe-favorites-v1|week-plan-v1|smart-kitchen-v1|shopping-list-v1|inventory-v1|cleaning-square-v2|inner-compass-v1|daily-compass-v2|presence-reflections-v1|presence-done-v1|self-care-v1|sleep-reflection-v1|food-)/.test(k))}));
   verifyProbes(audit.writes);assert.deepEqual(audit.keys,[]);assert.deepEqual(audit.reads,[]);verifyProbes(writes);assert.deepEqual(network,[]);assert.deepEqual(errors,[]);
  };
  const receipt=async(label,action)=>{
@@ -738,6 +739,75 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
    final=first;await openCare(dp,'careTraining');await call(dp,'suspend');await expect(dp.locator('#trainingHistory')).not.toContainText('Egenomsorg enhet B');
   }finally{await careDevice.c.close()}
   pass('CARE-IDB-03 independent same-account training edits retain exact competing versions and durable conflict archive after reload');
+  const openSleep=async page=>{
+   await page.locator('#homeButton').click();await page.locator('#home [data-calm-open=careHub]').click();
+   await page.locator('#careHub [data-care=careRecoverHub]').click();await page.locator('#careRecoverHub [data-care=careSleep]').click();await expect(page.locator('#careSleep')).toBeVisible();
+  };
+  const sleepStatus=page=>page.locator('#sleepStatus'),sleepSave=page=>page.locator('#saveSleep'),sleepHistory=page=>page.locator('#sleepHistory');
+  const sleepList=async page=>JSON.parse((await durable(page)).raw[sleep]||'[]');
+  const sleepDelete=(page,i)=>sleepHistory(page).locator('[data-sleep-delete="'+i+'"]');
+  const sleepChoice=(page,group,label)=>page.locator('#careSleep [data-sleep-group="'+group+'"] button').filter({hasText:new RegExp('^'+label+'$')});
+  await openSleep(p);await expect(sleepHistory(p).locator('article')).toHaveCount(7);await expect(sleepHistory(p)).toContainText('Äldre sömnbehov 0');await expect(sleepHistory(p)).not.toContainText('Äldre sömnbehov 7');
+  assert.deepEqual(await sleepList(p),oldSleep);
+  await c.setOffline(true);
+  await receipt('optional blank sleep reflection',()=>sleepSave(p).click());await expect(sleepStatus(p)).toContainText('Sparat för idag');await expect(sleepSave(p)).toBeDisabled();
+  const blankSleep=(await sleepList(p))[0];assert.deepEqual(Object.fromEntries(['wake','night','dream','body','dreamText','need'].map(k=>[k,blankSleep[k]])),{wake:'',night:'',dream:'',body:'',dreamText:'',need:''});
+  await receipt('sleep delete today to redo',()=>sleepDelete(p,0).click());await expect(sleepSave(p)).toBeEnabled();assert.deepEqual(await sleepList(p),oldSleep);
+  for(const [group,labels] of [['wake',['Utvilad','Okej','Trött','Väldigt trött']],['night',['Lugn','Orolig','Vaknade flera gånger','Svårt att somna','Vet inte']],['dream',['Ja','Lite grann','Nej']]]){
+   for(const label of labels){const b=sleepChoice(p,group,label);await b.click();await expect(b).toHaveAttribute('aria-pressed','true');await expect(p.locator('#careSleep [data-sleep-group="'+group+'"] button.selected')).toHaveCount(1)}
+  }
+  await expect(p.locator('#dreamWords')).toBeHidden();await sleepChoice(p,'dream','Lite grann').click();await expect(p.locator('#dreamWords')).toBeVisible();
+  await expect(p.locator('#dreamWords .dream-material-link')).toHaveAttribute('href','https://malix.se/samtal-online/compassionfokuserad-terapi-cft/dromreflektion-med-compassion/');
+  await p.locator('#sleepBody').fill('Syntetisk kropp');await p.locator('#sleepDream').fill('Syntetisk dröm');await p.locator('#sleepNeed').fill('Syntetiskt eget sömnbehov');
+  await failedCleaning(()=>sleepSave(p).click(),sleepStatus(p),p.locator('#sleepNeed'),'Syntetiskt eget sömnbehov');
+  await expect(p.locator('#sleepBody')).toHaveValue('Syntetisk kropp');await expect(p.locator('#sleepDream')).toHaveValue('Syntetisk dröm');await expect(sleepChoice(p,'dream','Lite grann')).toHaveAttribute('aria-pressed','true');
+  await receipt('sleep reflection retry',()=>sleepSave(p).click());await expect(sleepStatus(p)).toContainText('Sparat för idag');
+  const addedSleep=(await sleepList(p))[0];assert.deepEqual({...addedSleep,date:''},{date:'',wake:'Väldigt trött',night:'Vet inte',dream:'Lite grann',body:'Syntetisk kropp',dreamText:'Syntetisk dröm',need:'Syntetiskt eget sömnbehov'});
+  assert.deepEqual((await sleepList(p)).slice(1),oldSleep);
+  const oldSleepBeforeDelete=await durable(p),oldSleepReceipts=await p.evaluate(()=>foodStartAudit.receipts.length);
+  await abortCleaning(p);await sleepDelete(p,1).click();await expect(sleepStatus(p)).toContainText('kunde inte sparas');assert.equal(await p.evaluate(()=>window.cleanAborted),1);assert.deepEqual(await durable(p),oldSleepBeforeDelete);assert.equal(await p.evaluate(()=>foodStartAudit.receipts.length),oldSleepReceipts);
+  await receipt('historical sleep deletion retry',()=>sleepDelete(p,1).click());await expect(sleepStatus(p)).toContainText('borttagen');assert.deepEqual(await sleepList(p),[addedSleep,...oldSleep.slice(1)]);
+  await checked();
+  final=await raw();await c.setOffline(false);await expect.poll(async()=> (await durable(p)).dirty,{timeout:20000}).toBe(false);assert.deepEqual((await row('malix_4b5_state',a.id,a.token)).state,final);
+  await p.reload();await p.waitForFunction(()=>window.malixActiveStorage?.ready());await openSleep(p);await expect(sleepHistory(p)).toContainText('Syntetiskt eget sömnbehov');await expect(sleepSave(p)).toBeDisabled();assert.deepEqual(await sleepList(p),[addedSleep,...oldSleep.slice(1)]);
+  await openMonth();await p.locator('#myMonthSelect').selectOption('2020-05');await expect(p.locator('#myMonth .summary-card').filter({hasText:'😴 Sömn'}).first().locator('strong')).toHaveText('7');
+  pass('SLEEP-IDB-01 all existing choices and dream link, optional blank, real aborted add/delete, retained own words, exact historical fields and seven visible rows, offline sync, reload and month history');
+  await openSleep(p);await c.setOffline(true);await receipt('clear current sleep before competing writes',()=>sleepDelete(p,0).click());await c.setOffline(false);await expect.poll(async()=> (await durable(p)).dirty,{timeout:20000}).toBe(false);
+  const sleepPopup=p.waitForEvent('popup');await p.evaluate(()=>window.open(location.href,'_blank'));const sleepTab=await sleepPopup;
+  await sleepTab.waitForFunction(()=>window.malixActiveStorage?.ready());await openSleep(sleepTab);
+  await Promise.all([p,sleepTab].map(page=>page.waitForLoadState('networkidle')));
+  await c.setOffline(true);
+  const sleepTabBase=await durable(p);
+  await Promise.all([p,sleepTab].map((page,i)=>page.locator('#sleepNeed').fill('Samtidig sömn '+i)));
+  // Both actual buttons are invoked while enabled. IDB serializes the day check.
+  const clickAt=Date.now()+500;
+  const dispatched=await Promise.all([p,sleepTab].map(page=>page.evaluate(at=>new Promise(resolve=>setTimeout(()=>{const b=document.querySelector('#saveSleep');if(b.disabled)return resolve(false);b.click();resolve(true)},Math.max(0,at-Date.now()))),clickAt)));
+  assert.deepEqual(dispatched,[true,true]);
+  await Promise.all([p,sleepTab].map(page=>expect(sleepSave(page)).toBeDisabled()));
+  await expect.poll(async()=> (await durable(p)).revision).toBe(sleepTabBase.revision+1);
+  await Promise.all([p,sleepTab].map(page=>expect(sleepStatus(page)).toContainText(/Sparat för idag|redan sparad/)));
+  const texts=await Promise.all([p,sleepTab].map(page=>sleepStatus(page).textContent()));
+  assert.equal(texts.filter(x=>x.includes('Sparat för idag')).length,1);assert.equal(texts.filter(x=>x.includes('redan sparad')).length,1);
+  const winningSleep=(await sleepList(p))[0];assert.ok(['Samtidig sömn 0','Samtidig sömn 1'].includes(winningSleep.need));assert.deepEqual((await sleepList(p)).slice(1),oldSleep.slice(1));
+  assert.equal(await (winningSleep.need.endsWith('0')?sleepTab:p).locator('#sleepNeed').inputValue(),winningSleep.need.endsWith('0')?'Samtidig sömn 1':'Samtidig sömn 0');
+  await sleepTab.close();await c.setOffline(false);await expect.poll(async()=> (await durable(p)).dirty,{timeout:20000}).toBe(false);
+  pass('SLEEP-IDB-02 concurrent actual same-day saves from two tabs commit exactly once and preserve losing form text');
+  await c.setOffline(true);await receipt('clear current sleep before independent session conflict',()=>sleepDelete(p,0).click());await c.setOffline(false);await expect.poll(async()=> (await durable(p)).dirty,{timeout:20000}).toBe(false);
+  const sleepDevice=await boot(true);
+  try{
+   const dp=sleepDevice.p,dc=sleepDevice.c;await autoLogin(dp,a);await dp.waitForFunction(()=>window.malixActiveStorage?.ready());
+   const base=await raw();assert.deepEqual((await durable(dp)).raw,base);assert.notEqual(await p.evaluate(()=>malixTransactionalCloud.identity().session),await dp.evaluate(()=>malixTransactionalCloud.identity().session));
+   await Promise.all([p,dp].map(page=>openSleep(page)));await Promise.all([c,dc].map(ctx=>ctx.setOffline(true)));
+   for(const [page,label] of [[p,'Sömn enhet A'],[dp,'Sömn enhet B']]){await page.locator('#sleepNeed').fill(label);await sleepSave(page).click();await expect(sleepStatus(page)).toContainText('Sparat för idag')}
+   const first=await raw(),second=(await durable(dp)).raw;assert.notEqual(first[sleep],second[sleep]);
+   await c.setOffline(false);await expect.poll(async()=> (await durable(p)).dirty,{timeout:20000}).toBe(false);await dc.setOffline(false);
+   const archive=()=>call(dp,'conflicts'),matches=x=>x.local[sleep]===second[sleep]&&x.remote[sleep]===first[sleep]&&x.base[sleep]===base[sleep];
+   await expect.poll(async()=> (await archive()).some(matches),{timeout:20000}).toBe(true);
+   await dp.reload();await dp.waitForFunction(()=>window.malixActiveStorage?.ready());assert.ok((await archive()).some(matches));assert.deepEqual((await durable(dp)).raw,second);assert.deepEqual((await row('malix_4b5_state',a.id,a.token)).state,first);
+   final=first;await openSleep(dp);await dp.locator('#sleepBody').fill('Osparat utkast enhet B');await call(dp,'suspend');await expect(sleepHistory(dp)).not.toContainText('Sömn enhet B');await expect(dp.locator('#sleepBody')).toHaveValue('');
+  }finally{await sleepDevice.c.close()}
+  pass('SLEEP-IDB-03 independent same-account sessions preserve competing daily sleep reflections in durable conflict archive after reload and suspension');
+  await openSleep(p);await p.locator('#sleepBody').fill('Osparad privat sömntext');await sleepChoice(p,'dream','Ja').click();await p.locator('#sleepDream').fill('Osparad privat drömtext');
   await openCare(p,'careReflection');await p.locator('#careDid').fill('Osparad privat egenomsorg');
   // Complete a new selection, then leave uncommitted text to test logout.
   await openPresence(p);await choice(p,5).click();await expect(p.locator('#savePresence')).toBeEnabled();
@@ -777,6 +847,7 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   await expect(p.locator('#compassTodayList')).toBeEmpty();
   await expect(p.locator('#presenceNotice')).toHaveCount(0);
   await expect(p.locator('#careDid')).toHaveValue('');await expect(p.locator('#trainingHistory')).not.toContainText('Egenomsorg enhet A');
+  await expect(p.locator('#sleepBody')).toHaveValue('');await expect(p.locator('#sleepDream')).toHaveValue('');await expect(sleepHistory(p)).not.toContainText('Sömn enhet A');await expect(p.locator('#careSleep button.selected')).toHaveCount(0);
   await expect(historyBox(p)).not.toContainText('Närvaro enhet A');
   await expect(p.locator('#cleaningToday')).not.toContainText('Syntetisk dagsuppgift');
   await expect(p.locator('#cleaningStructure')).not.toContainText('Syntetiskt rum');
@@ -813,6 +884,9 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   await openCare(p,'careAir');await careInput(p,'careAir').fill('FREE egenomsorg');await careSave(p,'careAir').click();await expect(careStatus(p,'careAir')).toContainText('Sparat');
   await openCare(p,'careReflection');await expect(p.locator('#careHistory')).toContainText('FREE egenomsorg');
   pass('CARE-IDB-04 logout clears previous care drafts and histories; new FREE account uses actual care form');
+  await openSleep(p);await expect(sleepHistory(p)).not.toContainText('Sömn enhet A');await expect(p.locator('#sleepBody')).toHaveValue('');await expect(sleepSave(p)).toBeEnabled();
+  await p.locator('#sleepNeed').fill('FREE sömn');await sleepSave(p).click();await expect(sleepStatus(p)).toContainText('Sparat för idag');await expect(sleepHistory(p)).toContainText('FREE sömn');
+  pass('SLEEP-IDB-04 logout clears sleep history, draft and choices; distinct FREE account saves actual reflection');
   await go(p,'foodToday');await expect(p.locator('#waterSummary')).toHaveText('0 ml idag');
   await p.locator('#waterHost summary').click();await p.locator('#quickWaterButton').click();await expect(p.locator('#waterSummary')).toHaveText('200 ml idag');
   await list(p,'Endast FREE');await expect.poll(async()=> (await durable(p)).dirty,{timeout:20000}).toBe(false);
