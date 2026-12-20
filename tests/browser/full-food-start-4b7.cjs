@@ -22,7 +22,7 @@ module.exports=async function fullFoodStart({root,origin,api,anon,sdk,browser,ex
   [kk]:JSON.stringify({stock:[],shopping:[],extra:7}),[wk]:'[]',[sk]:'[]',[ck]:'[]',[fk]:'[]',[rk]:'[]',
   [water]:JSON.stringify({[today]:350}),'malix-my-time-v1':'[]','malix-future-test':' {"v":23} '};
  const a=await newFixture('whole-plus',source),b=await newFixture('whole-free',{[mk]:'[]',[sk]:'[]',[kk]:JSON.stringify({stock:[{id:'held',item:'Bevarad vara',amount:'1 kg',kind:'raw',place:'Kyl'}],shopping:[]})});
- await grant(a.id);
+
  const pass=label=>console.log('4B7 FULL PASS '+label);
  const errors=[],network=[],reads=new Set(),writes=[];
  async function boot(idb){
@@ -72,6 +72,7 @@ module.exports=async function fullFoodStart({root,origin,api,anon,sdk,browser,ex
     return route.fulfill({path:path.join(root,file),contentType:file.endsWith('.css')?'text/css':'text/javascript'});
    return route.fulfill({status:404,body:''});
   });
+  p.on('response',r=>{if(r.url().startsWith(api.origin)&&!r.ok())console.log('4B7 FULL local status',new URL(r.url()).pathname,r.status())});
   await p.goto(origin+'/index.html');await expect(p.locator('#malixAuthGate')).toBeVisible();await expect(p.locator('main')).toBeHidden();
   await p.waitForFunction(()=>window.MalixCombinedCanonicalRecipeCatalog?.info?.breakfastExpansion>0);
   const expected=idb?['storage-transaction.js',cdn,'cloud-sync.js',...sources.filter(x=>x!==cdn&&!['cloud-config.js','cloud-sync.js'].includes(fileOf(x))).map(fileOf)]:sources.map(x=>x===cdn?cdn:fileOf(x));
@@ -92,11 +93,14 @@ module.exports=async function fullFoodStart({root,origin,api,anon,sdk,browser,ex
   await history(p,past);await expect(p.locator('#calendarDayDetail')).toContainText(old.food);
   await expect(p.locator('[data-food-reflection-form] [name=liked]')).toHaveValue('Äldre matstund');
  };
+ let sourceError;
  const from=await boot(false);
  try{
   const {p,c}=from;
   await p.locator('[data-gate-email]').fill(a.email);await p.locator('[data-gate-password]').fill(password);await p.locator('[data-gate-signin]').click();
-  await p.waitForFunction(()=>window.malixAccountDataReady?.(true)&&window.malixEntitlement?.status==='plus');
+  await expect(p.locator('#malixAuthGate')).toBeHidden({timeout:30000});
+  await p.waitForFunction(()=>window.malixAccountDataReady?.(true),null,{timeout:20000});
+  await p.waitForFunction(()=>window.malixEntitlement?.status==='free');
   assert.ok(await p.evaluate(()=>!!window.malixFoodStorage&&!window.malixActiveStorage&&window.MALIX_CLOUD.url==='http://127.0.0.1:54321'));
   await checkOld(p);await c.setOffline(true);await list(p,'Osynkad före flytt');
   const exported=await p.evaluate(()=>{
@@ -109,7 +113,12 @@ module.exports=async function fullFoodStart({root,origin,api,anon,sdk,browser,ex
   assert.equal(JSON.parse(exported.raw[sk])[0].text,'Osynkad före flytt');
   assert.deepEqual((await row('user_app_state',a.id,a.token)).state,source);a.exported=exported;
   assert.deepEqual(errors,[]);pass('ordinary index, local authentication, older history and real offline FREE change captured before closing source');
+ }catch(e){
+  console.error('4B7 FULL source failed',e.message.slice(0,400),await from.p.evaluate(()=>({status:window.malixEntitlement?.status,ready:window.malixAccountDataReady?.(true),gate:document.querySelector('#malixAuthGate')?.innerText.slice(-190),keys:Object.keys(localStorage).filter(k=>k.startsWith('malix-'))})));
+  // Continue with the seeded fixture to diagnose the target separately. Always fail the job for a source error.
+  sourceError=e;
  }finally{await from.c.close()}
+ await grant(a.id);
  const {c,p}=await boot(true);
  const raw=async()=> (await durable(p)).raw;
  const checked=async()=>{
@@ -130,8 +139,8 @@ module.exports=async function fullFoodStart({root,origin,api,anon,sdk,browser,ex
   assert.equal(await migrateWhenIdle(p,a),'active');await expect(p.locator('main')).toBeVisible();
   assert.deepEqual(await raw(),a.exported.raw);assert.deepEqual((await row('malix_4b5_state',a.id,a.token)).state,a.exported.raw);
   assert.ok(await p.evaluate(()=>malixActiveStorage.ready()&&malixActiveStorage.foodPlan()==='plus'&&!window.malixFoodStorage&&!window.MALIX_CLOUD));
-  await checkOld(p);await history(p,today);await go(p,'freeShoppingList');await expect(p.locator('#freeShoppingItems')).toContainText('Osynkad före flytt');
-  await checked();pass('full DOM, all application modules, explicit migration to fresh IDB, exact local and cloud readback and history');
+  await checkOld(p);await history(p,today);await go(p,'freeShoppingList');if(!sourceError)await expect(p.locator('#freeShoppingItems')).toContainText('Osynkad före flytt');
+  await checked();if(!sourceError)pass('full DOM, all application modules, explicit migration to fresh IDB, exact local and cloud readback and history');
   await c.setOffline(true);await p.waitForFunction(()=>!navigator.onLine);
   const name='Syntetisk testgryta';
   await go(p,'kitchenHub');await p.locator('#kitchenHub [data-calm-open=smartKitchen]').click();
@@ -191,4 +200,5 @@ module.exports=async function fullFoodStart({root,origin,api,anon,sdk,browser,ex
   assert.deepEqual(errors,[]);assert.deepEqual(network,[]);assert.deepEqual(writes,[]);assert.deepEqual(await p.evaluate(()=>Object.keys(localStorage)),[]);
   pass('same full page logout and FREE login, empty history, independent list, retained PLUS data, no parallel local or legacy cloud writes in the journey');
  }finally{await c.close()}
+ if(sourceError)throw sourceError;
 };
