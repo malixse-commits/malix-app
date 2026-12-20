@@ -1,0 +1,192 @@
+// Runs in the existing ephemeral local Supabase job after the isolated cases.
+// No production config is served. Both documents are built from the checked-out index.
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+module.exports=async function fullFoodStart({root,origin,api,anon,sdk,browser,expect,newFixture,grant,call,durable,row,password,autoLogin,migrateWhenIdle}){
+ assert.equal(api.origin,'http://127.0.0.1:54321');assert.equal(new URL(origin).hostname,'127.0.0.1');
+ const index=fs.readFileSync(path.join(root,'index.html'),'utf8'),tags=[...index.matchAll(/<script src="([^"]+)"><\/script>/g)];
+ const cdn='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2',fileOf=url=>new URL(url,origin).pathname.slice(1);
+ const sources=tags.map(x=>x[1]),files=sources.filter(x=>x!==cdn).map(fileOf);
+ assert.equal(sources.length,new Set(sources).size);assert.ok(sources.includes(cdn));assert.ok(!files.includes('food-monthly.js'));
+ assert.ok(files.every(x=>/^[a-z0-9-]+\.js$/.test(x)));assert.ok(files.includes('cloud-config.js')&&files.includes('cloud-sync.js'));
+ const config={url:api.origin,anonKey:anon,bridge:'/bridge',name:'malix-4b7-integration-auth',manualTest:false,foodMeals:true,foodKitchen:true};
+ // The coordinator must mount first because modules capture their adapter on load.
+ // Preserve the actual order of all other scripts and do not trim the DOM.
+ let target=index;
+ for(const tag of tags)if(tag[1]===cdn||['cloud-config.js','cloud-sync.js'].includes(fileOf(tag[1])))target=target.replace(tag[0],'');
+ target=target.replace(tags[0][0],()=>'<script src="/storage-transaction.js"></script><script src="'+cdn+'"></script><script>window.MALIX_TRANSACTIONAL_TEST='+JSON.stringify(config)+'</script><script src="/cloud-sync.js"></script>'+tags[0][0]);
+ const mk='malix-meals',ck='malix-cooked-recipes',rk='malix-user-recipes-v1',fk='malix-recipe-favorites-v1',wk='malix-week-plan-v1',kk='malix-smart-kitchen-v1',sk='malix-shopping-list-v1',day='malix-my-day-v1',water='malix-water-v1';
+ const today=new Date().toISOString().slice(0,10),past='2020-03-05',old={meal:'Lunch',food:'Äldre testmåltid',date:past+'T12:00:00Z',unknown:29};
+ const source={[mk]:JSON.stringify([old]),[day]:JSON.stringify({[past]:{good:'Tidigare dag',foodReflection:{liked:'Äldre matstund',extra:42}}}),
+  [kk]:JSON.stringify({stock:[],shopping:[],extra:7}),[wk]:'[]',[sk]:'[]',[ck]:'[]',[fk]:'[]',[rk]:'[]',
+  [water]:JSON.stringify({[today]:350}),'malix-my-time-v1':'[]','malix-future-test':' {"v":23} '};
+ const a=await newFixture('whole-plus',source),b=await newFixture('whole-free',{[mk]:'[]',[sk]:'[]',[kk]:JSON.stringify({stock:[{id:'held',item:'Bevarad vara',amount:'1 kg',kind:'raw',place:'Kyl'}],shopping:[]})});
+ await grant(a.id);
+ const pass=label=>console.log('4B7 FULL PASS '+label);
+ const errors=[],network=[],reads=new Set(),writes=[];
+ async function boot(idb){
+  const c=await browser.newContext({serviceWorkers:'block',timezoneId:'UTC',locale:'sv-SE',reducedMotion:'reduce'});
+  const p=await c.newPage();p.setDefaultTimeout(12000);
+  p.on('pageerror',e=>{errors.push(e.message);console.error('4B7 FULL browser error',e.stack?.slice(0,450))});
+  p.on('response',r=>{if(r.request().resourceType()==='script'&&r.status()!==200)errors.push('script '+fileOf(r.url())+' '+r.status())});
+  if(idb){
+   await p.exposeFunction('recordLegacyAccess',(action,key)=>{if(action==='getItem')reads.add(key);else writes.push([action,key])});
+   await p.addInitScript(()=>{
+    // Observe actual calls, without returning substituted values or dropping writes.
+    const audit=window.foodStartAudit={writes:[],reads:[],receipts:[]};
+    for(const action of ['getItem','setItem','removeItem','clear']){
+     const original=Storage.prototype[action];
+     Storage.prototype[action]=function(...args){
+      if(this===localStorage){
+       const key=String(args[0]??'*');
+       if(action==='getItem')audit.reads.push(key);else audit.writes.push([action,key]);
+       window.recordLegacyAccess(action,key).catch(()=>{});
+      }
+      return original.apply(this,args);
+     };
+    }
+    const put=IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put=function(value,key){
+     const result=put.apply(this,arguments);
+     if(this.name==='records'&&key==='active'&&value.mode==='active'&&value.dirty){
+      const revision=value.revision;
+      this.transaction.addEventListener('complete',()=>audit.receipts.push(revision),{once:true});
+     }
+     return result;
+    };
+   });
+  }
+  await c.route('**/*',route=>{
+   const u=new URL(route.request().url()),file=u.pathname.slice(1);
+   if(u.href===cdn)return route.fulfill({contentType:'text/javascript',body:sdk});
+   if(u.origin===api.origin){
+    if(idb&&u.pathname==='/rest/v1/user_app_state')network.push('legacy table');
+    return route.continue();
+   }
+   if(u.origin!==origin)return route.abort('blockedbyclient');
+   if(u.pathname==='/bridge'&&idb)return route.continue();
+   if(u.pathname==='/index.html')return route.fulfill({contentType:'text/html; charset=utf-8',body:idb?target:index});
+   if(file==='cloud-config.js'&&!idb)return route.fulfill({contentType:'text/javascript',body:'window.MALIX_CLOUD='+JSON.stringify({url:api.origin,anonKey:anon})+';'});
+   if(file==='styles.css'||(files.includes(file)&&file!=='cloud-config.js')||(idb&&file==='storage-transaction.js'))
+    return route.fulfill({path:path.join(root,file),contentType:file.endsWith('.css')?'text/css':'text/javascript'});
+   return route.fulfill({status:404,body:''});
+  });
+  await p.goto(origin+'/index.html');await expect(p.locator('#malixAuthGate')).toBeVisible();await expect(p.locator('main')).toBeHidden();
+  const expected=idb?['storage-transaction.js',cdn,'cloud-sync.js',...sources.filter(x=>x!==cdn&&!['cloud-config.js','cloud-sync.js'].includes(fileOf(x))).map(fileOf)]:sources.map(x=>x===cdn?cdn:fileOf(x));
+  assert.deepEqual(await p.evaluate(()=>Array.from(document.scripts).filter(x=>x.src).map(x=>x.src.startsWith(location.origin+'/')?new URL(x.src).pathname.slice(1):x.src)),expected);
+  assert.equal(await p.evaluate(()=>typeof window.malixOpenFoodMonth),'undefined');
+  assert.ok(await p.evaluate(()=>window.MalixCombinedCanonicalRecipeCatalog?.info?.breakfastExpansion>0));
+  assert.deepEqual(errors,[]);
+  return {c,p};
+ }
+ const menu=async p=>{await p.locator('#homeButton').click();await p.locator('#home [data-calm-open=foodHub]').click();await expect(p.locator('#foodHub')).toBeVisible()};
+ const go=async(p,id)=>{await menu(p);await p.locator('#foodHub [data-calm-open="'+id+'"]').click();await expect(p.locator('#'+id)).toBeVisible()};
+ const list=async(p,text)=>{await go(p,'freeShoppingList');await p.locator('#freeShoppingInput').fill(text);await p.locator('#freeShoppingAdd').click();await expect(p.locator('#freeShoppingItems')).toContainText(text)};
+ const history=async(p,d)=>{
+  await go(p,'foodToday');await p.locator('#foodToday [data-food-history-open]').click();const field=p.locator('[data-history-date]');
+  await field.fill(d);await field.dispatchEvent('change');await expect(field).toHaveValue(d);
+ };
+ const checkOld=async p=>{
+  await history(p,past);await expect(p.locator('#calendarDayDetail')).toContainText(old.food);
+  await expect(p.locator('[data-food-reflection-form] [name=liked]')).toHaveValue('Äldre matstund');
+ };
+ const from=await boot(false);
+ try{
+  const {p,c}=from;
+  await p.locator('[data-gate-email]').fill(a.email);await p.locator('[data-gate-password]').fill(password);await p.locator('[data-gate-signin]').click();
+  await p.waitForFunction(()=>window.malixAccountDataReady?.(true)&&window.malixEntitlement?.status==='plus');
+  assert.ok(await p.evaluate(()=>!!window.malixFoodStorage&&!window.malixActiveStorage&&window.MALIX_CLOUD.url==='http://127.0.0.1:54321'));
+  await checkOld(p);await c.setOffline(true);await list(p,'Osynkad före flytt');
+  const exported=await p.evaluate(()=>{
+   const meta=JSON.parse(localStorage.getItem('malix-cloud-meta-v2')),raw={};
+   for(const k of Object.keys(localStorage))if(k.startsWith('malix-')&&!k.startsWith('malix-cloud-meta')&&k!=='malix-explicit-logout-v1')raw[k]=localStorage.getItem(k);
+   return {owner:meta.userId,marker:localStorage.getItem('malixLocalOwnerV1'),journal:localStorage.getItem('malixSnapshotJournalV1'),raw,base:meta.lastSyncedSnapshot,version:meta.lastSeenRemoteAt};
+  });
+  assert.equal(exported.owner,a.id);assert.equal(exported.marker,a.id);assert.equal(exported.journal,null);
+  assert.deepEqual(exported.base,source);assert.deepEqual({...exported.raw,[sk]:source[sk]},source);
+  assert.equal(JSON.parse(exported.raw[sk])[0].text,'Osynkad före flytt');
+  assert.deepEqual((await row('user_app_state',a.id,a.token)).state,source);a.exported=exported;
+  assert.deepEqual(errors,[]);pass('ordinary index, local authentication, older history and real offline FREE change captured before closing source');
+ }finally{await from.c.close()}
+ const {c,p}=await boot(true);
+ const raw=async()=> (await durable(p)).raw;
+ const checked=async()=>{
+  const audit=await p.evaluate(()=>({writes:foodStartAudit.writes,keys:Object.keys(localStorage),reads:foodStartAudit.reads.filter(k=>/^malix-(?:meals|cooked-recipes|user-recipes-v1|recipe-favorites-v1|week-plan-v1|smart-kitchen-v1|shopping-list-v1|inventory-v1|food-)/.test(k))}));
+  assert.deepEqual(audit,{writes:[],keys:[],reads:[]});assert.deepEqual(writes,[]);assert.deepEqual(network,[]);assert.deepEqual(errors,[]);
+ };
+ const receipt=async(label,action)=>{
+  const before=await durable(p),start=await p.evaluate(()=>foodStartAudit.receipts.length);
+  await action();
+  await expect.poll(async()=> (await durable(p)).revision,{message:label}).toBe(before.revision+1);
+  await expect.poll(()=>p.evaluate(()=>foodStartAudit.receipts.length)).toBe(start+1);
+  const after=await durable(p);assert.equal(after.revision,before.revision+1,label);assert.equal(after.dirty,true);return after.raw;
+ };
+ const answers=[];
+ p.on('dialog',dlg=>{if(dlg.type()==='prompt'){const answer=answers.shift();if(!answer){errors.push('unexpected prompt');return dlg.dismiss()}return dlg.accept(answer)}if(dlg.type()==='alert')console.log('4B7 FULL alert',dlg.message().slice(0,140));return dlg.accept()});
+ try{
+  await autoLogin(p,a);await expect(p.locator('main')).toBeHidden();
+  assert.equal(await migrateWhenIdle(p,a),'active');await expect(p.locator('main')).toBeVisible();
+  assert.deepEqual(await raw(),a.exported.raw);assert.deepEqual((await row('malix_4b5_state',a.id,a.token)).state,a.exported.raw);
+  assert.ok(await p.evaluate(()=>malixActiveStorage.ready()&&malixActiveStorage.foodPlan()==='plus'&&!window.malixFoodStorage&&!window.MALIX_CLOUD));
+  await checkOld(p);await history(p,today);await go(p,'freeShoppingList');await expect(p.locator('#freeShoppingItems')).toContainText('Osynkad före flytt');
+  await checked();pass('full DOM, all application modules, explicit migration to fresh IDB, exact local and cloud readback and history');
+  await c.setOffline(true);await p.waitForFunction(()=>!navigator.onLine);
+  const name='Syntetisk testgryta';
+  await go(p,'kitchenHub');await p.locator('#kitchenHub [data-calm-open=smartKitchen]').click();
+  await p.locator('#smartKitchen [data-plus-stock-form-toggle]').click();const sf=p.locator('#plusStockForm');
+  await sf.locator('[name=item]').fill('Mjölk');await sf.locator('[name=kind]').selectOption('raw');await sf.locator('[name=place]').selectOption('Kyl');await sf.locator('[name=amount]').fill('1 l');
+  const stocked=await receipt('stock',()=>sf.locator('button.primary').click());assert.equal(JSON.parse(stocked[kk]).stock.length,1);
+  await go(p,'recipeBank');await p.locator('#recipeBank [data-user-new]').click();const form=p.locator('#userRecipeForm');
+  await form.locator('[name=name]').fill(name);await form.locator('[name=ingredients]').fill('1 l mjölk');await form.locator('[name=steps]').fill('Blanda.');await form.locator('[name=servings]').fill('4');
+  const created=await receipt('recipe',()=>form.locator('button[type=submit]').click()),id=JSON.parse(created[rk])[0].id;
+  await p.locator('[data-user-open="'+id+'"]').click();const detail=p.locator('#recipeDetail');
+  await expect(detail.locator('[data-recipe-cooked-actions]')).toHaveCount(1);
+  const liked=await receipt('favorite',()=>detail.getByRole('button',{name:'Spara som favorit',exact:true}).click());
+  assert.deepEqual(JSON.parse(liked[fk]).map(x=>x.recipeId),[id]);
+  await go(p,'foodHelpHub');await p.locator('#foodHelpHub [data-book=favorites]').click();await expect(p.locator('#foodHelpHub .book-results')).toContainText(name);
+  await go(p,'weekPlan');await p.locator('[data-week-add]').first().click();const plan=p.locator('[data-week-form]');
+  await plan.locator('[name=kind]').selectOption('recipe');await plan.locator('[name=recipeId]').selectOption(id);await plan.locator('[name=servings]').fill('4');
+  const planned=await receipt('plan',()=>plan.locator('button[type=submit]').click()),plans=JSON.parse(planned[wk]);
+  assert.equal(plans.length,1);assert.equal(plans[0].recipeId,id);assert.equal(planned[kk],stocked[kk]);assert.equal(planned[mk],source[mk]);
+  await checked();pass('PLUS stock, own recipe, favorite, inspiration and week plan in one offline session without consumption');
+  await p.locator('[data-week-open="'+plans[0].id+'"]').click();answers.push('Lunch','2','Kyl');
+  const cooked=await receipt('cook',()=>detail.locator('[data-recipe-cooked-actions] button.primary').click());
+  const cooking=JSON.parse(cooked[ck]),meals=JSON.parse(cooked[mk]),stock=JSON.parse(cooked[kk]).stock;
+  assert.equal(cooking.length,1);assert.equal(meals.length,2);assert.equal(meals[0].operationId,cooking[0].operationId);assert.deepEqual(meals[1],old);
+  assert.equal(stock.length,1);const rest=stock[0];assert.equal(rest.kind,'leftover');assert.equal(rest.amount,'2 portion');assert.equal(rest.cookedOperationId,cooking[0].operationId);
+  await go(p,'foodToday');await expect(p.locator('#foodTodayMeals')).toContainText(name);
+  await p.locator('#foodToday [data-calm-open=foodLog]').click();await p.locator('[data-simple-meal=Middag]').click();await p.locator('#simpleFoodSearch').fill(name);
+  answers.push('1 portion');await p.locator('[data-kitchen-stock-id="'+rest.id+'"]').click();
+  const eaten=await receipt('meal',()=>p.locator('#mealForm button[type=submit]').click());
+  assert.equal(JSON.parse(eaten[mk]).length,3);assert.equal(JSON.parse(eaten[kk]).stock[0].amount,'1 portion');assert.equal(eaten[ck],cooked[ck]);
+  await history(p,today);await expect(p.locator('#calendarDayDetail')).toContainText(name);
+  const ref=p.locator('[data-food-reflection-form]');await ref.locator('[name=liked]').fill('Matstund i helheten');
+  const final=await receipt('reflection',()=>ref.locator('button[type=submit]').click());
+  assert.equal(JSON.parse(final[day])[today].foodReflection.liked,'Matstund i helheten');assert.deepEqual(JSON.parse(final[day])[past],JSON.parse(source[day])[past]);
+  assert.equal(final[wk],planned[wk]);assert.equal(final[sk],a.exported.raw[sk]);assert.equal(final[water],source[water]);assert.equal(final['malix-future-test'],source['malix-future-test']);assert.deepEqual(answers,[]);
+  await checked();pass('one durable commit per action across cooking, leftover meal, overview and reflection; preserved history and untouched fields');
+  await c.setOffline(false);await expect.poll(async()=> (await durable(p)).dirty,{timeout:20000}).toBe(false);
+  assert.deepEqual((await row('malix_4b5_state',a.id,a.token)).state,final);await checked();
+  await p.reload();await p.waitForFunction(()=>window.malixActiveStorage?.ready());await expect(p.locator('main')).toBeVisible();
+  assert.deepEqual(await raw(),final);await checkOld(p);await history(p,today);await expect(ref.locator('[name=liked]')).toHaveValue('Matstund i helheten');
+  await go(p,'foodToday');await expect(p.locator('#foodTodayMeals article')).toHaveCount(2);await checked();
+  pass('reconnect, automatic cloud receipt, full reload and current and historical navigation');
+  console.log('4B7 FULL observed legacy reads during food',JSON.stringify([...reads].sort()));
+  const month=await p.evaluate(period=>window.malixMonthSnapshotBuilder.buildMonthSnapshot(period).summary.mealsCount,today.slice(0,7));
+  console.log('4B7 FULL dependency probe',JSON.stringify({generalMonthMeals:month,expectedMeals:2,water:await p.evaluate(()=>document.querySelector('#waterSummary')?.textContent??'unmounted'),legacyReads:[...reads].sort()}));
+  assert.deepEqual(writes,[]);assert.deepEqual(await raw(),final);
+  const logout=async()=>{try{return await call(p,'signOut')}catch(e){if(!/logout-state/.test(e.message))throw e;return 'busy'}};
+  await expect.poll(logout,{timeout:15000}).toBe('signed-out');await expect(p.locator('main')).toBeHidden();
+  await autoLogin(p,b);assert.equal(await migrateWhenIdle(p,b),'active');await expect(p.locator('main')).toBeVisible();
+  assert.equal(await p.evaluate(()=>malixActiveStorage.foodPlan()),'free');assert.deepEqual(await raw(),b.exported.raw);
+  await go(p,'foodToday');await expect(p.locator('#foodTodayMeals')).not.toContainText(name);await expect(p.locator('#foodTodayMeals article')).toHaveCount(0);
+  await go(p,'recipeBank');await expect(p.locator('#userRecipeResults')).not.toContainText(name);
+  await go(p,'foodHelpHub');await p.locator('#foodHelpHub [data-book=home]').click();await expect(p.locator('.book-results')).toContainText('Skriv en råvara');
+  assert.deepEqual(await p.evaluate(()=>malixGetKitchenStock()),[]);
+  await list(p,'Endast FREE');await expect.poll(async()=> (await durable(p)).dirty,{timeout:20000}).toBe(false);
+  const second=await raw();assert.deepEqual(JSON.parse(second[sk]).map(x=>x.text),['Endast FREE']);assert.equal(second[kk],b.exported.raw[kk]);
+  assert.deepEqual((await row('malix_4b5_state',b.id,b.token)).state,second);assert.deepEqual((await row('malix_4b5_state',a.id,a.token)).state,final);
+  assert.deepEqual(errors,[]);assert.deepEqual(network,[]);assert.deepEqual(writes,[]);assert.deepEqual(await p.evaluate(()=>Object.keys(localStorage)),[]);
+  pass('same full page logout and FREE login, empty history, independent list, retained PLUS data, no parallel local or legacy cloud writes in the journey');
+ }finally{await c.close()}
+};
