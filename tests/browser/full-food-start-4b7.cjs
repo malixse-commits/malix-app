@@ -237,9 +237,12 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   assert.deepEqual(JSON.parse(added[water]),{[today]:675,[past]:175});assert.deepEqual({...added,[water]:final[water]},final);
   assert.deepEqual((await row('malix_4b5_state',a.id,a.token)).state,final);final=added;
   await expect(tab.locator('#waterSummary')).toHaveText('675 ml idag');
+  const proofBefore=await p.evaluate(()=>malixActiveStorage.sessionIdentity());
   await tab.close();
+  assert.deepEqual((await durable(p)).raw,final);
   await expect(p.locator('#waterSummary')).toBeVisible();
   await expect(p.locator('#waterSummary')).toHaveText('675 ml idag');
+  assert.ok(await p.evaluate(id=>malixActiveStorage.ready()&&malixActiveStorage.sessionIdentity()===id,proofBefore));
   await c.setOffline(false);await expect.poll(async()=> (await durable(p)).dirty,{timeout:20000}).toBe(false);
   assert.deepEqual((await row('malix_4b5_state',a.id,a.token)).state,final);
   await p.reload();await p.waitForFunction(()=>window.malixActiveStorage?.ready());
