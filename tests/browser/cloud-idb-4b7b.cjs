@@ -926,7 +926,15 @@ async function runRemainingFood(){
  }finally{await pc.close()}
  await continueFood();
  const grant=async id=>json(await req('/rest/v1/user_plus_entitlements',{key:admin,method:'POST',body:{user_id:id},prefer:'return=representation'}),'full-start upgrade from FREE to PLUS after source shutdown');
- await require('./full-food-start-4b7.cjs')({root,origin,documents,api,anon,sdk,browser,expect,newFixture,grant,call,durable,row,password,autoLogin,migrateWhenIdle});
+ // A boolean from the disposable auth database distinguishes a repeated
+ // SDK cleanup request from a failed first logout. Never log session IDs.
+ const sessionExists=({owner,session})=>{
+  for(const id of [owner,session])assert.match(id,/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i);
+  const sql="select exists(select 1 from auth.sessions where user_id='"+owner+"' and id='"+session+"')";
+  const r=require('node:child_process').spawnSync('psql',[db.href,'-XAt','-v','ON_ERROR_STOP=1','-c',sql],{encoding:'utf8'});
+  assert.equal(r.status,0,'local session check');const result=r.stdout.trim();assert.ok(['t','f'].includes(result));return result==='t';
+ };
+ await require('./full-food-start-4b7.cjs')({sessionExists,root,origin,documents,api,anon,sdk,browser,expect,newFixture,grant,call,durable,row,password,autoLogin,migrateWhenIdle});
 }
 
 async function continueFood(){

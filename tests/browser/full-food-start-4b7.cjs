@@ -2,7 +2,7 @@
 // No production config is served. Both documents are built from the checked-out index.
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
-module.exports=async function fullFoodStart({root,origin,documents,api,anon,sdk,browser,expect,newFixture,grant,call,durable,row,password,autoLogin,migrateWhenIdle}){
+module.exports=async function fullFoodStart({sessionExists,root,origin,documents,api,anon,sdk,browser,expect,newFixture,grant,call,durable,row,password,autoLogin,migrateWhenIdle}){
  assert.equal(api.origin,'http://127.0.0.1:54321');assert.equal(new URL(origin).hostname,'127.0.0.1');
  const index=fs.readFileSync(path.join(root,'index.html'),'utf8'),tags=[...index.matchAll(/<script src="([^"]+)"><\/script>/g)];
  const cdn='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2',fileOf=url=>new URL(url,origin).pathname.slice(1);
@@ -237,7 +237,10 @@ module.exports=async function fullFoodStart({root,origin,documents,api,anon,sdk,
   assert.deepEqual(JSON.parse(added[water]),{[today]:675,[past]:175});assert.deepEqual({...added,[water]:final[water]},final);
   assert.deepEqual((await row('malix_4b5_state',a.id,a.token)).state,final);final=added;
   await expect(tab.locator('#waterSummary')).toHaveText('675 ml idag');
-  await c.setOffline(false);await tab.close();await expect.poll(async()=> (await durable(p)).dirty,{timeout:20000}).toBe(false);
+  await tab.close();
+  await expect(p.locator('#waterSummary')).toBeVisible();
+  await expect(p.locator('#waterSummary')).toHaveText('675 ml idag');
+  await c.setOffline(false);await expect.poll(async()=> (await durable(p)).dirty,{timeout:20000}).toBe(false);
   assert.deepEqual((await row('malix_4b5_state',a.id,a.token)).state,final);
   await p.reload();await p.waitForFunction(()=>window.malixActiveStorage?.ready());
   await expect(p.locator('#waterSummary')).toHaveText('675 ml idag');await checked();
@@ -271,18 +274,27 @@ module.exports=async function fullFoodStart({root,origin,documents,api,anon,sdk,
   await expect(p.locator('#savedMonthSnapshotBody .summary-card').filter({hasText:'🍽️ Mat'}).locator('strong')).toHaveText('2');
   await checked();
   pass('shared week and month snapshots, historical preservation, month direction, offline save and confirmed reload');
-  const requests=[];
+  const identity=await p.evaluate(()=>malixTransactionalCloud.identity());
+  assert.equal(identity.owner,a.id);assert.ok(sessionExists(identity));
+  const requests=[],sessionAtRequest=[];
+  await p.route(api.origin+'/auth/v1/logout*',route=>{
+   if(route.request().method()==='POST')sessionAtRequest.push(sessionExists(identity));
+   return route.continue();
+  });
   p.on('response',r=>{if(new URL(r.url()).pathname==='/auth/v1/logout'&&r.request().method()==='POST')requests.push(r)});
   const logout=async()=>{try{return await call(p,'signOut')}catch(e){if(!/logout-state/.test(e.message))throw e;return 'busy'}};
   await expect.poll(logout,{timeout:15000}).toBe('signed-out');await expect(p.locator('main')).toBeHidden();
   const statuses=requests.map(r=>r.status());
-  console.log('4B7 FULL logout HTTP',statuses);
+  console.log('4B7 FULL logout HTTP',statuses,'server session before each POST',sessionAtRequest);
+  assert.deepEqual(sessionAtRequest,statuses.map((_,i)=>i===0));
+  assert.equal(sessionExists(identity),false);
   assert.ok(statuses[0]>=200&&statuses[0]<300);
   assert.ok(statuses.length===1||statuses.length===2&&[200,204,403].includes(statuses[1]));
   if(statuses[1]===403){
-   const code=(await requests[1].json()).error_code;
-   console.log('4B7 FULL SDK second response',code);
-   assert.equal(code,'session_not_found');
+   const reply=await requests[1].json();
+   const code=requests[1].headers()['x-sb-error-code']||reply.error_code||reply.code;
+   console.log('4B7 FULL SDK second response',String(code).slice(0,55),'session absent',!sessionAtRequest[1]);
+   assert.equal(sessionAtRequest[1],false);
   }
   assert.ok(await p.evaluate(()=>!malixActiveStorage.ready()&&!malixTransactionalCloud.identity()&&!Object.keys(sessionStorage).some(k=>/^sb-.*-auth-token$/.test(k))));
   await expect(p.locator('#myMonth')).toBeEmpty();
