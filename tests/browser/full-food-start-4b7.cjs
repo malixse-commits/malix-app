@@ -2,7 +2,7 @@
 // No production config is served. Both documents are built from the checked-out index.
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
-module.exports=async function fullFoodStart({root,origin,api,anon,sdk,browser,expect,newFixture,grant,call,durable,row,password,autoLogin,migrateWhenIdle}){
+module.exports=async function fullFoodStart({root,origin,documents,api,anon,sdk,browser,expect,newFixture,grant,call,durable,row,password,autoLogin,migrateWhenIdle}){
  assert.equal(api.origin,'http://127.0.0.1:54321');assert.equal(new URL(origin).hostname,'127.0.0.1');
  const index=fs.readFileSync(path.join(root,'index.html'),'utf8'),tags=[...index.matchAll(/<script src="([^"]+)"><\/script>/g)];
  const cdn='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2',fileOf=url=>new URL(url,origin).pathname.slice(1);
@@ -26,6 +26,7 @@ module.exports=async function fullFoodStart({root,origin,api,anon,sdk,browser,ex
  const pass=label=>console.log('4B7 FULL PASS '+label);
  const errors=[],network=[],reads=new Set(),writes=[];
  async function boot(idb){
+  documents.set('/index.html',idb?target:index);
   const c=await browser.newContext({serviceWorkers:'block',timezoneId:'UTC',locale:'sv-SE',reducedMotion:'reduce'});
   const p=await c.newPage();p.setDefaultTimeout(12000);
   p.on('pageerror',e=>{errors.push(e.message);console.error('4B7 FULL browser error',e.stack?.slice(0,450))});
@@ -66,12 +67,13 @@ module.exports=async function fullFoodStart({root,origin,api,anon,sdk,browser,ex
    }
    if(u.origin!==origin)return route.abort('blockedbyclient');
    if(u.pathname==='/bridge'&&idb)return route.continue();
-   if(u.pathname==='/index.html')return route.fulfill({contentType:'text/html; charset=utf-8',body:idb?target:index});
+   if(u.pathname==='/index.html')return route.continue();
    if(file==='cloud-config.js'&&!idb)return route.fulfill({contentType:'text/javascript',body:'window.MALIX_CLOUD='+JSON.stringify({url:api.origin,anonKey:anon})+';'});
    if(file==='styles.css'||imports.includes(file)||(files.includes(file)&&file!=='cloud-config.js')||(idb&&file==='storage-transaction.js'))
     return route.fulfill({path:path.join(root,file),contentType:file.endsWith('.css')?'text/css':'text/javascript'});
    return route.fulfill({status:404,body:''});
   });
+  p.on('requestfailed',r=>{if(new URL(r.url()).origin===api.origin)console.log('4B7 FULL transport',new URL(r.url()).pathname,r.failure()?.errorText)});
   p.on('response',r=>{if(r.url().startsWith(api.origin)&&!r.ok())console.log('4B7 FULL local status',new URL(r.url()).pathname,r.status())});
   await p.goto(origin+'/index.html');await expect(p.locator('#malixAuthGate')).toBeVisible();await expect(p.locator('main')).toBeHidden();
   await p.waitForFunction(()=>window.MalixCombinedCanonicalRecipeCatalog?.info?.breakfastExpansion>0);

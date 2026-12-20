@@ -21,8 +21,10 @@ async function seed(id,token,state){return (await json(await req('/rest/v1/user_
 let origin,holdResponse=null,held=null,browser;const allowed=new Set(['cloud-sync.js','storage-transaction.js','my-time-mobile.js','my-day-summary.js','food-favorites.js','diary.js','meal-log-polish.js','food-history.js','smart-kitchen.js','meal-stock-bridge.js','recipe-schema.js','ingredient-catalog.js','user-recipes.js','smart-week-plan.js','nutrition-data-v1.js','recipe-nutrition-v1.js','food-day-lock.js','calm-navigation.js','kitchen-item-cleanup.js','nutrition-plus.js','food-preferences.js','food-bank.js']);
 const continuationScripts=['recipe-schema.js', 'ingredient-catalog.js', 'recipe-bank.js', 'recipe-legacy-adapter.js', 'food-favorites.js', 'app.js', 'user-recipes.js', 'diary.js', 'finder-v2.js', 'calm-navigation.js', 'my-time-mobile.js', 'my-day-summary.js', 'smart-kitchen.js', 'kitchen-item-cleanup.js', 'meal-stock-bridge.js', 'rescue-plus.js', 'food-preferences.js', 'food-bank.js', 'meal-log-polish.js', 'food-day-lock.js', 'food-history.js', 'diary-history.js', 'food-monthly.js'];
 for(const file of continuationScripts)allowed.add(file);
+const documents=new Map();
 const server=http.createServer(async(req,res)=>{
  res.setHeader('Cache-Control','no-store');const n=new URL(req.url,'http://127.0.0.1').pathname;
+ if(documents.has(n)){res.setHeader('Content-Type','text/html; charset=utf-8');return res.end(documents.get(n))}
  if(n==='/sdk.js'){res.setHeader('Content-Type','text/javascript');return res.end(sdk)}
  if(allowed.has(n.slice(1))){res.setHeader('Content-Type','text/javascript');return fs.createReadStream(path.join(root,n.slice(1))).pipe(res)}
  if(n==='/bridge'&&req.method==='POST'){
@@ -924,7 +926,7 @@ async function runRemainingFood(){
  }finally{await pc.close()}
  await continueFood();
  const grant=async id=>json(await req('/rest/v1/user_plus_entitlements',{key:admin,method:'POST',body:{user_id:id},prefer:'return=representation'}),'full-start upgrade from FREE to PLUS after source shutdown');
- await require('./full-food-start-4b7.cjs')({root,origin,api,anon,sdk,browser,expect,newFixture,grant,call,durable,row,password,autoLogin,migrateWhenIdle});
+ await require('./full-food-start-4b7.cjs')({root,origin,documents,api,anon,sdk,browser,expect,newFixture,grant,call,durable,row,password,autoLogin,migrateWhenIdle});
 }
 
 async function continueFood(){
