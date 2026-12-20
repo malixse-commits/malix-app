@@ -380,7 +380,7 @@
     let proof=null,access=null,generation=0,busy=false,conflict=null,expiryTimer=null,syncTimer=null,gateOpen=null,refreshing=false,waking=false,offlineInterval=!navigator.onLine;const automatic=!config.manualTest;
     const store=window.MalixTransactionalStorage.mountForIntegration({name:config.name,profileMigration:config.profileMigration===true,session:()=>proof,cloudMerge:mergeSnapshotsV1,refreshFoodPlan:config.foodKitchen===true?refreshKitchenPlan:null});
     const profile=config.profileMigration===true;
-    let profileVerified=!profile,profileModulesReady=!profile,profileLoad=null;
+    let profileVerified=!profile,profileModulesReady=!profile,profileLoad=null,profileRetryBlocked=false;
     const sourceGet=Storage.prototype.getItem;
     const sourceRead=k=>sourceGet.call(localStorage,k);
     if(profile){
@@ -537,7 +537,15 @@
             guard(g);
             await new Promise((resolve,reject)=>{const script=document.createElement('script');script.src=src;script.onload=resolve;script.onerror=()=>reject(fail('profile-module-load'));document.body.appendChild(script)});
           }
-          profileModulesReady=true;
+          if(config.profileModules.some(x=>x.split('?')[0]==='recipe-catalog.js')){
+            await new Promise((resolve,reject)=>{
+              const ready=()=>{clearTimeout(timer);resolve()};
+              const timer=setTimeout(()=>{document.removeEventListener('malix-profile-recipe-ready',ready);reject(fail('profile-recipe-load'))},20000);
+              document.addEventListener('malix-profile-recipe-ready',ready,{once:true});
+              document.dispatchEvent(new Event('malix-profile-static-ready'));
+            });
+          }
+          guard(g);profileModulesReady=true;
         })();
       }
       await profileLoad;guard(g);
@@ -575,14 +583,14 @@
       if(automatic&&ev==='TOKEN_REFRESHED'&&session)setTimeout(()=>acceptRefresh(session).catch(()=>{}),0);
     });
     async function transactionSignIn(email,password){
-      require(!busy&&!proof,'sign-in-state');busy=true;const g=++generation;
+      require(!busy&&!proof,'sign-in-state');profileRetryBlocked=false;busy=true;const g=++generation;
       try{const r=await sdk.auth.signInWithPassword({email,password});if(r.error)throw fail('authentication');return await openVerified(r.data.session,g)}
-      catch(e){if(g===generation)invalidate();throw e}finally{busy=false}
+      catch(e){if(g===generation){if(profile)profileRetryBlocked=true;invalidate()}throw e}finally{busy=false}
     }
     async function restart(){
       require(!busy&&!proof,'restart-state');busy=true;const g=++generation;
       try{const r=await sdk.auth.getSession();if(r.error||!r.data.session)throw fail('authentication');return await openVerified(r.data.session,g)}
-      catch(e){if(g===generation)invalidate();throw e}finally{busy=false}
+      catch(e){if(g===generation){if(profile)profileRetryBlocked=true;invalidate()}throw e}finally{busy=false}
     }
     async function refreshSession(){
       require(!busy&&proof,'refresh-state');busy=true;const g=generation,previous=proof;
@@ -688,11 +696,11 @@
           notify()
         }else if(!proof){await openVerified(session,g)}
         scheduleSync()
-      }catch(e){if(g===generation&&['authentication','session','deleted','foreign-local-state'].includes(e.code))invalidate(e.code);else if(e.code==='offline-transport')traceAvailability('deferred','offline-transport')}
+      }catch(e){if(g===generation&&profile&&!profileVerified){profileRetryBlocked=true;invalidate(e.code);setStatus('Övergången är inte klar. Inga äldre uppgifter raderades. Logga in med samma konto och försök igen.')}else if(g===generation&&['authentication','session','deleted','foreign-local-state'].includes(e.code))invalidate(e.code);else if(e.code==='offline-transport')traceAvailability('deferred','offline-transport')}
       finally{refreshing=false}
     }
     async function wake(){
-      if(!automatic||busy||refreshing||waking||!navigator.onLine)return;
+      if(!automatic||busy||refreshing||waking||profileRetryBlocked||!navigator.onLine)return;
       waking=true;
       try{
         const r=await sdk.auth.getSession();

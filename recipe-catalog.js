@@ -45,11 +45,19 @@
     detail: window.malixRecipeCatalogInfo
   }));
 
+  // The explicitly isolated authenticated startup loads static modules
+  // after DOMContentLoaded. Wait for its actual script barrier, rather
+  // than starting the import chain before the canonical catalogue exists.
+  const profileStart=location.hostname==='127.0.0.1'&&window.MALIX_TRANSACTIONAL_TEST?.profileMigration===true;
   const loadBreakfastExpansion = () => {
     if (document.querySelector('script[data-breakfast-expansion]')) return;
     const breakfast = document.createElement('script');
     breakfast.src = 'recipe-breakfast-expansion.js?v=20261007-1105';
     breakfast.dataset.breakfastExpansion = 'true';
+    if(profileStart)breakfast.addEventListener('load',()=>{
+      if(window.MalixCombinedCanonicalRecipeCatalog?.info?.breakfastExpansion>0)
+        document.dispatchEvent(new Event('malix-profile-recipe-ready'));
+    },{once:true});
     document.head.appendChild(breakfast);
   };
 
@@ -82,7 +90,9 @@
       document.head.appendChild(script);
     }
   };
-  if (document.readyState === 'loading') {
+  if(profileStart){
+    document.addEventListener('malix-profile-static-ready',loadWikibooksPilot,{once:true});
+  } else if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', loadWikibooksPilot, { once: true });
   } else {
     loadWikibooksPilot();

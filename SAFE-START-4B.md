@@ -44,3 +44,11 @@ START-4B-03, kontopanelens faktiska utloggning och återinloggning utan återspe
 
 B4B2-01 och tidigare timeoutproblem kvarstår dokumenterade. Inga gamla tester
 tas bort. 4B och 4C förblir blockerade.
+
+Konkret nytt fynd i första kandidatens integrationstest: den äldre receptimporten
+utgick från att DOMContentLoaded innebar att alla statiska appskript hade
+laddats. Vid den nya uppskjutna starten kunde frukostimporten därför börja före
+den kanoniska katalogen. Endast den isolerade startvägen väntar nu på en explicit
+statisk skriptbarriär och bekräftad frukostimport innan huvudvyn öppnas. Ingen
+receptdata ändras och den ordinarie importvägen har inte ändrats. Misslyckad
+profilverifiering håller vyn stängd och tillåter ny uttrycklig inloggning.
