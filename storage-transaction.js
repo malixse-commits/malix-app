@@ -868,7 +868,8 @@ function mountForIntegration(options){
  check(['127.0.0.1','localhost','[::1]'].includes(location.hostname)&&!window.MALIX_CLOUD&&!window.malixFoodStorage&&!window.malixActiveStorage,'integration-only');
  // The test runner must supply data through bootstrap from a verified fixture;
  // it must not leave a second active localStorage copy.
- for(let i=0;i<localStorage.length;i++)check(!keyOK(localStorage.key(i)),'legacy-active');
+ if(options.profileMigration===true)check(location.hostname==='127.0.0.1'&&window.MALIX_TRANSACTIONAL_TEST?.profileMigration===true,'integration-only');
+ else for(let i=0;i<localStorage.length;i++)check(!keyOK(localStorage.key(i)),'legacy-active');
  const api=create(options);Object.defineProperty(window,'malixActiveStorage',{value:api,writable:false,configurable:false});return api;
 }
 window.MalixTransactionalStorage=Object.freeze({mountForIntegration});

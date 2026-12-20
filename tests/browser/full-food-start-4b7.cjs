@@ -2,7 +2,7 @@
 // No production config is served. Both documents are built from the checked-out index.
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
-module.exports=async function fullFoodStart({sessionExists,root,origin,documents,api,anon,sdk,browser,expect,newFixture,grant,revoke,call,durable,row,password,autoLogin,migrateWhenIdle,login}){
+module.exports=async function fullFoodStart({sessionExists,root,origin,documents,api,anon,sdk,browser,expect,newFixture,grant,revoke,call,durable,row,password,autoLogin,migrateWhenIdle,login,holdProfileResponse,waitHeld,release}){
  assert.equal(api.origin,'http://127.0.0.1:54321');assert.equal(new URL(origin).hostname,'127.0.0.1');
  const index=fs.readFileSync(path.join(root,'index.html'),'utf8'),tags=[...index.matchAll(/<script src="([^"]+)"><\/script>/g)];
  const cdn='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2',fileOf=url=>new URL(url,origin).pathname.slice(1);
@@ -37,7 +37,7 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
 
  const pass=label=>console.log('4B7 FULL PASS '+label);
  const errors=[],network=[],reads=new Set(),writes=[];
- async function boot(idb){
+ async function boot(idb,profile=false){
   documents.set('/index.html',idb?target:index);
   const c=await browser.newContext({serviceWorkers:'block',timezoneId:'UTC',locale:'sv-SE',reducedMotion:'reduce'});
   const p=await c.newPage();p.setDefaultTimeout(12000);
@@ -80,10 +80,10 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
     return route.continue();
    }
    if(u.origin!==origin)return route.abort('blockedbyclient');
-   if(u.pathname==='/bridge'&&idb)return route.continue();
+   if(u.pathname==='/bridge'&&(idb||profile))return route.continue();
    if(u.pathname==='/index.html')return route.continue();
-   if(file==='cloud-config.js'&&!idb)return route.fulfill({contentType:'text/javascript',body:'window.MALIX_CLOUD='+JSON.stringify({url:api.origin,anonKey:anon})+';'});
-   if(file==='styles.css'||imports.includes(file)||(files.includes(file)&&file!=='cloud-config.js')||(idb&&file==='storage-transaction.js'))
+   if(file==='cloud-config.js'&&!idb)return route.fulfill({contentType:'text/javascript',body:'window.MALIX_CLOUD='+JSON.stringify({url:api.origin,anonKey:anon,profileMigrationTest:profile})+';'});
+   if(file==='styles.css'||imports.includes(file)||(files.includes(file)&&file!=='cloud-config.js')||((idb||profile)&&file==='storage-transaction.js'))
     return route.fulfill({path:path.join(root,file),contentType:file.endsWith('.css')?'text/css':'text/javascript'});
    return route.fulfill({status:404,body:''});
   });
@@ -971,4 +971,87 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
 
  }finally{await c.close()}
  if(sourceError)throw sourceError;
+
+ // A separate isolated candidate start, not a modification of index.html.
+ // Real legacy UI populates TWO browser profiles before either migrates.
+ const profileConfig={...config,profileMigration:true,profileModules:sources.filter(x=>x!==cdn&&!['cloud-config.js','cloud-sync.js'].includes(fileOf(x)))};
+ let profileTarget=index;
+ for(const tag of tags.slice(1))profileTarget=profileTarget.replace(tag[0],'');
+ profileTarget=profileTarget.replace(tags[0][0],()=>'<script src="/storage-transaction.js"></script><script src="'+cdn+'"></script><script>window.MALIX_TRANSACTIONAL_TEST='+JSON.stringify(profileConfig)+'</script><script src="/cloud-sync.js"></script>');
+ const f=await newFixture('profile-upgrade',source),one=await boot(false,true),late=await boot(false,true);
+ async function loginForm(page,account){
+  await page.locator('[data-gate-email]').fill(account.email);
+  await page.locator('[data-gate-password]').fill(password);
+  await page.locator('[data-gate-signin]').click();
+ }
+ const sourceMap=page=>page.evaluate(()=>Object.fromEntries(Object.keys(localStorage).filter(k=>k.startsWith('malix-')&&!k.startsWith('malix-cloud-meta')&&k!=='malix-explicit-logout-v1').map(k=>[k,localStorage[k]])));
+ const profileOpen=async page=>{await page.goto(origin+'/index.html');await expect(page.locator('#malixAuthGate')).toBeVisible();await expect(page.locator('main')).toBeHidden()};
+ const loaded=async page=>{await expect(page.locator('#malixAuthGate')).toBeHidden({timeout:45000});await page.waitForFunction(()=>malixAccountDataReady()&&window.MalixCombinedCanonicalRecipeCatalog?.info?.breakfastExpansion>0);await expect(page.locator('main')).toBeVisible()};
+ const notLoaded=page=>page.evaluate(()=>!window.malixAccountDataReady()&&!window.malixActiveStorage.ready()&&!document.querySelector('script[src*="app.js"]'));
+ try{
+  for(const entry of [one,late]){
+   await loginForm(entry.p,f);await expect(entry.p.locator('#malixAuthGate')).toBeHidden({timeout:30000});
+   await entry.p.waitForFunction(()=>window.malixAccountDataReady?.(true));
+   await entry.c.setOffline(true);
+   await list(entry.p,entry===one?'Profil A osynkad före flytt':'Profil B osynkad före flytt');
+  }
+  const oldA=await sourceMap(one.p),oldB=await sourceMap(late.p);
+  assert.deepEqual({...oldA,[sk]:source[sk]},source);assert.deepEqual({...oldB,[sk]:source[sk]},source);
+  await one.p.goto('about:blank');await one.c.setOffline(false);
+  documents.set('/index.html',profileTarget);
+  await profileOpen(one.p);assert.equal(await notLoaded(one.p),true);
+  holdProfileResponse('prepare');await loginForm(one.p,f);await waitHeld();
+  assert.equal(await notLoaded(one.p),true);assert.deepEqual(await sourceMap(one.p),oldA);
+  // Acknowledge neither the preparation nor activation in the first
+  // document. Session storage persists in this tab across navigation.
+  await one.p.goto('about:blank');release();
+  holdProfileResponse('activate');await profileOpen(one.p);await waitHeld();
+  assert.equal(await notLoaded(one.p),true);assert.deepEqual(await sourceMap(one.p),oldA);
+  await one.p.goto('about:blank');release();
+  await profileOpen(one.p);await loaded(one.p);
+  const aToken=await login(f.email);
+  assert.deepEqual((await durable(one.p)).raw,oldA);
+  assert.deepEqual((await row('malix_4b5_state',f.id,aToken)).state,oldA);
+  assert.deepEqual(await sourceMap(one.p),oldA);
+  const marker=await one.p.evaluate(()=>JSON.parse(localStorage.getItem('malixProfileMigrationV1')));
+  assert.equal(marker.state,'verified');assert.equal(marker.owner,f.id);
+  await checkOld(one.p);
+  assert.equal(await one.p.evaluate(key=>localStorage.getItem(key),sk),null);
+  assert.equal(await one.p.evaluate(key=>{try{localStorage.setItem(key,'[]');return false}catch{return true}},sk),true);
+  assert.deepEqual(await sourceMap(one.p),oldA);
+  pass('START-4B-01 real same-profile migration keeps original raw history, unknown fields and unsynced data; modules delayed until authority; resumes after lost prepare and activate receipts');
+  // A still-offline second profile has no shared marker. Its ordinary
+  // legacy save after reconnect is refused and the updated test UI reports
+  // the retained unsynced data explicitly, not a successful cloud receipt.
+  await late.c.setOffline(false);
+  await late.p.locator('#homeButton').click();await late.p.locator('#home [data-calm-open=settingsHub]').click();
+  await late.p.locator('#malixCloudPanel summary').click();
+  const status=late.p.locator('#malixCloudPanel [data-cloud-status]');
+  await late.p.locator('[data-cloud-push]').click();
+  await expect(status).toContainText('Synkningen är stoppad.',{timeout:20000});
+  assert.deepEqual(await sourceMap(late.p),oldB);
+  assert.deepEqual((await row('malix_4b5_state',f.id,aToken)).state,oldA);
+  // This device now uses the same isolated profile migration start. The
+  // server verifies the old common base and applies its existing import.
+  await late.p.goto('about:blank');await profileOpen(late.p);await loginForm(late.p,f);await loaded(late.p);
+  const merged=(await durable(late.p)).raw;
+  const texts=JSON.parse(merged[sk]).map(x=>x.text);
+  assert.ok(texts.includes('Profil A osynkad före flytt')&&texts.includes('Profil B osynkad före flytt'));
+  assert.equal(texts.length,2);assert.deepEqual({...merged,[sk]:source[sk]},source);
+  assert.deepEqual(await sourceMap(late.p),oldB);
+  assert.deepEqual((await row('malix_4b5_state',f.id,await login(f.email))).state,merged);
+  pass('START-4B-02 second old offline device reports rejected sync, retains exact source, and verified import merges both independent entries');
+  // Real settings-panel logout, gate and re-login with retained source:
+  // a completed import must not replay old local changes.
+  await late.p.locator('#homeButton').click();await late.p.locator('#home [data-calm-open=settingsHub]').click();
+  await late.p.locator('#malixCloudPanel summary').click();await late.p.locator('[data-cloud-logout]').click();
+  await expect(late.p.locator('#malixAuthGate')).toBeVisible({timeout:20000});await expect(late.p.locator('main')).toBeHidden();
+  await expect(late.p.locator('#malixCloudPanel [data-cloud-logout]')).toHaveCount(0);
+  await loginForm(late.p,b);await expect(late.p.locator('[data-gate-status]')).toContainText('Övergången är inte klar.');
+  assert.equal(await late.p.evaluate(()=>malixActiveStorage.ready()),false);await expect(late.p.locator('main')).toBeHidden();
+  assert.deepEqual(await sourceMap(late.p),oldB);
+  await loginForm(late.p,f);await loaded(late.p);assert.deepEqual((await durable(late.p)).raw,merged);
+  assert.deepEqual(await sourceMap(late.p),oldB);
+  pass('START-4B-03 actual account panel logout/relogin keeps archived source inaccessible to app reads and does not replay imported changes');
+ }finally{documents.set('/index.html',target);await one.c.close();await late.c.close()}
 };

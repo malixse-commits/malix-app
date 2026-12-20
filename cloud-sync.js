@@ -20,6 +20,11 @@
   function snapshotsEqual(a,b){const x=appSnapshot(a),y=appSnapshot(b),kx=Object.keys(x).sort(),ky=Object.keys(y).sort();return kx.length===ky.length&&kx.every((k,i)=>k===ky[i]&&x[k]===y[k])}
 
   // Säkerhetsmetadata ligger utanför appens synkprefix. Gamla lagringsnycklar bevaras.
+  // Only the explicit loopback migration experiment may fence legacy UI writes.
+  const PROFILE_FENCE='malixProfileMigrationV1';
+  const profileLegacyTest=()=>CONFIG.profileMigrationTest===true&&location.hostname==='127.0.0.1'&&CONFIG.url==='http://127.0.0.1:54321';
+  function profileLegacyBlocked(){return profileLegacyTest()&&localStorage.getItem(PROFILE_FENCE)!==null}
+  const profileBlockedMessage='Synkningen är stoppad. Lokala osynkade uppgifter finns kvar. Öppna den nya testversionen med samma konto.';
   const ownershipMessage='De sparade uppgifterna på den här enheten kan inte säkert kopplas till det här kontot. Inga uppgifter raderas. Logga in med det tidigare kontot eller kontakta support.';
   const journalMessage='Synkningen är pausad. En lokal återställning behöver slutföras innan nya uppgifter kan sparas. Dina tidigare uppgifter finns i återställningsjournalen.';
   const logoutMessage='Utloggningen kunde inte slutföras säkert. Osynkade uppgifter rensas inte. Försök igen när synkningen är klar eller logga in med samma konto.';
@@ -136,6 +141,7 @@
     return id;
   }
   function assertLocalMutation(){
+    if(profileLegacyBlocked())throw new Error(profileBlockedMessage);
     if(localStorage.getItem(JOURNAL)!==null)throw new Error(journalMessage);
     assertAccount();
   }
@@ -221,8 +227,13 @@
   function rebaseConcurrentLocal(localAtStart,currentLocal,merged){return mergeSnapshotsV1(appSnapshot(localAtStart),appSnapshot(currentLocal),appSnapshot(merged))}
   async function finishMergedLocal(merged,baseAt,generationAtStart,localAtStart){const current=snapshot();if(localGeneration!==generationAtStart||!snapshotsEqual(current,localAtStart)){const rebased=rebaseConcurrentLocal(localAtStart,current,merged);if(rebased.status!=='merged')return stopConflict();applySnapshot(rebased.state,current);await saveBase(baseAt,merged);pendingLocal=true;return'local-changed'}applySnapshot(merged,localAtStart);await saveBase(baseAt,merged);if(localGeneration!==generationAtStart){pendingLocal=true;return'local-changed'}clearConflictStatus();return'merged'}
   async function reconcileMerged(merged,r,generationAtStart,localAtStart){if(!r?.updated_at)return stopConflict();if(snapshotsEqual(merged,r.state||{}))return finishMergedLocal(merged,r.updated_at,generationAtStart,localAtStart);const write=await updateConditionalAt(merged,r.updated_at,false);if(write.result!=='pushed')return write.result;const result=await finishMergedLocal(merged,write.at,generationAtStart,localAtStart);if(result==='merged')setStatus('Synkad '+new Date(write.at).toLocaleTimeString('sv-SE',{hour:'2-digit',minute:'2-digit'}));return result}
-  function schedulePush(){clearTimeout(syncTimer);if(logoutInProgress||authBusy||localStorage.getItem(JOURNAL)!==null)return;syncTimer=setTimeout(()=>{syncTimer=null;if(!user||explicitlyLoggedOut()||!pendingLocal||logoutInProgress||authBusy||localStorage.getItem(JOURNAL)!==null)return;if(syncing){schedulePush();return}push().catch(e=>setStatus(e.message||'Kunde inte synka'))},700)}
-  async function push(forLogout=false){if(!client||!user||applying||syncing||logoutInProgress&&!forLogout)return'busy';if(pauseForJournal())return'conflict';if(legacyRecoveryState)return'legacy-recovery';const id=assertAccount(),generationAtStart=localGeneration;syncing=true;syncOwner=id;try{const local=snapshot(),r=await remoteRow();if(localGeneration!==generationAtStart||!snapshotsEqual(snapshot(),local)){pendingLocal=true;return'local-changed'}const decision=await syncDecision(local,r),action=decisionAction(decision);if(localGeneration!==generationAtStart||!snapshotsEqual(snapshot(),local)){pendingLocal=true;return'local-changed'}if(action==='conflict')return await enterLegacyRecovery(local,r,decision)?'legacy-recovery':stopConflict();if(action==='merge')return await reconcileMerged(decision.state,r,generationAtStart,local);if(action==='none'){if(r)await saveBase(r.updated_at,local);if(localGeneration!==generationAtStart){pendingLocal=true;return'local-changed'}pendingLocal=false;clearConflictStatus();return'none'}if(action==='pull'){applySnapshot(r.state||{},local);await saveBase(r.updated_at,r.state||{});if(localGeneration!==generationAtStart){pendingLocal=true;return'local-changed'}pendingLocal=false;clearConflictStatus();return'pulled'}if(action==='insert'){const write=await insertInitial(local);if(write.result!=='pushed')return write.result;const changed=localGeneration!==generationAtStart;pendingLocal=changed;if(changed)return'local-changed';clearConflictStatus();setStatus('Synkad '+new Date(write.at).toLocaleTimeString('sv-SE',{hour:'2-digit',minute:'2-digit'}));return'pushed'}if(action==='push'){const b=baseMeta();if(!b)return stopConflict();const write=await updateConditional(local,b);if(write.result!=='pushed')return write.result;const changed=localGeneration!==generationAtStart;pendingLocal=changed;if(changed)return'local-changed';clearConflictStatus();setStatus('Synkad '+new Date(write.at).toLocaleTimeString('sv-SE',{hour:'2-digit',minute:'2-digit'}));return'pushed'}return stopConflict()}finally{syncing=false;syncOwner=null;if(!pauseForJournal()&&pendingLocal&&user&&!explicitlyLoggedOut()&&!logoutInProgress&&!authBusy)schedulePush();notifyAccountReady()}}
+  function schedulePush(){clearTimeout(syncTimer);if(logoutInProgress||authBusy||localStorage.getItem(JOURNAL)!==null)return;syncTimer=setTimeout(()=>{syncTimer=null;if(!user||explicitlyLoggedOut()||!pendingLocal||logoutInProgress||authBusy||localStorage.getItem(JOURNAL)!==null)return;if(syncing){schedulePush();return}const owner=user?.id;push().catch(e=>{
+    if(profileLegacyTest()&&owner&&user?.id===owner&&e?.code==='42501'){
+      try{localStorage.setItem(PROFILE_FENCE,JSON.stringify({owner:user?.id,state:'blocked'}))}catch{}
+      setStatus(profileBlockedMessage);
+    }else setStatus(e.message||'Kunde inte synka')
+  })},700)}
+  async function push(forLogout=false){if(profileLegacyBlocked()){setStatus(profileBlockedMessage);return'conflict'}if(!client||!user||applying||syncing||logoutInProgress&&!forLogout)return'busy';if(pauseForJournal())return'conflict';if(legacyRecoveryState)return'legacy-recovery';const id=assertAccount(),generationAtStart=localGeneration;syncing=true;syncOwner=id;try{const local=snapshot(),r=await remoteRow();if(localGeneration!==generationAtStart||!snapshotsEqual(snapshot(),local)){pendingLocal=true;return'local-changed'}const decision=await syncDecision(local,r),action=decisionAction(decision);if(localGeneration!==generationAtStart||!snapshotsEqual(snapshot(),local)){pendingLocal=true;return'local-changed'}if(action==='conflict')return await enterLegacyRecovery(local,r,decision)?'legacy-recovery':stopConflict();if(action==='merge')return await reconcileMerged(decision.state,r,generationAtStart,local);if(action==='none'){if(r)await saveBase(r.updated_at,local);if(localGeneration!==generationAtStart){pendingLocal=true;return'local-changed'}pendingLocal=false;clearConflictStatus();return'none'}if(action==='pull'){applySnapshot(r.state||{},local);await saveBase(r.updated_at,r.state||{});if(localGeneration!==generationAtStart){pendingLocal=true;return'local-changed'}pendingLocal=false;clearConflictStatus();return'pulled'}if(action==='insert'){const write=await insertInitial(local);if(write.result!=='pushed')return write.result;const changed=localGeneration!==generationAtStart;pendingLocal=changed;if(changed)return'local-changed';clearConflictStatus();setStatus('Synkad '+new Date(write.at).toLocaleTimeString('sv-SE',{hour:'2-digit',minute:'2-digit'}));return'pushed'}if(action==='push'){const b=baseMeta();if(!b)return stopConflict();const write=await updateConditional(local,b);if(write.result!=='pushed')return write.result;const changed=localGeneration!==generationAtStart;pendingLocal=changed;if(changed)return'local-changed';clearConflictStatus();setStatus('Synkad '+new Date(write.at).toLocaleTimeString('sv-SE',{hour:'2-digit',minute:'2-digit'}));return'pushed'}return stopConflict()}catch(e){if(profileLegacyTest()&&user?.id===id&&e?.code==='42501'){localStorage.setItem(PROFILE_FENCE,JSON.stringify({owner:id,state:'blocked'}));pendingLocal=false;setStatus(profileBlockedMessage);return'conflict'}throw e}finally{syncing=false;syncOwner=null;if(!pauseForJournal()&&pendingLocal&&user&&!explicitlyLoggedOut()&&!logoutInProgress&&!authBusy)schedulePush();notifyAccountReady()}}
   async function pull(force=false){if(!client||!user||syncing||logoutInProgress||authBusy)return'busy';if(pauseForJournal())return'conflict';if(legacyRecoveryState)return'legacy-recovery';if(pendingLocal&&!force)return'local-pending';const id=assertAccount(),generationAtStart=localGeneration;syncing=true;syncOwner=id;try{const r=await remoteRow(),local=snapshot();if(localGeneration!==generationAtStart||!snapshotsEqual(snapshot(),local)){pendingLocal=true;return'local-changed'}const decision=await syncDecision(local,r),action=decisionAction(decision);if(localGeneration!==generationAtStart||!snapshotsEqual(snapshot(),local)){pendingLocal=true;return'local-changed'}if(action==='conflict')return await enterLegacyRecovery(local,r,decision)?'legacy-recovery':stopConflict();if(action==='merge')return await reconcileMerged(decision.state,r,generationAtStart,local);if(action==='none'){if(r)await saveBase(r.updated_at,local);if(localGeneration!==generationAtStart){pendingLocal=true;return'local-changed'}pendingLocal=false;clearConflictStatus();return'same'}if(action==='pull'){applySnapshot(r.state||{},local);await saveBase(r.updated_at,r.state||{});if(localGeneration!==generationAtStart){pendingLocal=true;return'local-changed'}pendingLocal=false;clearConflictStatus();return'remote'}if(action==='push'||action==='insert')return'local';return stopConflict()}finally{syncing=false;syncOwner=null;if(!pauseForJournal()&&pendingLocal&&user&&!explicitlyLoggedOut()&&!logoutInProgress&&!authBusy)schedulePush();notifyAccountReady()}}
   function queuePush(){if(!user||applying)return;localGeneration++;pendingLocal=true;if(!explicitlyLoggedOut()&&!logoutInProgress&&!authBusy)schedulePush()}
   // Samma serialiserade synkväg för första synk och senare sparning.
@@ -330,7 +341,7 @@
   async function finishPasswordRecovery(password){if(authBusy||syncing||logoutInProgress)return;const before=assertAccount();authBusy=true;authInterrupted=false;try{const {data,error}=await client.auth.updateUser({password});if(error)throw error;if(data.user?.id!==before)throw new Error(ownershipMessage);assertAccount(before);recoveryMode=false;await finishAuthentication(data.user)}catch(error){blockAuthentication(error)}finally{authBusy=false;if(pendingLocal&&user&&!explicitlyLoggedOut())schedulePush();notifyAccountReady()}}
   function accountPanel(){let p=document.querySelector('#malixCloudPanel');const host=document.querySelector('#settingsCloudHost')||document.querySelector('#settingsHub');if(p){if(host&&!host.contains(p))host.appendChild(p);return p}p=document.createElement('section');p.id='malixCloudPanel';p.className='panel calm';p.style.margin='16px 0';host?.appendChild(p);return p}
   function renderAccount(){const p=accountPanel();if(!p)return;if(!configured()){p.innerHTML='<details><summary><strong>☁️ Konto & synkning</strong></summary><p class="note">Synkning förberedd.</p></details>';return}if(!user||explicitlyLoggedOut()){p.innerHTML='<details><summary><strong>☁️ Konto & synkning · Utloggad</strong></summary><p>Logga in för att se dina uppgifter.</p></details>';return}const storedBackup=recoveryBackup(),backup=storedBackup&&storedBackup.userId===user.id?storedBackup:null,recovery=legacyRecoveryState&&legacyRecoveryState.userId===user.id?'<div data-legacy-recovery style="margin:14px 0;padding:14px;border:1px solid currentColor;border-radius:12px"><h3>Synkningen är pausad</h3><p>Vi kan inte säkert avgöra vilken version som ska användas eftersom den äldre gemensamma synkversionen saknas.</p><p>Välj hur du vill fortsätta:</p><div class="chips"><button type="button" class="secondary" data-recovery-local>Behåll den här enheten</button><button type="button" class="secondary" data-recovery-remote>Behåll molnet</button><button type="button" class="secondary" data-recovery-not-now>Inte nu</button></div></div>':'';p.innerHTML=`<details open><summary><strong>☁️ Konto & synkning · <span data-cloud-summary-status>${conflictStatus?'Pausad':'Synkad'}</span></strong></summary><div style="margin-top:14px"><p>Inloggad som <strong>${esc(user.email||'')}</strong>.</p>${recovery}<div class="chips"><button type="button" class="secondary" data-cloud-pull>Hämta från molnet</button><button type="button" class="secondary" data-cloud-push>Spara till molnet</button><button type="button" class="secondary" data-cloud-logout>Logga ut</button></div><details style="margin-top:14px"><summary>Hantera mina uppgifter</summary><p class="note">Du kan radera dina synkade appuppgifter. Det raderar appens data i molnet och på den här enheten, men inte själva inloggningskontot.</p><button type="button" class="secondary" data-cloud-delete>Radera mina synkade uppgifter</button>${backup?'<p><button type="button" class="secondary" data-recovery-export>Ladda ner senaste recovery-säkerhetskopian</button></p>':''}</details><p class="status" data-cloud-status></p></div></details>`}
-  function wire(){document.addEventListener('click',async e=>{try{if(e.target.closest('[data-recovery-export]')){downloadRecoveryBackup();return}if(e.target.closest('[data-recovery-not-now]')){setStatus('Inga uppgifter ändrades. Synkningen är fortsatt pausad.');return}if(e.target.closest('[data-recovery-local]')){if(!legacyRecoveryState)return;const ok=window.confirm('Du har valt att behålla uppgifterna på den här enheten.\n\nMolnversionen kommer att ersättas.\n\nEn säkerhetskopia av båda versionerna sparas först.\n\nVill du fortsätta?');if(ok)await runLegacyRecovery('local');return}if(e.target.closest('[data-recovery-remote]')){if(!legacyRecoveryState)return;const ok=window.confirm('Du har valt att behålla uppgifterna i molnet.\n\nUppgifterna på den här enheten kommer att ersättas.\n\nEn säkerhetskopia av båda versionerna sparas först.\n\nVill du fortsätta?');if(ok)await runLegacyRecovery('remote');return}if(e.target.closest('[data-gate-forgot]')){showForgotPassword();return}if(e.target.closest('[data-reset-back]')){showGate();return}if(e.target.closest('[data-recovery-restart]')){recoveryMode=false;showForgotPassword();return}if(e.target.closest('[data-reset-send]')){const email=gate().querySelector('[data-reset-email]')?.value.trim();if(!email){setStatus('Fyll i din e-postadress.');return}setStatus('Skickar…');await requestPasswordReset(email);return}if(e.target.closest('[data-recovery-save]')){const g=gate(),password=g.querySelector('[data-recovery-password]')?.value||'',again=g.querySelector('[data-recovery-password-again]')?.value||'';if(password.length<8){setStatus('Lösenordet måste innehålla minst 8 tecken.');return}if(password!==again){setStatus('Lösenorden stämmer inte överens.');return}setStatus('Sparar…');await finishPasswordRecovery(password);return}if(e.target.closest('[data-gate-signin],[data-gate-signup]')){const g=gate(),email=g.querySelector('[data-gate-email]')?.value.trim(),password=g.querySelector('[data-gate-password]')?.value||'';if(!email||password.length<8){setStatus('Fyll i e-post och minst 8 tecken i lösenordet.');return}if(e.target.closest('[data-gate-signin]'))await signIn(email,password);else await signUp(email,password);return}if(e.target.closest('[data-cloud-pull]')){setStatus('Hämtar…');const result=await pull(true);if(result==='remote')setStatus('Molndata hämtad.');else if(result==='merged')setStatus('Ändringar från båda enheterna har förenats och synkats.');else if(result==='same')setStatus('Dina uppgifter är redan synkade.');else if(result==='local')setStatus('Ingen molndata att hämta.');else if(result==='local-changed')setStatus('Hämtningen avbröts eftersom uppgifterna ändrades. Försök igen.');else if(result==='busy')setStatus('En synkning pågår redan. Försök igen om en stund.');return}if(e.target.closest('[data-cloud-push]')){setStatus('Sparar…');const result=await push();if(result==='pulled')setStatus('Molndata hämtad. Inget behövde sparas.');else if(result==='merged')setStatus('Ändringar från båda enheterna har förenats och synkats.');else if(result==='none')setStatus('Dina uppgifter är redan synkade.');else if(result==='local-changed')setStatus('Uppgifterna ändrades under synkningen. En ny synkning väntar.');else if(result===undefined)setStatus('Kunde inte spara till molnet just nu. Försök igen om en stund.');return}if(e.target.closest('[data-cloud-delete]')){await deleteSyncedData();return}if(e.target.closest('[data-cloud-logout]')){await signOut();return}}catch(err){console.error(err);setStatus(err?.message||'Något gick fel. Inga uppgifter har raderats.')}});const og=Storage.prototype.getItem,os=Storage.prototype.setItem,or=Storage.prototype.removeItem;Storage.prototype.getItem=function(k){if(this===localStorage&&String(k)===OLDREF)return null;return og.call(this,k)};Storage.prototype.setItem=function(k,v){if(this===localStorage&&String(k)===OLDREF)throw new Error(legacyReflectionMessage);const app=this===localStorage&&isAppKey(k)&&!applying;if(app)assertLocalMutation();const r=os.call(this,k,v);if(app)queuePush();return r};Storage.prototype.removeItem=function(k){if(this===localStorage&&String(k)===OLDREF)throw new Error(legacyReflectionMessage);const app=this===localStorage&&isAppKey(k)&&!applying;if(app)assertLocalMutation();const r=or.call(this,k);if(app)queuePush();return r};window.addEventListener('storage',e=>{if(e.key===OWNER||e.key===META||e.key===JOURNAL||e.key===null){if(user){try{assertAccount()}catch(error){if(!pauseForJournal())blockAuthentication(error)}}}if(user&&(e.key===null||isAppKey(e.key)))queuePush()});window.addEventListener('focus',()=>{if(user&&!explicitlyLoggedOut()){pull().catch(console.error);scheduleEntitlementCheck()}});document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&user&&!explicitlyLoggedOut()){pull().catch(console.error);scheduleEntitlementCheck()}})}
+  function wire(){document.addEventListener('click',async e=>{try{if(e.target.closest('[data-recovery-export]')){downloadRecoveryBackup();return}if(e.target.closest('[data-recovery-not-now]')){setStatus('Inga uppgifter ändrades. Synkningen är fortsatt pausad.');return}if(e.target.closest('[data-recovery-local]')){if(!legacyRecoveryState)return;const ok=window.confirm('Du har valt att behålla uppgifterna på den här enheten.\n\nMolnversionen kommer att ersättas.\n\nEn säkerhetskopia av båda versionerna sparas först.\n\nVill du fortsätta?');if(ok)await runLegacyRecovery('local');return}if(e.target.closest('[data-recovery-remote]')){if(!legacyRecoveryState)return;const ok=window.confirm('Du har valt att behålla uppgifterna i molnet.\n\nUppgifterna på den här enheten kommer att ersättas.\n\nEn säkerhetskopia av båda versionerna sparas först.\n\nVill du fortsätta?');if(ok)await runLegacyRecovery('remote');return}if(e.target.closest('[data-gate-forgot]')){showForgotPassword();return}if(e.target.closest('[data-reset-back]')){showGate();return}if(e.target.closest('[data-recovery-restart]')){recoveryMode=false;showForgotPassword();return}if(e.target.closest('[data-reset-send]')){const email=gate().querySelector('[data-reset-email]')?.value.trim();if(!email){setStatus('Fyll i din e-postadress.');return}setStatus('Skickar…');await requestPasswordReset(email);return}if(e.target.closest('[data-recovery-save]')){const g=gate(),password=g.querySelector('[data-recovery-password]')?.value||'',again=g.querySelector('[data-recovery-password-again]')?.value||'';if(password.length<8){setStatus('Lösenordet måste innehålla minst 8 tecken.');return}if(password!==again){setStatus('Lösenorden stämmer inte överens.');return}setStatus('Sparar…');await finishPasswordRecovery(password);return}if(e.target.closest('[data-gate-signin],[data-gate-signup]')){const g=gate(),email=g.querySelector('[data-gate-email]')?.value.trim(),password=g.querySelector('[data-gate-password]')?.value||'';if(!email||password.length<8){setStatus('Fyll i e-post och minst 8 tecken i lösenordet.');return}if(e.target.closest('[data-gate-signin]'))await signIn(email,password);else await signUp(email,password);return}if(e.target.closest('[data-cloud-pull]')){setStatus('Hämtar…');const result=await pull(true);if(result==='remote')setStatus('Molndata hämtad.');else if(result==='merged')setStatus('Ändringar från båda enheterna har förenats och synkats.');else if(result==='same')setStatus('Dina uppgifter är redan synkade.');else if(result==='local')setStatus('Ingen molndata att hämta.');else if(result==='local-changed')setStatus('Hämtningen avbröts eftersom uppgifterna ändrades. Försök igen.');else if(result==='busy')setStatus('En synkning pågår redan. Försök igen om en stund.');return}if(e.target.closest('[data-cloud-push]')){setStatus('Sparar…');const result=await push();if(result==='pulled')setStatus('Molndata hämtad. Inget behövde sparas.');else if(result==='merged')setStatus('Ändringar från båda enheterna har förenats och synkats.');else if(result==='none')setStatus('Dina uppgifter är redan synkade.');else if(result==='local-changed')setStatus('Uppgifterna ändrades under synkningen. En ny synkning väntar.');else if(result===undefined)setStatus('Kunde inte spara till molnet just nu. Försök igen om en stund.');return}if(e.target.closest('[data-cloud-delete]')){await deleteSyncedData();return}if(e.target.closest('[data-cloud-logout]')){await signOut();return}}catch(err){console.error(err);setStatus(err?.message||'Något gick fel. Inga uppgifter har raderats.')}});const og=Storage.prototype.getItem,os=Storage.prototype.setItem,or=Storage.prototype.removeItem;Storage.prototype.getItem=function(k){if(this===localStorage&&String(k)===OLDREF)return null;return og.call(this,k)};Storage.prototype.setItem=function(k,v){if(this===localStorage&&String(k)===OLDREF)throw new Error(legacyReflectionMessage);if(this===localStorage&&isAppKey(k)&&profileLegacyBlocked())throw new Error(profileBlockedMessage);const app=this===localStorage&&isAppKey(k)&&!applying;if(app)assertLocalMutation();const r=os.call(this,k,v);if(app)queuePush();return r};Storage.prototype.removeItem=function(k){if(this===localStorage&&String(k)===OLDREF)throw new Error(legacyReflectionMessage);if(this===localStorage&&isAppKey(k)&&profileLegacyBlocked())throw new Error(profileBlockedMessage);const app=this===localStorage&&isAppKey(k)&&!applying;if(app)assertLocalMutation();const r=or.call(this,k);if(app)queuePush();return r};window.addEventListener('storage',e=>{if(e.key===OWNER||e.key===META||e.key===JOURNAL||e.key===null){if(user){try{assertAccount()}catch(error){if(!pauseForJournal())blockAuthentication(error)}}}if(user&&(e.key===null||isAppKey(e.key)))queuePush()});window.addEventListener('focus',()=>{if(user&&!explicitlyLoggedOut()){pull().catch(console.error);scheduleEntitlementCheck()}});document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&user&&!explicitlyLoggedOut()){pull().catch(console.error);scheduleEntitlementCheck()}})}
   function handleAuthEvent(ev,session){
     const next=session?.user||null;
     if(ev==='PASSWORD_RECOVERY')authRecoverySeen=true;
@@ -367,13 +378,27 @@
     if(location.hostname!=='127.0.0.1'||new URL(config.url).origin!=='http://127.0.0.1:54321'||new URL(config.bridge,location.origin).origin!==location.origin||!window.MalixTransactionalStorage||!window.supabase)throw Error('integration-only');
     const sdk=window.supabase.createClient(config.url,config.anonKey,{auth:{persistSession:true,autoRefreshToken:!config.manualTest,detectSessionInUrl:false,storage:sessionStorage}});
     let proof=null,access=null,generation=0,busy=false,conflict=null,expiryTimer=null,syncTimer=null,gateOpen=null,refreshing=false,waking=false,offlineInterval=!navigator.onLine;const automatic=!config.manualTest;
-    const store=window.MalixTransactionalStorage.mountForIntegration({name:config.name,session:()=>proof,cloudMerge:mergeSnapshotsV1,refreshFoodPlan:config.foodKitchen===true?refreshKitchenPlan:null});
+    const store=window.MalixTransactionalStorage.mountForIntegration({name:config.name,profileMigration:config.profileMigration===true,session:()=>proof,cloudMerge:mergeSnapshotsV1,refreshFoodPlan:config.foodKitchen===true?refreshKitchenPlan:null});
+    const profile=config.profileMigration===true;
+    let profileVerified=!profile,profileModulesReady=!profile,profileLoad=null;
+    const sourceGet=Storage.prototype.getItem;
+    const sourceRead=k=>sourceGet.call(localStorage,k);
+    if(profile){
+      const privateKey=k=>isAppKey(k)||[META,OWNER,JOURNAL,OLDREF,LOGOUT_FLAG].includes(String(k));
+      Storage.prototype.getItem=function(k){if(this===localStorage&&privateKey(k))return null;return sourceGet.call(this,k)};
+      for(const action of ['setItem','removeItem']){
+        const original=Storage.prototype[action];
+        Storage.prototype[action]=function(k,...args){if(this===localStorage&&privateKey(k))throw Error('profile-legacy-fenced');return original.call(this,k,...args)};
+      }
+      const clear=Storage.prototype.clear;Storage.prototype.clear=function(){if(this===localStorage)throw Error('profile-legacy-fenced');return clear.call(this)};
+      window.addEventListener('storage',e=>{if(e.storageArea===localStorage&&(e.key===null||privateKey(e.key))&&profileVerified)invalidate('profile-source-changed')});
+    }
     const fail=code=>Object.assign(Error(code),{code});
     const require=(v,code)=>{if(!v)throw fail(code)};
     const active=()=>proof&&Date.now()<proof.expires;
-    const notify=()=>{document.dispatchEvent(new CustomEvent('malix-transactional-updated'));if(automatic){const open=!active()||!store.ready();if(open!==gateOpen){gateOpen=open;if(open)showGate();else hideGate()}}};
+    const notify=()=>{document.dispatchEvent(new CustomEvent('malix-transactional-updated'));if(automatic){const open=!active()||!store.ready()||!profileVerified||!profileModulesReady;if(open!==gateOpen){gateOpen=open;if(open)showGate();else hideGate()}}};
     const traceAvailability=(event,detail)=>{if(config.traceAvailability===true)console.info('4B7 availability',event,detail??'',navigator.onLine)};
-    function invalidate(reason='lifecycle'){traceAvailability('invalidate',reason);offlineInterval=false;generation++;clearTimeout(expiryTimer);clearTimeout(syncTimer);expiryTimer=null;syncTimer=null;proof=null;access=null;conflict=null;store.invalidate();notify()}
+    function invalidate(reason='lifecycle'){profileVerified=!profile;traceAvailability('invalidate',reason);offlineInterval=false;generation++;clearTimeout(expiryTimer);clearTimeout(syncTimer);expiryTimer=null;syncTimer=null;proof=null;access=null;conflict=null;store.invalidate();renderProfileAccount();notify()}
     function claims(session){const x=session.access_token.split('.')[1];return JSON.parse(atob(x.replace(/-/g,'+').replace(/_/g,'/')))}
     function guard(g){require(g===generation&&active(),'account-or-session')}
     async function bridge(token,action,args={}){
@@ -432,6 +457,98 @@
       if(changed)notify();
       return {...proof};
     }
+    // Read the original browser profile only after server-verified identity.
+    // Never delete its raw source, even if a receipt is lost or a newer
+    // version cannot be reconciled. The marker is not a session credential.
+    async function profileSource(g){
+      guard(g);
+      const keys=Object.keys(localStorage).filter(isAppKey);
+      let m;try{m=JSON.parse(sourceRead(META)||'{}')}catch{throw fail('profile-base')}
+      const marker=sourceRead(OWNER),journal=sourceRead(JOURNAL);
+      const existing=localStorage.getItem(PROFILE_FENCE);
+      let receipt=null;
+      if(existing!==null){try{receipt=JSON.parse(existing)}catch{throw fail('profile-marker')}}
+      if(!marker&&!m.userId&&!keys.length&&!journal&&!receipt)return null;
+      require(marker===proof.owner&&m.userId===proof.owner&&journal===null&&
+        (!receipt||receipt.owner===proof.owner)&&m.lastSyncedSnapshot&&
+        typeof m.lastSeenRemoteAt==='string','profile-owner-or-journal');
+      const raw={};for(const k of keys)raw[k]=sourceRead(k);
+      const base=appSnapshot(m.lastSyncedSnapshot);
+      require(await fingerprint(base)===m.lastSyncedSnapshotHash,'profile-base');
+      guard(g);
+      const exported={owner:proof.owner,marker,journal,raw,base,version:m.lastSeenRemoteAt};
+      const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(stableJson(exported)))),b=>b.toString(16).padStart(2,'0')).join('');
+      guard(g);
+      return {exported,digest,receipt};
+    }
+    function profileFence(x,state){
+      const value=JSON.stringify({owner:x.exported.owner,state,digest:x.digest});
+      localStorage.setItem(PROFILE_FENCE,value);
+      require(localStorage.getItem(PROFILE_FENCE)===value,'profile-fence');
+    }
+    async function sameSource(x,g){
+      const fresh=await profileSource(g);
+      require(fresh&&fresh.digest===x.digest&&stableJson(fresh.exported)===stableJson(x.exported),'profile-source-changed');
+    }
+    async function prepareProfile(status,g){
+      const source=await profileSource(g);guard(g);
+      if(!source){require(status.phase==='active','profile-source-required');return rawRow(await bridge(access,'read'))}
+      if(source.receipt?.state!=='verified'||source.receipt.digest!==source.digest)profileFence(source,'pending');
+      if(status.phase==='legacy'||status.phase==='prepared'){
+        const prepared=await bridge(access,'prepare',{exported:source.exported,
+          ...(status.phase==='prepared'?{attempt:status.attempt}:{})});guard(g);
+        const staged=await store.prepareVerified(prepared.candidate,prepared.attempt);guard(g);
+        await sameSource(source,g);
+        await bridge(access,'activate',{prepared,readback:staged});guard(g);
+        status=await confirmActive(g);
+      }
+      require(status.phase==='active','phase');
+      let remote=rawRow(await bridge(access,'read'));guard(g);
+      await sameSource(source,g);
+      if(source.receipt?.state!=='verified'||source.receipt.digest!==source.digest){
+        if(stableJson(remote.raw)!==stableJson(source.exported.raw)){
+          // Prior activation or independently disconnected legacy client:
+          // the local trusted gateway authenticates the old base, merges or
+          // preserves a conflict. Refused imports leave this profile locked.
+          const imported=await bridge(access,'profile-import',{exported:source.exported,attempt:status.attempt});guard(g);
+          require(imported.status==='merged','profile-import-conflict');
+          remote=rawRow(await bridge(access,'read'));guard(g);
+        }
+      }
+      await sameSource(source,g);
+      // Mark only after an authoritative cloud read and verified local IDB
+      // receipt. If either fails the original profile remains recoverable.
+      await store.resumeVerified(remote);guard(g);
+      const start=await store.syncView();guard(g);
+      if(!start.dirty&&start.base.version!==remote.version){
+        const result=await store.settleSync(start,remote);guard(g);
+        require(result.status==='synced','profile-local-conflict');
+      }
+      await sameSource(source,g);profileFence(source,'verified');
+      return remote;
+    }
+    async function loadProfileModules(g){
+      if(!profile||profileModulesReady)return;
+      if(!profileLoad){
+        profileLoad=(async()=>{
+          require(Array.isArray(config.profileModules)&&config.profileModules.every(x=>typeof x==='string'&&/^[a-z0-9-]+\.js(?:\?v=[a-zA-Z0-9-]+)?$/.test(x)),'profile-modules');
+          if(document.readyState==='loading')await new Promise(r=>document.addEventListener('DOMContentLoaded',r,{once:true}));
+          for(const src of config.profileModules){
+            guard(g);
+            await new Promise((resolve,reject)=>{const script=document.createElement('script');script.src=src;script.onload=resolve;script.onerror=()=>reject(fail('profile-module-load'));document.body.appendChild(script)});
+          }
+          profileModulesReady=true;
+        })();
+      }
+      await profileLoad;guard(g);
+    }
+    function renderProfileAccount(){
+      if(!profile||!profileModulesReady)return;
+      const p=accountPanel();
+      if(!active()||!profileVerified||!store.ready()){p.replaceChildren();return}
+      if(p.querySelector('[data-cloud-logout]'))return;
+      p.innerHTML='<details><summary>Konto &amp; synkning</summary><p data-cloud-status>Kontot verifierat.</p><button type="button" data-cloud-push>Synkronisera</button> <button type="button" data-cloud-logout>Logga ut</button></details>';
+    }
     async function openVerified(session,g){
       const status=await verify(session,g);guard(g);
       if(status.phase==='deleted'){await store.clearDeleted({phase:'deleted',owner:proof.owner});invalidate();throw fail('deleted')}
@@ -439,6 +556,12 @@
         const intent=await store.lifecycleView();guard(g);
         if(intent?.kind==='erase'){await finishErase(g);return 'deleted'}
         if(intent?.kind==='logout'){await finishLogout(g);return 'signed-out'}
+      }
+      if(profile){
+        const remote=await prepareProfile(status,g);guard(g);
+        if(!store.ready())await store.resumeVerified(remote);guard(g);
+        profileVerified=true;
+        await loadProfileModules(g);guard(g);renderProfileAccount();notify();scheduleSync();return 'active'
       }
       if(status.phase==='active'){
         const row=await bridge(access,'read');guard(g);await store.resumeVerified(rawRow(row));guard(g);notify();scheduleSync();return 'active'
@@ -467,7 +590,7 @@
       catch(e){if(g===generation)invalidate();throw e}finally{busy=false}
     }
     async function migrate(exported){
-      require(!busy&&active(),'migration-state');busy=true;const g=generation;
+      require(!profile&&!busy&&active(),'migration-state');busy=true;const g=generation;
       try{
         const prepared=await bridge(access,'prepare',{exported});guard(g);
         const staged=await store.prepareVerified(prepared.candidate,prepared.attempt);guard(g);
@@ -477,7 +600,7 @@
       }catch(e){if(g===generation&&e.code==='deleted'){await store.clearDeleted({phase:'deleted',owner:proof.owner});invalidate()}throw e}finally{busy=false;scheduleSync()}
     }
     async function synchronize(){
-      require(!busy&&active()&&store.ready(),'sync-state');busy=true;const g=generation;
+      require(!busy&&active()&&store.ready()&&profileVerified,'sync-state');busy=true;const g=generation;
       try{
         const start=await store.syncView();guard(g);const remote=rawRow(await bridge(access,'read'));guard(g);
         require(start.base,'missing-base');
@@ -539,12 +662,12 @@
       await sdk.auth.signOut({scope:'local'});invalidate();return 'deleted'
     }
     async function erase(){
-      require(!busy&&active(),'delete-state');busy=true;const g=generation;
+      require(!profile,'profile-erasure-not-connected');require(!busy&&active(),'delete-state');busy=true;const g=generation;
       try{await store.beginLifecycle('erase');guard(g);notify();return await finishErase(g)}
       finally{busy=false}
     }
     function scheduleSync(delay=300){
-      if(!automatic||busy||!active()||!store.ready()||syncTimer!==null||!navigator.onLine)return;
+      if(!automatic||busy||!active()||!store.ready()||!profileVerified||!profileModulesReady||syncTimer!==null||!navigator.onLine)return;
       syncTimer=setTimeout(async()=>{syncTimer=null;if(busy||!active()||!store.ready())return;
         try{const result=await synchronize();if(result==='local-pending')scheduleSync()}catch(e){if(e.code==='stale')scheduleSync(1000)}
       },delay)
@@ -589,9 +712,9 @@
         if(target.closest('[data-gate-signin]')){
           const g=gate(),email=g.querySelector('[data-gate-email]')?.value.trim(),password=g.querySelector('[data-gate-password]')?.value||'';
           if(!email||!password){setStatus('Fyll i e-post och lösenord.');return}
-          try{setStatus('Loggar in…');await transactionSignIn(email,password)}catch{setStatus('Kontot kunde inte verifieras.')}
+          try{setStatus('Loggar in…');await transactionSignIn(email,password)}catch{setStatus(profile?'Övergången är inte klar. Inga äldre uppgifter raderades. Logga in med samma konto och försök igen.':'Kontot kunde inte verifieras.')}
         }else if(target.closest('[data-gate-signup],[data-gate-forgot]'))setStatus('Den funktionen är inte ansluten i testmiljön.')
-        else if(target.closest('[data-cloud-pull],[data-cloud-push]')){try{await synchronize()}catch{}}
+        else if(target.closest('[data-cloud-pull],[data-cloud-push]')){try{const result=await synchronize();if(profile)setStatus(result==='synced'?'Synkad':'Synkningen är inte klar.')}catch{if(profile)setStatus('Synkningen är inte klar. Uppgifterna finns kvar lokalt.')}}
         else if(target.closest('[data-cloud-logout]')){try{await transactionSignOut()}catch{setStatus('Synkningen måste slutföras innan utloggning.')}}
         else if(target.closest('[data-cloud-delete]')&&window.confirm('Radera dina synkade uppgifter?')){try{await erase()}catch{setStatus('Raderingen behöver återupptas.')}}
       });
@@ -604,7 +727,7 @@
     }
     // No implicit migration, no localStorage app writes, no automatic
     // activation of any remaining legacy writer. The test boot owns this path.
-    window.malixAccountDataReady=()=>!!active()&&store.ready();
+    window.malixAccountDataReady=()=>!!active()&&store.ready()&&profileVerified;
     window.malixCommitFoodChanges=()=>{throw fail('unsupported-writer')};
     window.malixTransactionalCloud=Object.freeze({signIn:transactionSignIn,restart,refreshSession,refreshKitchenPlan:config.foodKitchen===true?refreshKitchenPlan:undefined,migrate,synchronize,signOut:transactionSignOut,suspend,erase,conflicts:()=>store.listConflicts(),restoreConflictCopy,recoveryCopies:()=>store.recoveryCopies(),identity:()=>active()?{owner:proof.owner,session:proof.session}:null,conflict:()=>active()&&conflict?.owner===proof.owner&&conflict.session===proof.session?structuredClone(conflict):null});
   }

@@ -32,7 +32,7 @@ const server=http.createServer(async(req,res)=>{
    assert.equal(req.headers.origin,origin);let body='';for await(const chunk of req){body+=chunk;if(body.length>12*1024*1024)throw Error('limit')}
    const token=String(req.headers.authorization||'').replace(/^Bearer /,''),c=JSON.parse(body),id=await gw.identity(token);let out;
    if(c.action==='status')out=await gw.status(token);
-   else if(c.action==='prepare')out={ok:true,...await gw.prepare(token,c.exported)};
+   else if(c.action==='prepare')out={ok:true,...await gw.prepare(token,c.exported,c.attempt)};
    else if(c.action==='activate'){
     assert.equal(c.readback.token.owner,id.uid);assert.equal(c.readback.token.session,id.sid);
     out=await gw.activate(token,c.prepared,{...c.readback,token:{...c.readback.token,owner:'synthetic-'+id.uid}});
@@ -935,7 +935,7 @@ async function runRemainingFood(){
   assert.equal(r.status,0,'local session check');const result=r.stdout.trim();assert.ok(['t','f'].includes(result));return result==='t';
  };
  const revoke=async id=>{const result=await req('/rest/v1/user_plus_entitlements?user_id=eq.'+id,{key:admin,method:'DELETE'});assert.ok(result.ok)};
- await require('./full-food-start-4b7.cjs')({sessionExists,root,origin,documents,api,anon,sdk,browser,expect,newFixture,grant,revoke,call,durable,row,password,autoLogin,migrateWhenIdle,login});
+ await require('./full-food-start-4b7.cjs')({sessionExists,root,origin,documents,api,anon,sdk,browser,expect,newFixture,grant,revoke,call,durable,row,password,autoLogin,migrateWhenIdle,login,holdProfileResponse:action=>{holdResponse=action},waitHeld,release});
 }
 
 async function continueFood(){
