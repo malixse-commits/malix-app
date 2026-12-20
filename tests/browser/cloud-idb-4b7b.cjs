@@ -934,7 +934,8 @@ async function runRemainingFood(){
   const r=require('node:child_process').spawnSync('psql',[db.href,'-XAt','-v','ON_ERROR_STOP=1','-c',sql],{encoding:'utf8'});
   assert.equal(r.status,0,'local session check');const result=r.stdout.trim();assert.ok(['t','f'].includes(result));return result==='t';
  };
- await require('./full-food-start-4b7.cjs')({sessionExists,root,origin,documents,api,anon,sdk,browser,expect,newFixture,grant,call,durable,row,password,autoLogin,migrateWhenIdle});
+ const revoke=async id=>{const result=await req('/rest/v1/user_plus_entitlements?user_id=eq.'+id,{key:admin,method:'DELETE'});assert.ok(result.ok)};
+ await require('./full-food-start-4b7.cjs')({sessionExists,root,origin,documents,api,anon,sdk,browser,expect,newFixture,grant,revoke,call,durable,row,password,autoLogin,migrateWhenIdle});
 }
 
 async function continueFood(){

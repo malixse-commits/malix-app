@@ -8,3 +8,9 @@ Bas: 91d7fba62368e37a0a257de4920c13af9d429246. Ingen aktivering i ordinarie apps
 - Översiktens och månadens läsare använder redan transaktionsprojektionen. Ingen ändring av produktregler eller layout beställd.
 - Fullständiga appkontroller utökade med verklig navigation, rum, dagsuppgift, steg, historikredigering, historiska och okända fält, offline, synkronisering, omladdning, två flikar och FREE-kontobyte. Lokalt saknas fungerande webbläsarbinär och Docker; GitHub Actions behövs för faktisk webbläsar- och Supabase-verifiering.
 - B4B2-01 och tidigare intermittent mat-timeout kvarstår separat. Fysiska mobiler och produktionsaktivering inte verifierade.
+
+## Riktad komplettering av ee5b19f
+- CLEAN-IDB-01: verkligt transaktionsavbrott i städposten via testmiljön, rum, dagsuppgift och historisk reflektion. Kontroll av exakt varaktig post, inget lyckat skrivkvitto, kvarvarande text i aktuell verifierad vy, säkert återförsök och omladdning av sparad uppgift. Osparade formulärutkast lagras inte separat över en omladdning.
+- Rättelse: vid misslyckad skrivning återställs vyn från sparad data; textutkast återförs endast vid samma verifierade session, oförändrad källa och datum. PLUS-avslag återställer inte en spärrad redigerare.
+- CLEAN-IDB-02: verklig serveråterkallelse medan PLUS-redigeraren är öppen, avvisad skrivning, FREE-registrering och återaktivering med bevarade rum.
+- CLEAN-IDB-03: två separata webbläsarkontexter och olika sessioner för samma syntetiska konto, olika offlineändringar, varaktigt lokalt/remote/bas-konfliktarkiv och omladdning. Befintlig molnkonfliktmodell används.

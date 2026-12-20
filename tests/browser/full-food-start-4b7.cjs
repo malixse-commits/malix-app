@@ -2,7 +2,7 @@
 // No production config is served. Both documents are built from the checked-out index.
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
-module.exports=async function fullFoodStart({sessionExists,root,origin,documents,api,anon,sdk,browser,expect,newFixture,grant,call,durable,row,password,autoLogin,migrateWhenIdle}){
+module.exports=async function fullFoodStart({sessionExists,root,origin,documents,api,anon,sdk,browser,expect,newFixture,grant,revoke,call,durable,row,password,autoLogin,migrateWhenIdle}){
  assert.equal(api.origin,'http://127.0.0.1:54321');assert.equal(new URL(origin).hostname,'127.0.0.1');
  const index=fs.readFileSync(path.join(root,'index.html'),'utf8'),tags=[...index.matchAll(/<script src="([^"]+)"><\/script>/g)];
  const cdn='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2',fileOf=url=>new URL(url,origin).pathname.slice(1);
@@ -146,6 +146,25 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   await expect.poll(async()=> (await durable(p)).revision,{message:label}).toBe(before.revision+1);
   await expect.poll(()=>p.evaluate(()=>foodStartAudit.receipts.length)).toBe(start+1);
   const after=await durable(p);assert.equal(after.revision,before.revision+1,label);assert.equal(after.dirty,true);return after.raw;
+ };
+ // Test-only fault seam: abort the next real dirty cleaning record write.
+ const abortCleaning=async page=>page.evaluate(()=>{
+  const put=IDBObjectStore.prototype.put;window.cleanAborted=0;
+  IDBObjectStore.prototype.put=function(value,key){
+   const result=put.apply(this,arguments);
+   if(this.name==='records'&&key==='active'&&value.dirty){
+    IDBObjectStore.prototype.put=put;window.cleanAborted++;this.transaction.abort();
+   }
+   return result;
+  };
+ });
+ const failedCleaning=async(action,status,field,value)=>{
+  const before=await durable(p),start=await p.evaluate(()=>foodStartAudit.receipts.length);
+  await abortCleaning(p);await action();
+  await expect(status).toContainText('kunde inte sparas');
+  await expect(field).toHaveValue(value);
+  assert.equal(await p.evaluate(()=>window.cleanAborted),1);
+  assert.deepEqual(await durable(p),before);assert.equal(await p.evaluate(()=>foodStartAudit.receipts.length),start);
  };
  const answers=[];
  p.on('dialog',dlg=>{if(dlg.type()==='prompt'){const answer=answers.shift();if(!answer){errors.push('unexpected prompt');return dlg.dismiss()}return dlg.accept(answer)}if(dlg.type()==='alert')console.log('4B7 FULL alert',dlg.message().slice(0,140));return dlg.accept()});
@@ -303,11 +322,13 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   await p.locator('#cleaningStructure summary').filter({hasText:'Mina rum och listor'}).click();
   await c.setOffline(true);
   await p.locator('#newRoomName').fill('Syntetiskt rum');
+  await failedCleaning(()=>p.locator('#addRoom').click(),p.locator('#cleaningStructure [data-clean-safe-status]'),p.locator('#newRoomName'),'Syntetiskt rum');
   let cleanRaw=await receipt('clean room',()=>p.locator('#addRoom').click());
   assert.ok(JSON.parse(cleanRaw[clean]).rooms['Syntetiskt rum']);
   await expect(p.locator('#cleaningStructure')).toContainText('Syntetiskt rum');
   await openClean(p,'cleaningToday');
   await p.locator('#todayCleaningTask').fill('Syntetisk dagsuppgift');
+  await failedCleaning(()=>p.locator('#addTodayCleaningTask').click(),p.locator('#cleaningToday [data-clean-safe-status]'),p.locator('#todayCleaningTask'),'Syntetisk dagsuppgift');
   cleanRaw=await receipt('clean daily task',()=>p.locator('#addTodayCleaningTask').click());
   assert.equal(JSON.parse(cleanRaw[clean]).dailyTasks[today][0].text,'Syntetisk dagsuppgift');
   await expect(p.locator('#cleaningToday')).toContainText('Syntetisk dagsuppgift');
@@ -327,6 +348,7 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   await p.locator('#cleanHistory [data-clean-history-edit="'+past+'"][data-clean-history-kind="legacy"]').click();
   const cleaningEdit=p.locator('#cleanHistory [data-clean-history-edit-form]');
   await cleaningEdit.locator('[name=note]').fill('Korrigerad historisk text');
+  await failedCleaning(()=>cleaningEdit.locator('button[type=submit]').click(),cleaningEdit.locator('[data-clean-history-status]'),cleaningEdit.locator('[name=note]'),'Korrigerad historisk text');
   cleanRaw=await receipt('clean historical reflection',()=>cleaningEdit.locator('button[type=submit]').click());
   assert.equal(JSON.parse(cleanRaw[clean]).reflections[past].note,'Korrigerad historisk text');
   assert.equal(JSON.parse(cleanRaw[clean]).reflections[past].extraUnknown,22);
@@ -338,6 +360,9 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   await expect(p.locator('#cleaningToday')).toContainText('Syntetisk dagsuppgift');
   await expect(p.locator('[data-daily-clean-check]').first()).toBeChecked();
   pass('cleaning PLUS structure and FREE daily and step, historical categories and unknown fields, offline receipts, synced reload');
+  assert.equal(JSON.parse((await raw())[clean]).reflections[past].note,'Korrigerad historisk text');
+  assert.equal(JSON.parse((await raw())[clean]).dailyTasks[today].filter(x=>x.text==='Syntetisk dagsuppgift').length,1);
+  pass('CLEAN-IDB-01 real aborted writes in room, daily and historical UI, exact rollback, retained drafts, one retry each, synchronized reload');
   const cleanPopup=p.waitForEvent('popup');await p.evaluate(()=>window.open(location.href,'_blank'));const cleanTab=await cleanPopup;
   await cleanTab.waitForFunction(()=>window.malixActiveStorage?.ready());await openClean(cleanTab,'cleaningToday');
   await Promise.all([p,cleanTab].map(page=>page.waitForLoadState('networkidle')));
@@ -357,6 +382,53 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   final=await raw();await c.setOffline(false);await expect.poll(async()=> (await durable(p)).dirty,{timeout:20000}).toBe(false);
   assert.deepEqual((await row('malix_4b5_state',a.id,a.token)).state,final);
   pass('cleaning two tabs offline reject stale whole record, preserve winning entry and active account after tab closure');
+  // Revoke PLUS on the server while the genuine structure editor holds a draft.
+  await openClean(p,'cleaningStructure');
+  await p.locator('#cleaningStructure summary').filter({hasText:'Mina rum och listor'}).click();
+  await p.locator('#newRoomName').fill('Inte tillåtet rum');
+  const beforeRevoke=await raw();
+  await revoke(a.id);await p.locator('#addRoom').click();
+  await expect(p.locator('#cleaningStructure')).toContainText('kräver PLUS');
+  assert.deepEqual(await raw(),beforeRevoke);
+  await expect.poll(()=>p.evaluate(()=>malixActiveStorage.foodPlan())).toBe('free');
+  await c.setOffline(true);await openClean(p,'cleaningToday');
+  await p.locator('#todayCleaningTask').fill('FREE under avslutad PLUS');
+  final=await receipt('FREE during revoked PLUS',()=>p.locator('#addTodayCleaningTask').click());
+  assert.deepEqual(JSON.parse(final[clean]).rooms,JSON.parse(beforeRevoke[clean]).rooms);
+  await c.setOffline(false);await expect.poll(async()=> (await durable(p)).dirty,{timeout:20000}).toBe(false);
+  await grant(a.id);await call(p,'refreshKitchenPlan');
+  await openClean(p,'cleaningStructure');await expect(p.locator('#cleaningStructure')).toContainText('Syntetiskt rum');
+  assert.ok(!JSON.parse((await raw())[clean]).rooms['Inte tillåtet rum']);
+  pass('CLEAN-IDB-02 real server entitlement revoked during structure draft, exact unchanged storage, FREE write, reactivated PLUS retains rooms');
+  // A distinct browser context, different real session, same synthetic account.
+  const secondDevice=await boot(true);
+  try{
+   const dp=secondDevice.p,dc=secondDevice.c;
+   await autoLogin(dp,a);await dp.waitForFunction(()=>window.malixActiveStorage?.ready());
+   const deviceBase=await raw();assert.deepEqual((await durable(dp)).raw,deviceBase);
+   const idA=await p.evaluate(()=>malixTransactionalCloud.identity()),idB=await dp.evaluate(()=>malixTransactionalCloud.identity());
+   assert.equal(idA.owner,idB.owner);assert.notEqual(idA.session,idB.session);
+   await Promise.all([p,dp].map(page=>openClean(page,'cleaningToday')));
+   await Promise.all([c,dc].map(ctx=>ctx.setOffline(true)));
+   for(const [page,label] of [[p,'Enhet A städning'],[dp,'Enhet B städning']]){
+    await page.locator('#todayCleaningTask').fill(label);await page.locator('#addTodayCleaningTask').click();await expect(page.locator('#cleaningToday')).toContainText(label);
+   }
+   await expect.poll(async()=>JSON.parse((await durable(dp)).raw[clean]).dailyTasks[today].some(x=>x.text==='Enhet B städning')).toBe(true);
+   const firstData=await raw(),secondData=(await durable(dp)).raw;
+   assert.notEqual(firstData[clean],secondData[clean]);
+   await c.setOffline(false);await expect.poll(async()=> (await durable(p)).dirty,{timeout:20000}).toBe(false);
+   assert.deepEqual((await row('malix_4b5_state',a.id,a.token)).state,firstData);
+   await dc.setOffline(false);
+   const savedConflict=()=>call(dp,'conflicts');
+   await expect.poll(async()=> (await savedConflict()).some(x=>x.local[clean]===secondData[clean]&&x.remote[clean]===firstData[clean]&&x.base[clean]===deviceBase[clean]),{timeout:20000}).toBe(true);
+   const archives=await savedConflict();assert.deepEqual((await durable(dp)).raw,secondData);
+   await dp.reload();await dp.waitForFunction(()=>window.malixActiveStorage?.ready());
+   assert.ok((await savedConflict()).some(x=>archives.some(y=>y.id===x.id)));
+   assert.deepEqual((await durable(dp)).raw,secondData);assert.deepEqual((await row('malix_4b5_state',a.id,a.token)).state,firstData);
+   final=firstData;
+   pass('CLEAN-IDB-03 separate browser contexts with independent sessions preserve exact divergent cleaning versions and durable conflict archive after reload');
+  }finally{await secondDevice.c.close()}
+
   // Reopen views after the additional cleaning reload so the existing sign-out
   // assertions still verify real populated DOM rather than unmounted elements.
   await openMonth();await expect(count).toHaveText('2');

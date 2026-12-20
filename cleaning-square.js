@@ -542,18 +542,38 @@
   else if(root.id==='cleaningFinish')renderFinish();
   if(message&&viewVersions.has(root))notice(root,message);
  }
+ // Keep text in the current, verified view when a write aborts. Rebuild
+ // controls from committed data (including checkbox state), then restore
+ // only text drafts, never a stale or another account's saved values.
+ function cleaningDrafts(root){
+  const paths=['#todayCleaningTask','#newRoomName','[data-clean-takeaway-text]'];
+  for(const el of root.querySelectorAll('[data-new-room-task]'))paths.push('[data-new-room-task="'+CSS.escape(el.dataset.newRoomTask)+'"]');
+  return paths.flatMap(path=>{const el=root.querySelector(path);return el&&el.value?[{path,text:el.value}]:[]});
+ }
+ function restoreCleaningDrafts(root,drafts){
+  for(const {path,text} of drafts){
+   const el=root.querySelector(path);if(!el)continue;
+   el.value=text;
+   for(let node=el.parentElement;node&&node!==root;node=node.parentElement)if(node.tagName==='DETAILS')node.open=true;
+  }
+ }
  function guard(root,fn,key=null){
   const token=viewVersions.get(root);
   return async (...args)=>{
    if(tx&&writeContext){notice(root,'En ändring sparas redan. Försök igen när den är klar.');return;}
    if(!token||viewVersions.get(root)!==token)return;
+   const drafts=tx?cleaningDrafts(root):[];
    try{
     if((key&&key!==dateKey())||token.source!==raw()||tx&&token.identity!==identity()){refresh(root,staleText,!!key&&key!==dateKey());return}
     writeContext={source:token.source,key,scope:root.id==='cleaningStructure'?(key?'daily':'history'):'daily'};
     if(root.id==='cleaningStructure'&&!root.querySelector('[data-clean-history-simple-editor]'))writeContext.scope='structure';
     await fn(...args);
     if(viewVersions.get(root)===token&&writeContext.savedSource!==undefined)token.source=writeContext.savedSource;
-   }catch(e){if(tx&&(!tx.ready()||token.identity!==identity()))failure(root);else if(e?.message===staleText||e?.code==='stale')refresh(root,staleText,!!key&&key!==dateKey());else if(tx){refresh(root,'Ändringen kunde inte sparas. Tidigare sparade uppgifter är kvar.');}else failure(root)}
+   }catch(e){if(tx&&(!tx.ready()||token.identity!==identity()))failure(root);else if(e?.message===staleText||e?.code==='stale')refresh(root,staleText,!!key&&key!==dateKey());else if(tx){
+    if(e?.code==='food-entitlement'){refresh(root);notice(root,'PLUS-behörigheten har ändrats. Ändringen sparades inte.')}
+    else{refresh(root,'Ändringen kunde inte sparas. Tidigare sparade uppgifter är kvar.');
+     if(tx.ready()&&token.identity===identity()&&token.source===raw()&&token.date===dateKey()&&viewVersions.has(root))restoreCleaningDrafts(root,drafts);}
+   }else failure(root)}
    finally{writeContext=null;if(tx)refreshActive()}
   };
  }
