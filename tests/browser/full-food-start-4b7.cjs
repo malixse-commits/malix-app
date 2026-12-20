@@ -9,6 +9,7 @@ module.exports=async function fullFoodStart({root,origin,api,anon,sdk,browser,ex
  const sources=tags.map(x=>x[1]),files=sources.filter(x=>x!==cdn).map(fileOf);
  assert.equal(sources.length,new Set(sources).size);assert.ok(sources.includes(cdn));assert.ok(!files.includes('food-monthly.js'));
  assert.ok(files.every(x=>/^[a-z0-9-]+\.js$/.test(x)));assert.ok(files.includes('cloud-config.js')&&files.includes('cloud-sync.js'));
+ const imports=['recipe-wikibooks-pilot.js','recipe-wikibooks-batch2.js','recipe-breakfast-expansion.js'];
  const config={url:api.origin,anonKey:anon,bridge:'/bridge',name:'malix-4b7-integration-auth',manualTest:false,foodMeals:true,foodKitchen:true};
  // The coordinator must mount first because modules capture their adapter on load.
  // Preserve the actual order of all other scripts and do not trim the DOM.
@@ -67,13 +68,14 @@ module.exports=async function fullFoodStart({root,origin,api,anon,sdk,browser,ex
    if(u.pathname==='/bridge'&&idb)return route.continue();
    if(u.pathname==='/index.html')return route.fulfill({contentType:'text/html; charset=utf-8',body:idb?target:index});
    if(file==='cloud-config.js'&&!idb)return route.fulfill({contentType:'text/javascript',body:'window.MALIX_CLOUD='+JSON.stringify({url:api.origin,anonKey:anon})+';'});
-   if(file==='styles.css'||(files.includes(file)&&file!=='cloud-config.js')||(idb&&file==='storage-transaction.js'))
+   if(file==='styles.css'||imports.includes(file)||(files.includes(file)&&file!=='cloud-config.js')||(idb&&file==='storage-transaction.js'))
     return route.fulfill({path:path.join(root,file),contentType:file.endsWith('.css')?'text/css':'text/javascript'});
    return route.fulfill({status:404,body:''});
   });
   await p.goto(origin+'/index.html');await expect(p.locator('#malixAuthGate')).toBeVisible();await expect(p.locator('main')).toBeHidden();
+  await p.waitForFunction(()=>window.MalixCombinedCanonicalRecipeCatalog?.info?.breakfastExpansion>0);
   const expected=idb?['storage-transaction.js',cdn,'cloud-sync.js',...sources.filter(x=>x!==cdn&&!['cloud-config.js','cloud-sync.js'].includes(fileOf(x))).map(fileOf)]:sources.map(x=>x===cdn?cdn:fileOf(x));
-  assert.deepEqual(await p.evaluate(()=>Array.from(document.scripts).filter(x=>x.src).map(x=>x.src.startsWith(location.origin+'/')?new URL(x.src).pathname.slice(1):x.src)),expected);
+  assert.deepEqual(await p.evaluate(()=>Array.from(document.scripts).filter(x=>x.src).map(x=>x.src.startsWith(location.origin+'/')?new URL(x.src).pathname.slice(1):x.src)),[...imports,...expected]);
   assert.equal(await p.evaluate(()=>typeof window.malixOpenFoodMonth),'undefined');
   assert.ok(await p.evaluate(()=>window.MalixCombinedCanonicalRecipeCatalog?.info?.breakfastExpansion>0));
   assert.deepEqual(errors,[]);

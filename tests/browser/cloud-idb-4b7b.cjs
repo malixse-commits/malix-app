@@ -923,8 +923,7 @@ async function runRemainingFood(){
   console.log('4B7C5 PASS verified entitlement revocation rejects changed nutrition draft without altering previously saved meal');
  }finally{await pc.close()}
  await continueFood();
- const grant=async id=>json(await reqPlus(id),'full-start synthetic plus');
- async function reqPlus(id){return req('/rest/v1/user_plus_entitlements',{key:admin,method:'POST',body:{user_id:id},prefer:'return=representation'})}
+ const grant=async id=>json(await req('/rest/v1/user_plus_entitlements',{key:admin,method:'POST',body:{user_id:id},prefer:'return=representation'}),'full-start synthetic plus');
  await require('./full-food-start-4b7.cjs')({root,origin,api,anon,sdk,browser,expect,newFixture,grant,call,durable,row,password,autoLogin,migrateWhenIdle});
 }
 
