@@ -384,14 +384,9 @@
       require(current.phase!=='deleted','deleted');require(current.phase==='active','phase');return current
     }
     function rawRow(r){require(r&&typeof r.version==='string'&&r.state&&typeof r.state==='object'&&!Array.isArray(r.state),'invalid-remote');return{version:r.version,raw:r.state}}
-    async function verify(session,g,checkingCurrent=false){
+    async function verify(session,g){
       require(session?.access_token,'signed-out');
       const {data,error}=await sdk.auth.getUser(session.access_token);
-      // A focused tab can report online before a transport exists. A failed
-      // background probe without an HTTP response is not a server rejection.
-      // Keep only the existing verified proof, with its original expiry.
-      if(checkingCurrent&&error?.name==='AuthRetryableFetchError'&&error.status===0&&
-         g===generation&&active()&&session.access_token===access)throw fail('network-unavailable');
       if(error)throw fail('authentication');
       const c=claims(session);
       require(g===generation&&data.user?.id===c.sub&&typeof c.session_id==='string'&&c.exp*1000>Date.now(),'authentication');
@@ -548,7 +543,7 @@
       try{
         const c=claims(session);
         if(proof&&proof.owner===c.sub&&proof.session===c.session_id){
-          const status=await verify(session,g,true);guard(g);
+          const status=await verify(session,g);guard(g);
           if(status.phase==='deleted'){await store.clearDeleted({phase:'deleted',owner:proof.owner});invalidate();return}
           // Retry a pending logout after a transient network failure, even
           // when the page was not reloaded. Do not reopen an empty record.

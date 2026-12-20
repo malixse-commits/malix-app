@@ -17,3 +17,7 @@ B4B2-01 kvarstår som äldre baslinje. Tidigare timeout i food-transaction-3a3.c
 - Vatten summeras i en skrivtransaktion per tryck inom samma konto, session och lagringsepok. Två flikar arbetar offline. 350 ml plus två glas, minus ett glas och plus 125 ml ska ge 675 ml även efter synkning. Andra datum och andra konton kontrolleras separat.
 - finishLogout kräver först en lyckad serverbekräftelse och anropar därefter SDK:ns signOut för lokal städning. Testet granskar ordningsföljden, eventuell felkod på andra anropet, avslutad session och kontobyte. Inga autentiseringsuppgifter loggas.
 - my-time-mobile.js schemalägger init efter 350 ms. Kontots klartecken garanterar inte att vyn är monterad. tabs mäter detta i båda flikarna och kräver både monterad och synlig vy före de ursprungliga samtidiga skrivningarna. Det tidigare synlighetsfelet har ingen säkerställd enskild orsak.
+
+### Öppen uppföljning av vatten efter flikstängning
+
+Kandidat c7293a6 visade att översikten kan bli otillgänglig när den andra fliken stängs offline. Den sparade mängden var oförändrad. Det experimentella ändringsförsöket i autentiseringssamordnaren löste inte detta och har återställts. Kontroll av kontinuerlig tillgänglighet vid denna fokusövergång kvarstår öppen. Körningen loggar observationen och kräver bevarad rådata och korrekt synkning efter återanslutning. Ingen ändring av sessionens säkerhetskrav.
