@@ -18,7 +18,8 @@
   const DAY_ORDER = [1,2,3,4,5,6,0];
   const esc = value => String(value ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
   const load = () => window.malixCleaningData.read();
-  const save = state => window.malixCleaningData.save(state);
+  const tx=window.malixActiveStorage;
+  const save = state => window.malixCleaningData.save(state,'history');
   const weekdayName = day => ['Söndag','Måndag','Tisdag','Onsdag','Torsdag','Fredag','Lördag'][Number(day)] || '';
 
   const own = (o,k) => Object.prototype.hasOwnProperty.call(o||{},k);
@@ -137,7 +138,7 @@
 
   // Bind controls to the exact raw snapshot and DOM instance, not inferred names.
   const correctionTokens = new WeakMap();
-  const verifiedOwner = () => window.malixAccountDataReady?.()===true ? localStorage.getItem('malixLocalOwnerV1') : null;
+  const verifiedOwner = () => tx?(tx.ready()&&tx.foodPlan()==='plus'?tx.sessionIdentity():null):window.malixAccountDataReady?.()===true ? localStorage.getItem('malixLocalOwnerV1') : null;
   function markHtml(entry,date) {
     const label=entry.task??entry.text;
     const action=entry.marked?'Ångra markering':'Återställ markering';
@@ -313,14 +314,14 @@
           holder.innerHTML = editForm(key, original.reflections[key]);
           card.appendChild(holder);
           const form = holder.querySelector('form');
-          form.addEventListener('submit', event => {
+          form.addEventListener('submit', async event => {
             event.preventDefault();
             const status = form.querySelector('[data-clean-history-status]');
             try {
               const values = Object.fromEntries(new FormData(form).entries()),previous=original.reflections[key],next={...previous};
               for(const [field,value] of Object.entries(values))if(String(previous[field]??'')!==value)next[field]=value;
               original.reflections[key]=next;
-              save(original);
+              if(tx)await save(original);else save(original);
             } catch {
               if (status) status.textContent = 'Reflektionen kunde inte sparas. Inga uppgifter skrevs över. Öppna den igen för att läsa aktuell version.';
               return;
@@ -403,7 +404,7 @@
     host.children[firstIndex]?.focus();
   });
 
-  document.addEventListener('click',event=>{
+  document.addEventListener('click',async event=>{
     const button=event.target.closest('[data-history-correct]');
     const history=button?.closest('#cleanHistory'), row=button?.closest('[data-history-date]');
     if(!history||!row)return;
@@ -422,7 +423,7 @@
       if(!validHistoryDate(date)||!own(entries,id)||entries[id]!==expected||!entry)throw Error('Registreringen kan inte identifieras säkert.');
       entries[id]=!expected;
       if(api.raw()!==token.source||verifiedOwner()!==token.owner||window.malixAccountDataReady?.(true)!==true)throw Error('Historiken har ändrats. Öppna den igen.');
-      save(state);
+      if(tx)await save(state);else save(state);
       renderHistoryMvp(true); enhanceHistory();
       const next=[...history.querySelectorAll('[data-history-correct]')].find(b=>b.dataset.historyCorrect===id&&b.closest('[data-history-date]')?.dataset.historyDate===date);
       history.querySelector('[data-history-feedback]').textContent='Markeringen är sparad.';
@@ -454,7 +455,7 @@
       throw Error('Registreringen kan inte identifieras säkert.');
     return {state,entries,token};
   }
-  document.addEventListener('click',event=>{
+  document.addEventListener('click',async event=>{
     const button=event.target.closest('[data-legacy-remove],[data-legacy-confirm],[data-legacy-cancel]');
     const row=button?.closest('[data-legacy-entry]'),history=row?.closest('#cleanHistory');
     if(!history)return;
@@ -476,7 +477,7 @@
       if(!confirmation||!confirmation.contains(button))return;
       entries.splice(token.index,1);
       if(window.malixCleaningData.raw()!==token.source||verifiedOwner()!==token.owner||window.malixAccountDataReady?.(true)!==true)throw Error('Historiken har ändrats. Öppna den igen.');
-      save(state);
+      if(tx)await save(state);else save(state);
       renderHistoryMvp(true);enhanceHistory();
       const target=history.querySelector('[data-clean-legacy-history] h3')||history.querySelector('[data-clean-other-history] summary');
       if(target){target.setAttribute('tabindex','-1');target.focus();}
@@ -510,6 +511,7 @@
   }
   document.addEventListener('malix-cleaning-changed', refreshHistoryAfterDataChange);
   document.addEventListener('malix-cloud-updated', refreshHistoryAfterDataChange);
+  if(tx)document.addEventListener('malix-transactional-updated', refreshHistoryAfterDataChange);
   document.addEventListener('malix-account-data-ready', refreshHistoryAfterDataChange);
   const observer = new MutationObserver(scheduleEnhance);
   observer.observe(document.body, {childList:true, subtree:true});

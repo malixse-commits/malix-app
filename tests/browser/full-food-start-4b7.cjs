@@ -16,9 +16,10 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
  let target=index;
  for(const tag of tags)if(tag[1]===cdn||['cloud-config.js','cloud-sync.js'].includes(fileOf(tag[1])))target=target.replace(tag[0],'');
  target=target.replace(tags[0][0],()=>'<script src="/storage-transaction.js"></script><script src="'+cdn+'"></script><script>window.MALIX_TRANSACTIONAL_TEST='+JSON.stringify(config)+'</script><script src="/cloud-sync.js"></script>'+tags[0][0]);
- const mk='malix-meals',ck='malix-cooked-recipes',rk='malix-user-recipes-v1',fk='malix-recipe-favorites-v1',wk='malix-week-plan-v1',kk='malix-smart-kitchen-v1',sk='malix-shopping-list-v1',day='malix-my-day-v1',water='malix-water-v1';
+ const mk='malix-meals',ck='malix-cooked-recipes',rk='malix-user-recipes-v1',fk='malix-recipe-favorites-v1',wk='malix-week-plan-v1',kk='malix-smart-kitchen-v1',sk='malix-shopping-list-v1',day='malix-my-day-v1',water='malix-water-v1',clean='malix-cleaning-square-v2';
  const today=new Date().toISOString().slice(0,10),past='2020-03-05',old={meal:'Lunch',food:'Äldre testmåltid',date:past+'T12:00:00Z',unknown:29};
- const source={[mk]:JSON.stringify([old]),[day]:JSON.stringify({[past]:{good:'Tidigare dag',foodReflection:{liked:'Äldre matstund',extra:42}}}),
+ const oldClean={rooms:{'Kök':{tasks:['Torka bord','Diska'],priority:['Torka bord'],unknown:9}},schedule:{[new Date().getUTCDay()]:'Kök'},done:{[past]:{'Kök::Torka bord':true,'osäker post':true}},dailyTasks:{[past]:[{id:'old-daily',text:'Äldre uppgift',extra:12}]},reflections:{[past]:{managed:'Äldre text',note:'Bevara',extraUnknown:22}},activityLog:{[past]:[{room:'Kök',text:'Äldre fri registrering',createdAt:1,extra:3}]},futureField:{v:17}};
+ const source={[clean]:JSON.stringify(oldClean),[mk]:JSON.stringify([old]),[day]:JSON.stringify({[past]:{good:'Tidigare dag',foodReflection:{liked:'Äldre matstund',extra:42}}}),
   [kk]:JSON.stringify({stock:[],shopping:[],extra:7}),[wk]:'[]',[sk]:'[]',[ck]:'[]',[fk]:'[]',[rk]:'[]',
   'malix-reflection-snapshots-v1':JSON.stringify({weeks:{},months:{'2020-03':{period:'2020-03',summary:{mealsCount:7}}}}),
   [water]:JSON.stringify({[today]:350,[past]:175}),'malix-my-time-v1':'[]','malix-future-test':' {"v":23} '};
@@ -136,7 +137,7 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   }
  };
  const checked=async()=>{
-  const audit=await p.evaluate(()=>({writes:foodStartAudit.writes,keys:Object.keys(localStorage),reads:foodStartAudit.reads.filter(k=>/^malix-(?:meals|cooked-recipes|user-recipes-v1|recipe-favorites-v1|week-plan-v1|smart-kitchen-v1|shopping-list-v1|inventory-v1|food-)/.test(k))}));
+  const audit=await p.evaluate(()=>({writes:foodStartAudit.writes,keys:Object.keys(localStorage),reads:foodStartAudit.reads.filter(k=>/^malix-(?:meals|cooked-recipes|user-recipes-v1|recipe-favorites-v1|week-plan-v1|smart-kitchen-v1|shopping-list-v1|inventory-v1|cleaning-square-v2|food-)/.test(k))}));
   verifyProbes(audit.writes);assert.deepEqual(audit.keys,[]);assert.deepEqual(audit.reads,[]);verifyProbes(writes);assert.deepEqual(network,[]);assert.deepEqual(errors,[]);
  };
  const receipt=async(label,action)=>{
@@ -297,6 +298,65 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   await expect(p.locator('#savedMonthSnapshotBody .summary-card').filter({hasText:'🍽️ Mat'}).locator('strong')).toHaveText('2');
   await checked();
   pass('shared week and month snapshots, historical preservation, month direction, offline save and confirmed reload');
+  const openClean=async(page,id)=>{await page.locator('#homeButton').click();await page.locator('#home [data-calm-open=homeHub]').click();await page.locator('#homeHub [data-calm-open="'+id+'"]').click();await expect(page.locator('#'+id)).toBeVisible()};
+  await openClean(p,'cleaningStructure');
+  await p.locator('#cleaningStructure summary').filter({hasText:'Mina rum och listor'}).click();
+  await c.setOffline(true);
+  await p.locator('#newRoomName').fill('Syntetiskt rum');
+  let cleanRaw=await receipt('clean room',()=>p.locator('#addRoom').click());
+  assert.ok(JSON.parse(cleanRaw[clean]).rooms['Syntetiskt rum']);
+  await expect(p.locator('#cleaningStructure')).toContainText('Syntetiskt rum');
+  await openClean(p,'cleaningToday');
+  await p.locator('#todayCleaningTask').fill('Syntetisk dagsuppgift');
+  cleanRaw=await receipt('clean daily task',()=>p.locator('#addTodayCleaningTask').click());
+  assert.equal(JSON.parse(cleanRaw[clean]).dailyTasks[today][0].text,'Syntetisk dagsuppgift');
+  await expect(p.locator('#cleaningToday')).toContainText('Syntetisk dagsuppgift');
+  cleanRaw=await receipt('clean daily done',()=>p.locator('[data-daily-clean-check]').first().check());
+  await openClean(p,'cleaningStep');await p.locator('[data-support-room="K%C3%B6k"]').click();
+  cleanRaw=await receipt('clean step',()=>p.locator('[data-step-done]').click());
+  await expect(p.locator('#cleaningStep')).toContainText('Hur är det nu?');
+  const currentClean=JSON.parse(cleanRaw[clean]);
+  assert.equal(currentClean.done[today]['Kök::Torka bord'],true);
+  for(const field of ['done','dailyTasks','reflections','activityLog'])assert.deepEqual(currentClean[field][past],oldClean[field][past]);
+  assert.deepEqual(currentClean.futureField,oldClean.futureField);assert.deepEqual(currentClean.rooms['Kök'],oldClean.rooms['Kök']);
+  await openClean(p,'cleaningStructure');
+  await p.locator('#cleaningStructure summary').filter({hasText:'Min städhistorik'}).click();
+  await expect(p.locator('#cleanHistory')).toContainText('Äldre fri registrering');
+  await expect(p.locator('#cleanHistory')).toContainText('Äldre text');
+  await p.locator('#cleanHistory [data-clean-other-history] summary').first().click();
+  await p.locator('#cleanHistory [data-clean-history-edit="'+past+'"][data-clean-history-kind="legacy"]').click();
+  const cleaningEdit=p.locator('#cleanHistory [data-clean-history-edit-form]');
+  await cleaningEdit.locator('[name=note]').fill('Korrigerad historisk text');
+  cleanRaw=await receipt('clean historical reflection',()=>cleaningEdit.locator('button[type=submit]').click());
+  assert.equal(JSON.parse(cleanRaw[clean]).reflections[past].note,'Korrigerad historisk text');
+  assert.equal(JSON.parse(cleanRaw[clean]).reflections[past].extraUnknown,22);
+  await checked();
+  final=cleanRaw;
+  await c.setOffline(false);await expect.poll(async()=> (await durable(p)).dirty,{timeout:20000}).toBe(false);
+  assert.deepEqual((await row('malix_4b5_state',a.id,a.token)).state,final);
+  await p.reload();await p.waitForFunction(()=>window.malixActiveStorage?.ready());await openClean(p,'cleaningToday');
+  await expect(p.locator('#cleaningToday')).toContainText('Syntetisk dagsuppgift');
+  await expect(p.locator('[data-daily-clean-check]').first()).toBeChecked();
+  pass('cleaning PLUS structure and FREE daily and step, historical categories and unknown fields, offline receipts, synced reload');
+  const cleanPopup=p.waitForEvent('popup');await p.evaluate(()=>window.open(location.href,'_blank'));const cleanTab=await cleanPopup;
+  await cleanTab.waitForFunction(()=>window.malixActiveStorage?.ready());await openClean(cleanTab,'cleaningToday');
+  await Promise.all([p,cleanTab].map(page=>page.waitForLoadState('networkidle')));
+  await c.setOffline(true);
+  await Promise.all([p,cleanTab].map((page,i)=>page.evaluate(({key,date,i})=>{
+    const token=malixActiveStorage.capture(key),next=JSON.parse(token.raw);
+    next.dailyTasks[date].push({id:'simultaneous-'+i,text:'Samtidig städuppgift '+i});
+    window.cleanCommand={token,encoded:JSON.stringify(next),date,key};
+  },{key:clean,date:today,i})));
+  const concurrentClean=await Promise.all([p,cleanTab].map(page=>page.evaluate(async()=>{
+    const command=window.cleanCommand;delete window.cleanCommand;
+    try{await malixActiveStorage.saveCleaning(command.encoded,command.token,'daily',command.date);return 'saved'}catch(e){return e.code}
+  })));
+  assert.equal(concurrentClean.filter(x=>x==='saved').length,1);assert.equal(concurrentClean.filter(x=>x==='stale').length,1);
+  await expect.poll(async()=>JSON.parse((await raw())[clean]).dailyTasks[today].length).toBe(2);
+  await cleanTab.close();await expect(p.locator('#cleaningToday')).toContainText('Samtidig städuppgift');
+  final=await raw();await c.setOffline(false);await expect.poll(async()=> (await durable(p)).dirty,{timeout:20000}).toBe(false);
+  assert.deepEqual((await row('malix_4b5_state',a.id,a.token)).state,final);
+  pass('cleaning two tabs offline reject stale whole record, preserve winning entry and active account after tab closure');
   const identity=await p.evaluate(()=>malixTransactionalCloud.identity());
   assert.equal(identity.owner,a.id);assert.ok(sessionExists(identity));
   const requests=[],sessionAtRequest=[];
@@ -321,6 +381,8 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   }
   assert.ok(await p.evaluate(()=>!malixActiveStorage.ready()&&!malixTransactionalCloud.identity()&&!Object.keys(sessionStorage).some(k=>/^sb-.*-auth-token$/.test(k))));
   await expect(p.locator('#myMonth')).toBeEmpty();
+  await expect(p.locator('#cleaningToday')).not.toContainText('Syntetisk dagsuppgift');
+  await expect(p.locator('#cleaningStructure')).not.toContainText('Syntetiskt rum');
   await expect(p.locator('#waterSummary')).toContainText('Ingen översikt');
   assert.equal(await p.evaluate(period=>{try{malixMonthSnapshotBuilder.buildMonthSnapshot(period);return false}catch{return true}},today.slice(0,7)),true);
   await expect(p.locator('#malixAuthGate')).toBeVisible();await expect(p.locator('main')).toBeHidden();
@@ -334,6 +396,11 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   await openMonth();await expect(count).toHaveText('0');await expect(p.locator('#myMonthSelect option[value="2020-03"]')).toHaveCount(0);
   await expect(p.locator('#monthKeep')).toHaveValue('');
   assert.deepEqual(await p.evaluate(()=>malixReflectionSnapshots.readAll()),{weeks:{},months:{}});
+  await openClean(p,'cleaningToday');await expect(p.locator('#cleaningToday')).not.toContainText('Syntetisk dagsuppgift');
+  await p.locator('#todayCleaningTask').fill('FREE egen uppgift');
+  await p.locator('#addTodayCleaningTask').click();await expect(p.locator('#cleaningToday')).toContainText('FREE egen uppgift');
+  await openClean(p,'cleaningStep');await p.locator('[data-support-room="K%C3%B6k"]').click();await expect(p.locator('[data-step-done]')).toBeVisible();
+  assert.equal(await p.evaluate(async()=>{const store=malixActiveStorage,t=store.capture('malix-cleaning-square-v2');try{await store.saveCleaning(JSON.stringify({...JSON.parse(t.raw),rooms:{'Otillåtet':{tasks:[]}}}),t,'structure');return false}catch{return true}}),true);
   await go(p,'foodToday');await expect(p.locator('#waterSummary')).toHaveText('0 ml idag');
   await p.locator('#waterHost summary').click();await p.locator('#quickWaterButton').click();await expect(p.locator('#waterSummary')).toHaveText('200 ml idag');
   await list(p,'Endast FREE');await expect.poll(async()=> (await durable(p)).dirty,{timeout:20000}).toBe(false);

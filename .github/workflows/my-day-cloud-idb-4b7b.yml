@@ -33,6 +33,9 @@ on:
       - 'styles.css'
       - 'my-month.js'
       - 'water-tracker.js'
+      - 'cleaning-square.js'
+      - 'cleaning-reflection-history-edit.js'
+      - 'cleaning-flex-log.js'
   workflow_dispatch:
 permissions:
   contents: read

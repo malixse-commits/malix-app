@@ -567,6 +567,40 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null,refreshFo
  }
  // Apply each delta to the latest committed amount, including other tabs.
  // A different session or a replacement of the active record cancels the command.
+ // Cleaning has one authoritative record. Compare the exact version and
+ // keep the entire unmodified portion, including unknown historical fields.
+ async function saveCleaning(encoded,expected,scope,date){
+  const key='malix-cleaning-square-v2',t=copy(expected);
+  check(typeof encoded==='string'&&['daily','structure','history'].includes(scope),'invalid-operation');
+  const next=JSON.parse(encoded);check(obj(next),'invalid-shape');
+  const structure=['rooms','schedule','taskSettings','taskAliases'],dated=['done','dailyTasks','reflections','activityLog'];
+  const allowed=[...structure,...dated];
+  for(const k of allowed)if(own(next,k))check(obj(next[k]),'invalid-shape');
+  const plus=scope!=='daily';
+  const verified=plus?await refreshFoodPlan?.():null;
+  if(plus)check(verified?.foodPlan==='plus','food-entitlement','Hemstruktur och historik kräver verifierad PLUS-behörighet.');
+  return run('readwrite',(r,s)=>{
+   authorized(r,s);expectedKey(r,t,key);
+   if(plus)check(s.foodPlan==='plus'&&session()?.foodPlan==='plus'&&sameAccount(verified,r),'food-entitlement');
+   const prior=t.raw===null?{}:JSON.parse(t.raw);check(obj(prior),'invalid-shape');
+   for(const k of new Set([...Object.keys(prior),...Object.keys(next)])){
+    if(JSON.stringify(prior[k])===JSON.stringify(next[k]))continue;
+    check(allowed.includes(k),'invalid-change');
+    if(scope==='structure')check(structure.includes(k),'invalid-change');
+    else if(scope==='history')check(dated.includes(k),'invalid-change');
+    else{
+     check(dated.includes(k)&&dateOK(date),'invalid-change');
+     const now=new Date(),today=now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0')+'-'+String(now.getDate()).padStart(2,'0');
+     check(date===today,'stale');
+     const a=prior[k]||{},b=next[k]||{};
+     for(const d of new Set([...Object.keys(a),...Object.keys(b)]))
+      if(d!==date)check(JSON.stringify(a[d])===JSON.stringify(b[d]),'invalid-change');
+    }
+   }
+   const record={...r,revision:r.revision+1,dirty:true,raw:{...r.raw,[key]:encoded}};
+   return {record,result:token(record),write:true};
+  });
+ }
  function adjustWater(date,delta){
   check(dateOK(date)&&Number.isSafeInteger(delta)&&(delta>0||delta===-200),'invalid-operation');
   const start=token(ensure());
@@ -701,7 +735,7 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null,refreshFo
   for(const d of dependencies)requireCurrent(d);
   return commit({version:t.version,expected:[t,...dependencies.filter(d=>d.key!==k)].map(d=>[d.key,d.raw]),changes:[[k,JSON.stringify(v)]],date,lockPolicy});
  }
- const api=Object.freeze({bootstrap,refresh,resumeVerified,prepareVerified,syncView,settleSync,recordConflict,listConflicts,restoreConflictCopy,recoveryCopies,lifecycleView,beginLifecycle,releaseClean,clearDeleted,invalidate(){projection=null},get,capture,captureMany,current,requireCurrent,read,token:v=>versions.get(v),commit,writeDay,adjustWater,saveMonthDirection,saveReflectionSnapshot,toggleRecipeFavorite,mutateMeal,registerFoodOperation,saveFoodReflection,saveManualKitchen,mutateWeekPlan,mutateUserRecipe,mutateFreeShopping,mutateLegacyInventory,logRecipeMeal,setFoodDayLock,foodOwnDateLocked,normalizeLegacyKitchenNames,setFoodPreferences,foodPlan,foodDateLocked,report,owner:()=>{const s=session();return ownerOK(s)?s.owner:null},sessionIdentity:()=>{const s=session();return ownerOK(s)?s.owner+':'+s.session:null},ready:()=>{try{ensure();return true}catch{return false}},snapshot:()=>copy(ensure().raw),version:()=>token(ensure()),close(){closed=true;projection=null;channel?.close();db?.close();db=null}});
+ const api=Object.freeze({bootstrap,refresh,resumeVerified,prepareVerified,syncView,settleSync,recordConflict,listConflicts,restoreConflictCopy,recoveryCopies,lifecycleView,beginLifecycle,releaseClean,clearDeleted,invalidate(){projection=null},get,capture,captureMany,current,requireCurrent,read,token:v=>versions.get(v),commit,writeDay,adjustWater,saveCleaning,saveMonthDirection,saveReflectionSnapshot,toggleRecipeFavorite,mutateMeal,registerFoodOperation,saveFoodReflection,saveManualKitchen,mutateWeekPlan,mutateUserRecipe,mutateFreeShopping,mutateLegacyInventory,logRecipeMeal,setFoodDayLock,foodOwnDateLocked,normalizeLegacyKitchenNames,setFoodPreferences,foodPlan,foodDateLocked,report,owner:()=>{const s=session();return ownerOK(s)?s.owner:null},sessionIdentity:()=>{const s=session();return ownerOK(s)?s.owner+':'+s.session:null},ready:()=>{try{ensure();return true}catch{return false}},snapshot:()=>copy(ensure().raw),version:()=>token(ensure()),close(){closed=true;projection=null;channel?.close();db?.close();db=null}});
  let readGeneration=0;
  const refreshVisible=()=>{if(closed||!ownerOK(session()))return;const generation=++readGeneration;refresh().then(()=>{if(generation===readGeneration)document.dispatchEvent(new CustomEvent('malix-transactional-updated'))}).catch(()=>{if(generation===readGeneration){projection=null;document.dispatchEvent(new CustomEvent('malix-transactional-updated'))}})};
  if(channel)channel.onmessage=refreshVisible;
