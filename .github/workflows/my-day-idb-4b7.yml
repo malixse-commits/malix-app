@@ -7,6 +7,7 @@ on:
       - 'storage-transaction.js'
       - 'cloud-sync.js'
       - 'tests/browser/cloud-idb-4b7b.cjs'
+      - 'tests/browser/full-food-start-4b7.cjs'
       - 'my-time-mobile.js'
       - 'my-day-summary.js'
       - 'tests/browser/my-day-idb-4b7.cjs'

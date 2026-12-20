@@ -92,7 +92,7 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
  const go=async(p,id)=>{await menu(p);await p.locator('#foodHub [data-calm-open="'+id+'"]').click();await expect(p.locator('#'+id)).toBeVisible()};
  const list=async(p,text)=>{await go(p,'freeShoppingList');await p.locator('#freeShoppingInput').fill(text);await p.locator('#freeShoppingAdd').click();await expect(p.locator('#freeShoppingItems')).toContainText(text)};
  const history=async(p,d)=>{
-  await go(p,'foodToday');await p.locator('#foodToday [data-food-history-open]').click();const field=p.locator('[data-history-date]');
+  await go(p,'foodToday');await p.locator('#foodToday [data-food-history-open]').click();const field=p.locator('input[type=date][data-history-date]');
   await field.fill(d);await field.dispatchEvent('change');await expect(field).toHaveValue(d);
  };
  const checkOld=async p=>{
@@ -357,6 +357,11 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   final=await raw();await c.setOffline(false);await expect.poll(async()=> (await durable(p)).dirty,{timeout:20000}).toBe(false);
   assert.deepEqual((await row('malix_4b5_state',a.id,a.token)).state,final);
   pass('cleaning two tabs offline reject stale whole record, preserve winning entry and active account after tab closure');
+  // Reopen views after the additional cleaning reload so the existing sign-out
+  // assertions still verify real populated DOM rather than unmounted elements.
+  await openMonth();await expect(count).toHaveText('2');
+  await go(p,'foodToday');await expect(p.locator('#waterSummary')).toHaveText('675 ml idag');
+  await openClean(p,'cleaningStructure');await expect(p.locator('#cleaningStructure')).toContainText('Syntetiskt rum');
   const identity=await p.evaluate(()=>malixTransactionalCloud.identity());
   assert.equal(identity.owner,a.id);assert.ok(sessionExists(identity));
   const requests=[],sessionAtRequest=[];
