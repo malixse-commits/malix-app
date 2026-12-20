@@ -1025,10 +1025,11 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   // the retained unsynced data explicitly, not a successful cloud receipt.
   await late.c.setOffline(false);
   await late.p.locator('#homeButton').click();await late.p.locator('#home [data-calm-open=settingsHub]').click();
-  await late.p.locator('#malixCloudPanel summary').click();
+  if(!await late.p.locator('#malixCloudPanel details').first().evaluate(x=>x.open))await late.p.locator('#malixCloudPanel summary').first().click();
   const status=late.p.locator('#malixCloudPanel [data-cloud-status]');
   await late.p.locator('[data-cloud-push]').click();
   await expect(status).toContainText('Synkningen är stoppad.',{timeout:20000});
+  await expect(late.p.locator('#malixCloudPanel [data-cloud-summary-status]')).toHaveText('Pausad');
   assert.deepEqual(await sourceMap(late.p),oldB);
   assert.deepEqual((await row('malix_4b5_state',f.id,aToken)).state,oldA);
   // This device now uses the same isolated profile migration start. The
