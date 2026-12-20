@@ -194,8 +194,18 @@ async function run(){
  await expect(ap.locator('#malixAuthGate')).toBeHidden();
  await save(ap,'auto-save');
  async function serverHas(title){for(let i=0;i<160;i++){const r=await row('malix_4b5_state',aid,at);if(r&&JSON.parse(r.state[TIME]).filter(x=>x.title===title).length===1)return;await sleep(100)}throw Error('automatic sync not observed '+title)}
- await serverHas('auto-save');
- await ac.setOffline(true);await save(ap,'auto-offline');assert.equal((await view(ap)).dirty,true);await ac.setOffline(false);await serverHas('auto-offline');
+ // A server read can observe the row before confirmActive and settleSync
+ // have committed its receipt. Check both sides before starting a new draft.
+ async function settledReceipt(title){
+  await serverHas(title);
+  await expect.poll(async()=>{
+   const r=await durable(ap);
+   return r?.mode==='active'&&r.owner===aid&&r.dirty===false&&r.base?.raw[TIME]===r.raw[TIME]&&
+    JSON.parse(r.raw[TIME]).filter(x=>x.title===title).length===1;
+  }).toBe(true);
+ }
+ await settledReceipt('auto-save');
+ await ac.setOffline(true);await save(ap,'auto-offline');assert.equal((await view(ap)).dirty,true);await ac.setOffline(false);await settledReceipt('auto-offline');
  await ap.reload();await ap.waitForFunction(()=>window.malixTransactionalCloud&&malixActiveStorage.ready());
  assert.ok(JSON.parse((await view(ap)).raw[TIME]).some(x=>x.title==='auto-offline'));
  pass('existing login view, automatic push, offline reconnect and automatic restart');
@@ -205,7 +215,7 @@ async function run(){
  await ap.waitForFunction(first=>{for(let i=0;i<sessionStorage.length;i++){const k=sessionStorage.key(i);if(/^sb-.*-auth-token$/.test(k)){const v=JSON.parse(sessionStorage.getItem(k));if(v.access_token&&v.access_token!==first&&malixActiveStorage.ready())return true}}return false},first,{timeout:150000});
  const renewed=await browserToken(ap);assert.notEqual(renewed,first);assert.equal(jwt(renewed).session_id,firstClaim.session_id);
  assert.equal((await identity(ap)).session,firstClaim.session_id);
- at=await login(ae);await save(ap,'auto-renewed');await serverHas('auto-renewed');
+ at=await login(ae);await save(ap,'auto-renewed');await settledReceipt('auto-renewed');
  pass('actual SDK automatic token renewal without explicit refresh; same session and automatic cloud write');
  await ac.setOffline(true);await save(ap,'offline-until-real-expiry');const expirySeconds=jwt(await browserToken(ap)).exp;
  await ap.waitForFunction(()=>malixTransactionalCloud.identity()===null&&!malixActiveStorage.ready(),null,{timeout:150000});

@@ -192,3 +192,21 @@ Båda passerade på 54e9d87. Orsakerna är fortfarande öppna. Vid återfall
 ska testnamn, version, jobb och sista lyckade steg jämföras. Inga
 väntetider eller förväntningar har lättats. B4B2-01 gäller separat
 samtidighet och skrivgränser i den gamla lagringen.
+
+### Uppföljning av 05f56e5
+
+Alla 18 kontroller i remaining och de 26 grupperna i food-meal-3h1
+passerade. Även food-transaction-3a3 passerade. De två tidigare
+tidsgränserna förblir under observation.
+
+- Jobb 156091969918 fick 11 fel när den isolerade äldre testmiljön
+  inte längre kunde hitta raden med formulärets submit-lyssnare.
+  Villkoret har flyttats runt hela kompatibilitetsblocket. Samtliga
+  104 oförändrade kontroller passerade därefter lokalt.
+- Jobb 156091969435 fick en avvisad inaktuell skrivning i Min tid vid
+  övergång till offline efter automatisk förnyelse. Testet läste
+  serverraden före nästa utkast men kontrollerade inte att kvittot
+  hade hunnit sparas lokalt. Det är en möjlig ordningskonflikt.
+  Kontrollera nu även i IndexedDB att ägare, sparad bas, aktuell tidsdata,
+  exakt en registrering och avslutad synkning stämmer före övergången.
+  Appens versionskontroll och testet av fördröjda kvitton är oförändrade.
