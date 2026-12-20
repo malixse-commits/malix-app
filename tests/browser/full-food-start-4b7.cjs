@@ -2,7 +2,7 @@
 // No production config is served. Both documents are built from the checked-out index.
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
-module.exports=async function fullFoodStart({sessionExists,root,origin,documents,api,anon,sdk,browser,expect,newFixture,grant,revoke,call,durable,row,password,autoLogin,migrateWhenIdle}){
+module.exports=async function fullFoodStart({sessionExists,root,origin,documents,api,anon,sdk,browser,expect,newFixture,grant,revoke,call,durable,row,password,autoLogin,migrateWhenIdle,login}){
  assert.equal(api.origin,'http://127.0.0.1:54321');assert.equal(new URL(origin).hostname,'127.0.0.1');
  const index=fs.readFileSync(path.join(root,'index.html'),'utf8'),tags=[...index.matchAll(/<script src="([^"]+)"><\/script>/g)];
  const cdn='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2',fileOf=url=>new URL(url,origin).pathname.slice(1);
@@ -894,6 +894,81 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   assert.deepEqual((await row('malix_4b5_state',b.id,b.token)).state,second);assert.deepEqual((await row('malix_4b5_state',a.id,a.token)).state,final);
   assert.deepEqual(errors,[]);assert.deepEqual(network,[]);verifyProbes(writes);assert.deepEqual(await p.evaluate(()=>Object.keys(localStorage)),[]);
   pass('same full page logout and FREE login, empty history, independent list, retained PLUS data, no parallel local or legacy cloud writes in the journey');
+  // Whole-app cross-account continuation. Refresh only these synthetic
+  // inspection sessions so the short local test-token lifetime is not a limit.
+  const verifyA=await login(a.email),verifyB=await login(b.email);
+  const oldServer=await row('user_app_state',a.id,verifyA);
+  await c.setOffline(true);
+  await receipt('whole FREE offline shopping',()=>list(p,'FREE offline helhet'));
+  await openCare(p,'careAir');await careInput(p,'careAir').fill('FREE offline omsorg');
+  await receipt('whole FREE offline care',()=>careSave(p,'careAir').click());await expect(careStatus(p,'careAir')).toContainText('Sparat');
+  await go(p,'foodToday');if(!await p.locator('#waterHost').evaluate(el=>el.open))await p.locator('#waterHost summary').click();
+  await receipt('whole FREE offline water',()=>p.locator('#quickWaterButton').click());await expect(p.locator('#waterSummary')).toHaveText('400 ml idag');
+  const freeFinal=await raw();
+  assert.equal((await durable(p)).dirty,true);
+  assert.deepEqual(Object.fromEntries(Object.entries(freeFinal).filter(([k])=>![sk,care,water].includes(k))),Object.fromEntries(Object.entries(second).filter(([k])=>![sk,care,water].includes(k))));
+  assert.deepEqual(JSON.parse(freeFinal[sk]).map(x=>x.text).sort(),['Endast FREE','FREE offline helhet'].sort());
+  assert.deepEqual(JSON.parse(freeFinal[care]).slice(1),JSON.parse(second[care]));
+  assert.equal(JSON.parse(freeFinal[care])[0].text,'FREE offline omsorg');
+  assert.deepEqual(JSON.parse(freeFinal[water]),{[today]:400});
+  assert.deepEqual((await row('malix_4b5_state',b.id,verifyB)).state,second);
+  assert.deepEqual((await row('malix_4b5_state',a.id,verifyA)).state,final);
+  await c.setOffline(false);await expect.poll(async()=> (await durable(p)).dirty,{timeout:20000}).toBe(false);
+  assert.deepEqual((await row('malix_4b5_state',b.id,verifyB)).state,freeFinal);
+  await expect.poll(logout,{timeout:15000}).toBe('signed-out');await expect(p.locator('main')).toBeHidden();
+  await expect(p.locator('#careDid')).toHaveValue('');await expect(sleepHistory(p)).not.toContainText('FREE sömn');
+  assert.equal(await p.evaluate(()=>malixActiveStorage.ready()),false);
+  // Actual normal gate sign-in, now to an already migrated account. No
+  // explicit migrate call is made again on this account.
+  await autoLogin(p,a);await p.waitForFunction(()=>malixActiveStorage.ready());await expect(p.locator('main')).toBeVisible();
+  assert.equal(await p.evaluate(()=>malixActiveStorage.foodPlan()),'plus');
+  assert.deepEqual(await raw(),final);assert.deepEqual((await row('malix_4b5_state',a.id,verifyA)).state,final);
+  assert.deepEqual((await row('malix_4b5_state',b.id,verifyB)).state,freeFinal);
+  assert.equal(final['malix-future-test'],source['malix-future-test']);
+  assert.deepEqual(JSON.parse(final[day])[past].foodReflection,JSON.parse(source[day])[past].foodReflection);
+  assert.deepEqual(JSON.parse(final[clean]).futureField,oldClean.futureField);
+  assert.deepEqual(JSON.parse(final[care]).find(x=>x.text===oldCare.text),oldCare);
+  assert.ok(JSON.parse(final[sleep]).some(x=>JSON.stringify(x)===JSON.stringify(oldSleep.at(-1))));
+  await checkOld(p);await openMonth();await expect(count).toHaveText('2');
+  await go(p,'foodToday');await expect(p.locator('#waterSummary')).toHaveText('675 ml idag');
+  await openSleep(p);await expect(sleepHistory(p)).toContainText('Sömn enhet A');await expect(sleepHistory(p)).not.toContainText('FREE sömn');
+  await openCare(p,'careReflection');await expect(p.locator('#careHistory')).not.toContainText('FREE offline omsorg');
+  pass('WHOLE-4B-01 verified FREE offline multi-module writes, exact isolated cloud states through sync, logout and normal return to existing PLUS account without migration, retained history and unknown fields');
+  // Exercise representative navigation at mobile viewport, not a physical
+  // device or a substitute for an actual mobile browser/OS acceptance test.
+  await p.setViewportSize({width:390,height:844});await openSleep(p);await expect(sleepHistory(p)).toContainText('Sömn enhet A');
+  await openMonth();await expect(count).toHaveText('2');await go(p,'foodToday');await expect(p.locator('#waterSummary')).toHaveText('675 ml idag');
+  await p.locator('#homeButton').click();await p.locator('#home [data-calm-open=settingsHub]').click();await expect(p.locator('#settingsHub')).toBeVisible();
+  // Observe, rather than mark the production account UI as approved. The
+  // integration coordinator does not mount the ordinary account panel.
+  console.log('4B WHOLE START LIMIT '+JSON.stringify(await p.evaluate(()=>({accountPanel:!!document.querySelector('#malixCloudPanel'),logoutControl:!!document.querySelector('[data-cloud-logout]'),viewport:innerWidth,scrollWidth:document.documentElement.scrollWidth}))));
+  await p.setViewportSize({width:1280,height:720});
+  pass('WHOLE-4B-02 representative entire-index navigation and history with 390px viewport, account UI limitations logged separately');
+  // Normal unmodified old application, separate context, same synthetic
+  // account and local backend. Do not copy local keys or invoke a hidden
+  // write API: use the existing shopping form and normal synchronization.
+  const legacyWhole=await boot(false);
+  try{
+   documents.set('/index.html',target);
+   assert.equal(await legacyWhole.p.evaluate(()=>!!window.malixActiveStorage),false);
+   await legacyWhole.p.locator('[data-gate-email]').fill(a.email);await legacyWhole.p.locator('[data-gate-password]').fill(password);await legacyWhole.p.locator('[data-gate-signin]').click();
+   await expect(legacyWhole.p.locator('#malixAuthGate')).toBeHidden({timeout:30000});await legacyWhole.p.waitForFunction(()=>window.malixAccountDataReady?.(true),null,{timeout:20000});
+   const blocked=legacyWhole.p.waitForResponse(r=>new URL(r.url()).origin===api.origin&&new URL(r.url()).pathname==='/rest/v1/user_app_state'&&['POST','PATCH','PUT'].includes(r.request().method()),{timeout:20000});
+   await list(legacyWhole.p,'Äldre lokal registrering efter övergång');
+   const rejection=await blocked;assert.equal(rejection.ok(),false);assert.equal(rejection.status(),403);
+   assert.ok(await legacyWhole.p.evaluate(key=>JSON.parse(localStorage.getItem(key)||'[]').some(x=>x.text==='Äldre lokal registrering efter övergång'),sk));
+   assert.deepEqual(await row('user_app_state',a.id,verifyA),oldServer);
+   assert.deepEqual((await row('malix_4b5_state',a.id,verifyA)).state,final);assert.deepEqual(await raw(),final);
+   console.log('4B WHOLE LEGACY UI LIMIT old page accepted local data, local test fence rejected server update; production legacy-client handoff still required');
+  }finally{documents.set('/index.html',target);await legacyWhole.c.close()}
+  await checked();
+  // Check all observed app-key reads, not just the previously selected keys,
+  // across every instrumented IDB context in this journey.
+  const applicationReads=[...reads].filter(k=>/^malix(?:-|[A-Z])/.test(k)||k==='en-sak-i-taget-mat-reflections').sort();
+  assert.deepEqual(applicationReads,[]);assert.deepEqual(await raw(),final);
+  assert.deepEqual((await row('malix_4b5_state',b.id,verifyB)).state,freeFinal);
+  pass('WHOLE-4B-03 ordinary old page normal write rejected by local server fence, both cloud states and active IDB unchanged, no observed legacy app-key reads or writes on all IDB pages');
+
  }finally{await c.close()}
  if(sourceError)throw sourceError;
 };
