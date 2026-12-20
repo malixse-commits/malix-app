@@ -640,6 +640,32 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null,refreshFo
    return {record,result:token(record),write:true};
   });
  }
+ // Presence uses two existing keys: selections (last 100) and optional
+ // reflections. Additions commute within a verified session; deleting from
+ // an index-based legacy history requires its exact rendered version.
+ function mutatePresence(command,expected){
+  const op=copy(command),t=copy(expected),key=op.action==='done'?'malix-presence-done-v1':'malix-presence-reflections-v1';
+  const names=['Känn steget','Känn kroppen','Tre andetag','Vad hör du?','Ute en minut','Här är jag'];
+  check(['done','add','delete'].includes(op.action)&&t?.key===key,'invalid-operation');
+  if(op.action!=='delete')check(names.includes(op.exercise),'invalid-operation');
+  if(op.action==='add')check(['','Lugnare','Annorlunda','Ungefär samma','Mer orolig','Vet inte'].includes(op.feel)&&typeof op.notice==='string'&&typeof op.feeling==='string','invalid-operation');
+  if(op.action==='delete')check(Number.isInteger(op.index)&&op.index>=0,'invalid-operation');
+  return run('readwrite',(r,s)=>{
+   authorized(r,s);
+   if(op.action==='delete')expectedKey(r,t,key);
+   else check(t.owner===r.owner&&t.version?.owner===r.owner&&t.version?.session===r.session&&t.version?.epoch===r.epoch,'stale');
+   const raw=value(r.raw,key),list=raw===null?[]:JSON.parse(raw);
+   check(Array.isArray(list)&&list.every(obj),'invalid-shape');
+   const now=new Date(),date=now.toISOString();
+   if(op.action==='done'){
+    const localDate=now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0')+'-'+String(now.getDate()).padStart(2,'0');
+    list.unshift({date,localDate,exercise:op.exercise});list.splice(100);
+   }else if(op.action==='add')list.unshift({id:'presence-'+crypto.randomUUID(),date,exercise:op.exercise,feel:op.feel,notice:op.notice,feeling:op.feeling});
+   else{check(op.index<list.length,'stale');list.splice(op.index,1)}
+   const record={...r,revision:r.revision+1,dirty:true,raw:{...r.raw,[key]:JSON.stringify(list)}};
+   return {record,result:token(record),write:true};
+  });
+ }
  function adjustWater(date,delta){
   check(dateOK(date)&&Number.isSafeInteger(delta)&&(delta>0||delta===-200),'invalid-operation');
   const start=token(ensure());
@@ -774,7 +800,7 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null,refreshFo
   for(const d of dependencies)requireCurrent(d);
   return commit({version:t.version,expected:[t,...dependencies.filter(d=>d.key!==k)].map(d=>[d.key,d.raw]),changes:[[k,JSON.stringify(v)]],date,lockPolicy});
  }
- const api=Object.freeze({bootstrap,refresh,resumeVerified,prepareVerified,syncView,settleSync,recordConflict,listConflicts,restoreConflictCopy,recoveryCopies,lifecycleView,beginLifecycle,releaseClean,clearDeleted,invalidate(){projection=null},get,capture,captureMany,current,requireCurrent,read,token:v=>versions.get(v),commit,writeDay,adjustWater,mutateCompass,saveCleaning,saveMonthDirection,saveReflectionSnapshot,toggleRecipeFavorite,mutateMeal,registerFoodOperation,saveFoodReflection,saveManualKitchen,mutateWeekPlan,mutateUserRecipe,mutateFreeShopping,mutateLegacyInventory,logRecipeMeal,setFoodDayLock,foodOwnDateLocked,normalizeLegacyKitchenNames,setFoodPreferences,foodPlan,foodDateLocked,report,owner:()=>{const s=session();return ownerOK(s)?s.owner:null},sessionIdentity:()=>{const s=session();return ownerOK(s)?s.owner+':'+s.session:null},ready:()=>{try{ensure();return true}catch{return false}},snapshot:()=>copy(ensure().raw),version:()=>token(ensure()),close(){closed=true;projection=null;channel?.close();db?.close();db=null}});
+ const api=Object.freeze({bootstrap,refresh,resumeVerified,prepareVerified,syncView,settleSync,recordConflict,listConflicts,restoreConflictCopy,recoveryCopies,lifecycleView,beginLifecycle,releaseClean,clearDeleted,invalidate(){projection=null},get,capture,captureMany,current,requireCurrent,read,token:v=>versions.get(v),commit,writeDay,adjustWater,mutateCompass,mutatePresence,saveCleaning,saveMonthDirection,saveReflectionSnapshot,toggleRecipeFavorite,mutateMeal,registerFoodOperation,saveFoodReflection,saveManualKitchen,mutateWeekPlan,mutateUserRecipe,mutateFreeShopping,mutateLegacyInventory,logRecipeMeal,setFoodDayLock,foodOwnDateLocked,normalizeLegacyKitchenNames,setFoodPreferences,foodPlan,foodDateLocked,report,owner:()=>{const s=session();return ownerOK(s)?s.owner:null},sessionIdentity:()=>{const s=session();return ownerOK(s)?s.owner+':'+s.session:null},ready:()=>{try{ensure();return true}catch{return false}},snapshot:()=>copy(ensure().raw),version:()=>token(ensure()),close(){closed=true;projection=null;channel?.close();db?.close();db=null}});
  let readGeneration=0;
  const refreshVisible=()=>{if(closed||!ownerOK(session()))return;const generation=++readGeneration;refresh().then(()=>{if(generation===readGeneration)document.dispatchEvent(new CustomEvent('malix-transactional-updated'))}).catch(()=>{if(generation===readGeneration){projection=null;document.dispatchEvent(new CustomEvent('malix-transactional-updated'))}})};
  if(channel)channel.onmessage=refreshVisible;

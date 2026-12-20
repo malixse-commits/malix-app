@@ -33,6 +33,8 @@ on:
       - 'styles.css'
       - 'my-month.js'
       - 'water-tracker.js'
+      - 'presence-care.js'
+      - 'presence-done.js'
       - 'inner-compass.js'
       - 'cleaning-square.js'
       - 'cleaning-reflection-history-edit.js'

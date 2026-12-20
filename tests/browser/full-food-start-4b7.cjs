@@ -16,13 +16,16 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
  let target=index;
  for(const tag of tags)if(tag[1]===cdn||['cloud-config.js','cloud-sync.js'].includes(fileOf(tag[1])))target=target.replace(tag[0],'');
  target=target.replace(tags[0][0],()=>'<script src="/storage-transaction.js"></script><script src="'+cdn+'"></script><script>window.MALIX_TRANSACTIONAL_TEST='+JSON.stringify(config)+'</script><script src="/cloud-sync.js"></script>'+tags[0][0]);
- const mk='malix-meals',ck='malix-cooked-recipes',rk='malix-user-recipes-v1',fk='malix-recipe-favorites-v1',wk='malix-week-plan-v1',kk='malix-smart-kitchen-v1',sk='malix-shopping-list-v1',day='malix-my-day-v1',water='malix-water-v1',clean='malix-cleaning-square-v2',compass='malix-inner-compass-v1',compassDaily='malix-daily-compass-v2';
+ const mk='malix-meals',ck='malix-cooked-recipes',rk='malix-user-recipes-v1',fk='malix-recipe-favorites-v1',wk='malix-week-plan-v1',kk='malix-smart-kitchen-v1',sk='malix-shopping-list-v1',day='malix-my-day-v1',water='malix-water-v1',clean='malix-cleaning-square-v2',compass='malix-inner-compass-v1',compassDaily='malix-daily-compass-v2',presence='malix-presence-reflections-v1',presenceDone='malix-presence-done-v1';
  const today=new Date().toISOString().slice(0,10),past='2020-03-05',old={meal:'Lunch',food:'Äldre testmåltid',date:past+'T12:00:00Z',unknown:29};
  const oldClean={rooms:{'Kök':{tasks:['Torka bord','Diska'],priority:['Torka bord'],unknown:9}},schedule:{[new Date().getUTCDay()]:'Kök'},done:{[past]:{'Kök::Torka bord':true,'osäker post':true}},dailyTasks:{[past]:[{id:'old-daily',text:'Äldre uppgift',extra:12}]},reflections:{[past]:{managed:'Äldre text',note:'Bevara',extraUnknown:22}},activityLog:{[past]:[{room:'Kök',text:'Äldre fri registrering',createdAt:1,extra:3}]},futureField:{v:17}};
  const oldCompass={circle:'red',why:'Äldre kompassreflektion',notice:'Äldre upplevelse',unknown:29,systemReflection:{noticed:'Äldre fördjupning',extra:12}};
  const oldCompassToday={circle:'green',why:'Syntetisk tidigare avstämning',unknown:17,systemReflection:{extra:31}};
  const oldDailyCompass={noticedToday:'Äldre daglig kompass',takeWithMe:'Äldre text',unknown:42};
- const source={[compass]:JSON.stringify({[past]:oldCompass,[today]:oldCompassToday}),[compassDaily]:JSON.stringify({[past]:oldDailyCompass,[today]:{unknown:77}}),[clean]:JSON.stringify(oldClean),[mk]:JSON.stringify([old]),[day]:JSON.stringify({[past]:{good:'Tidigare dag',foodReflection:{liked:'Äldre matstund',extra:42}}}),
+ const oldPresence={date:past+'T12:00:00Z',exercise:'Känn kroppen',feel:'Annorlunda',notice:'Äldre närvarotext',feeling:'Äldre känsla',unknown:37};
+ const removePresence={id:'presence-old-remove',date:past+'T13:00:00Z',exercise:'Tre andetag',notice:'Äldre separat post',extra:12};
+ const oldPresenceDone={date:past+'T11:00:00Z',localDate:past,exercise:'Vad hör du?',extra:63};
+ const source={[presence]:JSON.stringify([removePresence,oldPresence]),[presenceDone]:JSON.stringify([oldPresenceDone]),[compass]:JSON.stringify({[past]:oldCompass,[today]:oldCompassToday}),[compassDaily]:JSON.stringify({[past]:oldDailyCompass,[today]:{unknown:77}}),[clean]:JSON.stringify(oldClean),[mk]:JSON.stringify([old]),[day]:JSON.stringify({[past]:{good:'Tidigare dag',foodReflection:{liked:'Äldre matstund',extra:42}}}),
   [kk]:JSON.stringify({stock:[],shopping:[],extra:7}),[wk]:'[]',[sk]:'[]',[ck]:'[]',[fk]:'[]',[rk]:'[]',
   'malix-reflection-snapshots-v1':JSON.stringify({weeks:{},months:{'2020-03':{period:'2020-03',summary:{mealsCount:7}}}}),
   [water]:JSON.stringify({[today]:350,[past]:175}),'malix-my-time-v1':'[]','malix-future-test':' {"v":23} '};
@@ -140,7 +143,7 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   }
  };
  const checked=async()=>{
-  const audit=await p.evaluate(()=>({writes:foodStartAudit.writes,keys:Object.keys(localStorage),reads:foodStartAudit.reads.filter(k=>/^malix-(?:meals|cooked-recipes|user-recipes-v1|recipe-favorites-v1|week-plan-v1|smart-kitchen-v1|shopping-list-v1|inventory-v1|cleaning-square-v2|inner-compass-v1|daily-compass-v2|food-)/.test(k))}));
+  const audit=await p.evaluate(()=>({writes:foodStartAudit.writes,keys:Object.keys(localStorage),reads:foodStartAudit.reads.filter(k=>/^malix-(?:meals|cooked-recipes|user-recipes-v1|recipe-favorites-v1|week-plan-v1|smart-kitchen-v1|shopping-list-v1|inventory-v1|cleaning-square-v2|inner-compass-v1|daily-compass-v2|presence-reflections-v1|presence-done-v1|food-)/.test(k))}));
   verifyProbes(audit.writes);assert.deepEqual(audit.keys,[]);assert.deepEqual(audit.reads,[]);verifyProbes(writes);assert.deepEqual(network,[]);assert.deepEqual(errors,[]);
  };
  const receipt=async(label,action)=>{
@@ -538,6 +541,119 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   }finally{await compassDevice.c.close()}
   await openCompass(p);await p.locator('#compassWhy').fill('Osparad privat kompasstext');
   pass('COMPASS-IDB-03 independent same-account sessions preserve competing compass edit versions and conflict after reload');
+  const openPresence=async page=>{
+   await page.locator('#homeButton').click();await page.locator('#home [data-calm-open=careHub]').click();
+   await page.locator('#careHub [data-care=careRecoverHub]').click();
+   await page.locator('#careRecoverHub [data-care=carePresence]').click();await expect(page.locator('#carePresence')).toBeVisible();
+  };
+  const names=['Känn steget','Känn kroppen','Tre andetag','Vad hör du?','Ute en minut','Här är jag'];
+  const choice=(page,index)=>page.locator('#carePresence [data-presence="'+index+'"]');
+  const historyBox=page=>page.locator('#presenceHistory');
+  const priorPresence=await raw();
+  await openPresence(p);await expect(historyBox(p)).toContainText('Äldre närvarotext');
+  assert.deepEqual(await raw(),priorPresence);
+  await c.setOffline(true);
+  const beforeFailedDone=await durable(p);
+  await abortCleaning(p);await choice(p,0).click();
+  await expect(p.locator('#presenceStatus')).toContainText('Övningen kunde inte registreras');
+  await expect(p.locator('#savePresence')).toBeEnabled();
+  assert.equal(await p.evaluate(()=>window.cleanAborted),1);assert.deepEqual(await durable(p),beforeFailedDone);
+  for(let i=0;i<names.length;i++){
+   const selected=await receipt('presence selection '+i,()=>choice(p,i).click());
+   await expect(p.locator('#presenceExercise h3').first()).toHaveText(names[i]);
+   await expect(p.locator('#savePresence')).toBeEnabled();
+   const done=JSON.parse(selected[presenceDone]);
+   assert.equal(done[0].exercise,names[i]);assert.equal(done.length,i+2);
+   assert.deepEqual(done.at(-1),oldPresenceDone);assert.equal(selected[presence],priorPresence[presence]);
+  }
+  await p.locator('#presenceNotice').fill('Syntetisk närvaro');await p.locator('#presenceFeeling').fill('Syntetisk känsla');
+  await p.locator('#presenceExercise [data-feel="Ungefär samma"]').click();
+  await failedCleaning(()=>p.locator('#savePresence').click(),p.locator('#presenceStatus'),p.locator('#presenceNotice'),'Syntetisk närvaro');
+  await expect(p.locator('#presenceFeeling')).toHaveValue('Syntetisk känsla');
+  let presenceRaw=await receipt('presence retry',()=>p.locator('#savePresence').click());
+  await expect(p.locator('#presenceStatus')).toContainText('Reflektionen är sparad');
+  await expect(p.locator('#savePresence')).toBeDisabled();
+  const addedPresence=JSON.parse(presenceRaw[presence])[0];
+  assert.equal(addedPresence.exercise,'Här är jag');assert.equal(addedPresence.feel,'Ungefär samma');assert.equal(addedPresence.feeling,'Syntetisk känsla');
+  assert.deepEqual(JSON.parse(presenceRaw[presence]).slice(1),[removePresence,oldPresence]);
+  assert.equal(JSON.parse(presenceRaw[presenceDone]).length,7);
+  // A completely optional reflection may be saved without any answer.
+  await receipt('presence optional selection',()=>choice(p,0).click());await expect(p.locator('#savePresence')).toBeEnabled();
+  presenceRaw=await receipt('presence blank reflection',()=>p.locator('#savePresence').click());
+  assert.deepEqual(Object.fromEntries(['feel','notice','feeling'].map(k=>[k,JSON.parse(presenceRaw[presence])[0][k]])),{feel:'',notice:'',feeling:''});
+  await expect(p.locator('#savePresence')).toBeDisabled();
+  await p.locator('#presenceHistoryMonth').selectOption('2020-03');
+  const deleteOld=p.locator('#presenceHistory > div').filter({hasText:'Äldre separat post'}).locator('[data-presence-delete-index]');
+  const beforeDelete=await durable(p),beforeDeleteReceipts=await p.evaluate(()=>foodStartAudit.receipts.length);
+  await abortCleaning(p);await deleteOld.click();
+  await expect(p.locator('[data-presence-history-status]')).toContainText('kunde inte sparas');
+  assert.equal(await p.evaluate(()=>window.cleanAborted),1);assert.deepEqual(await durable(p),beforeDelete);assert.equal(await p.evaluate(()=>foodStartAudit.receipts.length),beforeDeleteReceipts);
+  presenceRaw=await receipt('presence historical deletion retry',()=>deleteOld.click());
+  assert.deepEqual(JSON.parse(presenceRaw[presence]).filter(x=>x.date.startsWith(past)),[oldPresence]);
+  assert.equal(presenceRaw[presenceDone],beforeDelete.raw[presenceDone]);
+  assert.equal(await p.evaluate(date=>malixWeekSnapshotBuilder.buildWeekSnapshot(date).days.find(x=>x.date===date).presenceCount,today),6);
+  await checked();
+  final=presenceRaw;await c.setOffline(false);await expect.poll(async()=> (await durable(p)).dirty,{timeout:20000}).toBe(false);
+  assert.deepEqual((await row('malix_4b5_state',a.id,a.token)).state,final);
+  await p.reload();await p.waitForFunction(()=>window.malixActiveStorage?.ready());await openPresence(p);
+  await expect(historyBox(p)).toContainText('Syntetisk närvaro');
+  await p.locator('#presenceHistoryMonth').selectOption('2020-03');await expect(historyBox(p)).toContainText('Äldre närvarotext');await expect(historyBox(p)).not.toContainText('Äldre separat post');
+  await openMonth();await p.locator('#myMonthSelect').selectOption('2020-03');
+  await expect(p.locator('#myMonth .summary-card').filter({hasText:'🌿 Omsorg'}).first().locator('strong')).toHaveText('1');
+  pass('PRESENCE-IDB-01 all six actual exercises and distinct selection/reflection writes, optional blank, real aborted add/delete, retained text, exact historical fields, offline sync and reload');
+  // Simultaneous appends commute in the same verified session.
+  await openPresence(p);
+  const presenceEvent=p.waitForEvent('popup');await p.evaluate(()=>window.open(location.href,'_blank'));const presenceTab=await presenceEvent;
+  await presenceTab.waitForFunction(()=>window.malixActiveStorage?.ready());await openPresence(presenceTab);
+  await Promise.all([p,presenceTab].map(page=>page.waitForLoadState('networkidle')));
+  await c.setOffline(true);
+  let tabBefore=await durable(p);
+  await Promise.all([p,presenceTab].map((page,i)=>choice(page,i+1).click()));
+  await Promise.all([p,presenceTab].map(page=>expect(page.locator('#savePresence')).toBeEnabled()));
+  await expect.poll(async()=> (await durable(p)).revision).toBe(tabBefore.revision+2);
+  assert.equal(JSON.parse((await raw())[presenceDone]).length,JSON.parse(tabBefore.raw[presenceDone]).length+2);
+  await Promise.all([p,presenceTab].map((page,i)=>page.locator('#presenceNotice').fill('Samtidig närvaro '+i)));
+  tabBefore=await durable(p);
+  await Promise.all([p,presenceTab].map(page=>page.locator('#savePresence').click()));
+  await Promise.all([p,presenceTab].map(page=>expect(page.locator('#presenceStatus')).toContainText('Reflektionen är sparad')));
+  await expect.poll(async()=> (await durable(p)).revision).toBe(tabBefore.revision+2);
+  final=await raw();const both=JSON.parse(final[presence]);assert.ok(both.some(x=>x.notice==='Samtidig närvaro 0')&&both.some(x=>x.notice==='Samtidig närvaro 1'));
+  assert.equal(both.length,JSON.parse(tabBefore.raw[presence]).length+2);
+  await presenceTab.close();
+  await c.setOffline(false);await expect.poll(async()=> (await durable(p)).dirty,{timeout:20000}).toBe(false);
+  assert.deepEqual((await row('malix_4b5_state',a.id,a.token)).state,final);
+  pass('PRESENCE-IDB-02 concurrent actual selections and reflection appends from two tabs, exact two receipts each, no lost entries');
+  // Both independent contexts change the selection and reflection keys.
+  const presenceDevice=await boot(true);
+  try{
+   const dp=presenceDevice.p,dc=presenceDevice.c;await autoLogin(dp,a);await dp.waitForFunction(()=>window.malixActiveStorage?.ready());
+   const base=await raw();assert.deepEqual((await durable(dp)).raw,base);
+   assert.notEqual(await p.evaluate(()=>malixTransactionalCloud.identity().session),await dp.evaluate(()=>malixTransactionalCloud.identity().session));
+   await Promise.all([p,dp].map(page=>openPresence(page)));
+   await Promise.all([c,dc].map(ctx=>ctx.setOffline(true)));
+   for(const [page,i,label] of [[p,3,'Närvaro enhet A'],[dp,4,'Närvaro enhet B']]){
+    await choice(page,i).click();await expect(page.locator('#savePresence')).toBeEnabled();
+    await page.locator('#presenceNotice').fill(label);await page.locator('#savePresence').click();
+    await expect(page.locator('#presenceStatus')).toContainText('Reflektionen är sparad');
+   }
+   const first=await raw(),second=(await durable(dp)).raw;
+   assert.notEqual(first[presence],second[presence]);assert.notEqual(first[presenceDone],second[presenceDone]);
+   await c.setOffline(false);await expect.poll(async()=> (await durable(p)).dirty,{timeout:20000}).toBe(false);
+   await dc.setOffline(false);
+   const archive=()=>call(dp,'conflicts'),matches=x=>[presence,presenceDone].every(k=>x.local[k]===second[k]&&x.remote[k]===first[k]&&x.base[k]===base[k]);
+   await expect.poll(async()=> (await archive()).some(matches),{timeout:20000}).toBe(true);
+   assert.deepEqual((await durable(dp)).raw,second);
+   await dp.reload();await dp.waitForFunction(()=>window.malixActiveStorage?.ready());assert.ok((await archive()).some(matches));
+   assert.deepEqual((await durable(dp)).raw,second);assert.deepEqual((await row('malix_4b5_state',a.id,a.token)).state,first);
+   final=first;
+   await openPresence(dp);await call(dp,'suspend');await expect(historyBox(dp)).not.toContainText('Närvaro enhet B');await expect(dp.locator('#presenceNotice')).toHaveCount(0);
+  }finally{await presenceDevice.c.close()}
+  pass('PRESENCE-IDB-03 independent browser sessions preserve both exact divergent presence keys and durable conflict after reload and suspension');
+  // Complete a new selection, then leave uncommitted text to test logout.
+  await openPresence(p);await choice(p,5).click();await expect(p.locator('#savePresence')).toBeEnabled();
+  await p.locator('#presenceNotice').fill('Osparad privat närvarotext');
+  await expect.poll(async()=> (await durable(p)).dirty,{timeout:20000}).toBe(false);final=await raw();
+  await openCompass(p);await p.locator('#compassWhy').fill('Osparad privat kompasstext');
   // Reopen views after the additional cleaning reload so the existing sign-out
   // assertions still verify real populated DOM rather than unmounted elements.
   await openMonth();await expect(count).toHaveText('2');
@@ -569,6 +685,8 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   await expect(p.locator('#myMonth')).toBeEmpty();
   await expect(p.locator('#compassWhy')).toHaveValue('');
   await expect(p.locator('#compassTodayList')).toBeEmpty();
+  await expect(p.locator('#presenceNotice')).toHaveCount(0);
+  await expect(historyBox(p)).not.toContainText('Närvaro enhet A');
   await expect(p.locator('#cleaningToday')).not.toContainText('Syntetisk dagsuppgift');
   await expect(p.locator('#cleaningStructure')).not.toContainText('Syntetiskt rum');
   await expect(p.locator('#waterSummary')).toContainText('Ingen översikt');
@@ -594,6 +712,12 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   await p.locator('#compassWhy').fill('FREE kompass');await p.locator('#compassCircle').selectOption('red');await p.locator('#saveCompass').click();
   await expect(compassList(p)).toContainText('FREE kompass');
   pass('COMPASS-IDB-04 logout clears previous saved and unsaved compass text, distinct FREE account can register');
+  await openPresence(p);await expect(historyBox(p)).not.toContainText('Närvaro enhet A');
+  await choice(p,2).click();await expect(p.locator('#savePresence')).toBeEnabled();
+  await p.locator('#presenceNotice').fill('FREE närvaro');await p.locator('#savePresence').click();
+  await expect(p.locator('#presenceStatus')).toContainText('Reflektionen är sparad');
+  await expect(historyBox(p)).toContainText('FREE närvaro');
+  pass('PRESENCE-IDB-04 logout clears previous presence and drafts; distinct FREE account uses selection and reflection');
   await go(p,'foodToday');await expect(p.locator('#waterSummary')).toHaveText('0 ml idag');
   await p.locator('#waterHost summary').click();await p.locator('#quickWaterButton').click();await expect(p.locator('#waterSummary')).toHaveText('200 ml idag');
   await list(p,'Endast FREE');await expect.poll(async()=> (await durable(p)).dirty,{timeout:20000}).toBe(false);
