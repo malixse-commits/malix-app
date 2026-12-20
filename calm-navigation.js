@@ -132,6 +132,14 @@
  for(const event of ['malix-account-data-ready','malix-cloud-updated','malix-recipe-favorites-changed','malix-user-recipes-updated','malix-smart-kitchen-updated','malix-food-preferences-changed','malix-entitlement-changed']){
    document.addEventListener(event,closeBook);
  }
+ if(transactional){
+  let bookSource;
+  document.addEventListener('malix-transactional-updated',()=>{
+   const source=transactional.ready()?JSON.stringify([transactional.sessionIdentity(),transactional.foodPlan(),
+     ...['malix-meals','malix-cooked-recipes','malix-recipe-favorites-v1','malix-user-recipes-v1','malix-food-preferences-v1','malix-smart-kitchen-v1'].map(k=>transactional.get(k))]):null;
+   if(source!==bookSource){closeBook();bookSource=source}
+  });
+ }
  window.addEventListener('storage',closeBook);
  const foodPlanRecipeHub=ensureView('foodPlanRecipeHub');
  foodPlanRecipeHub.innerHTML=`<button type="button" class="back" data-nav-back="foodHub">← Mat & mitt kök</button><p class="eyebrow">En sak i taget</p><h2>📅 Planera & recept</h2><p class="subtitle">Välj om du vill planera framåt eller leta efter något att laga.</p><section class="panel"><div class="stack-buttons"><button type="button" data-calm-open="weekPlan">📅 Min veckomat</button><button type="button" data-calm-open="recipeBank">📖 Receptbank</button></div></section>`;

@@ -94,7 +94,9 @@
       if(valid()&&b.isConnected&&b.closest('.active-view'))window.openRecipe?.(b.dataset.finderOpen);
     };
   }
-  const canReadStock=()=>window.malixAccountDataReady?.(true)===true&&window.malixEntitlement?.status==='plus'&&window.malixEntitlement.isPlus===true;
+  const transactional=window.malixActiveStorage;
+  const ownerKey=()=>transactional?(transactional.ready()?transactional.sessionIdentity():null):localStorage.getItem('malixLocalOwnerV1');
+  const canReadStock=()=>transactional?transactional.ready()&&transactional.foodPlan()==='plus':window.malixAccountDataReady?.(true)===true&&window.malixEntitlement?.status==='plus'&&window.malixEntitlement.isPlus===true;
   const breakfast=r=>window.malixRecipeMealCategory(r,'frukost')||['smoothie-banan','overnight-oats','kvarg-bär'].includes(r.id);
   function byEffort(list){
     const active=window.malixRecipeActiveMinutes,total=window.malixRecipeMinutes;
@@ -135,7 +137,7 @@
         list=list.filter(r=>name&&window.malixRecipeNeeds(r).some(x=>window.malixKitchenIdentityName(x.food).includes(name)));
       }else{
         if(!canReadStock())return [];
-        const stock=window.malixFoodStorage.read('malix-smart-kitchen-v1').stock;
+        const stock=(transactional||window.malixFoodStorage).read('malix-smart-kitchen-v1').stock;
         const ready=stock.filter(x=>['leftover','prepared'].includes(x.kind)).map(item=>({item}));
         return [...ready,...stockIdeas(list,stock)];
       }
@@ -145,8 +147,8 @@
   window.malixShowBookPage=(page,key,title,back)=>{
     page.innerHTML='<button class="secondary" type="button" data-choose>← Välj igen</button><h3 tabindex="-1">'+escape(title)+'</h3>';
     page.querySelector('[data-choose]').onclick=back;
-    const owner=localStorage.getItem('malixLocalOwnerV1');
-    const valid=()=>!!owner&&window.malixAccountDataReady?.(true)===true&&owner===localStorage.getItem('malixLocalOwnerV1');
+    const owner=ownerKey();
+    const valid=()=>!!owner&&window.malixAccountDataReady?.(true)===true&&owner===ownerKey();
     const plus=canReadStock();
     const lines={frukost:'Något varmt, svalt eller knaprigt?',dinner:'Kanske något att dela, eller en stund för dig själv.',easy:'Lite aktiv tid eller kort tid totalt. Välj det som passar dig.',home:plus?'Här är idéer från ditt kök. Du kan också söka på en råvara.':'Vilken råvara vill du använda?',favorites:'Recept du har sparat med hjärtat.',new:'Här är några recept att upptäcka.'};
     page.insertAdjacentHTML('beforeend','<p>'+lines[key]+'</p>');
@@ -186,7 +188,7 @@
   legacyRoot?.after(legacyMore);
   if(legacyRoot){legacyRoot.tabIndex=-1;legacyRoot.setAttribute('aria-live','polite')}
   let legacyIdeas=[],legacyOffset=0,legacyOwner=null,legacyPlus=false;
-  const legacyValid=()=>!!legacyOwner&&window.malixAccountDataReady?.(true)===true&&localStorage.getItem('malixLocalOwnerV1')===legacyOwner&&(mode!=='home'||canReadStock()===legacyPlus);
+  const legacyValid=()=>!!legacyOwner&&window.malixAccountDataReady?.(true)===true&&ownerKey()===legacyOwner&&(mode!=='home'||canReadStock()===legacyPlus);
   function clearLegacy(){
     legacyIdeas=[];legacyOffset=0;legacyOwner=null;legacyMore.hidden=true;
     legacyRoot?.replaceChildren();
@@ -202,7 +204,7 @@
   legacyMore.onclick=()=>{legacyOffset=legacyOffset+3>=legacyIdeas.length?0:legacyOffset+3;drawLegacy();legacyRoot?.focus()};
   function showSuggestions(){
     const root=legacyRoot,message=finder.querySelector('#suggestionMessage');if(!root)return;
-    clearLegacy();lastMode=mode;legacyOwner=localStorage.getItem('malixLocalOwnerV1');legacyPlus=canReadStock();
+    clearLegacy();lastMode=mode;legacyOwner=ownerKey();legacyPlus=canReadStock();
     if(!legacyValid()){root.textContent='Vänta tills ditt konto är klart.';return}
     try{
       let list=window.malixInspirationRecipes(),extra=[];
@@ -226,7 +228,7 @@
     }catch(e){clearLegacy();root.textContent='Förslagen kan inte hämtas just nu.'}
   }
   choices.querySelectorAll('[data-inspiration-mode]').forEach(b=>b.onclick=()=>{mode=b.dataset.inspirationMode;choices.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));showSuggestions()});
-  for(const event of ['malix-smart-kitchen-updated','malix-food-preferences-changed','malix-recipe-favorites-changed','malix-user-recipes-updated','malix-cloud-updated','malix-account-data-ready','malix-entitlement-changed'])document.addEventListener(event,()=>{if(lastMode&&finder.classList.contains('active-view')&&legacyValid())showSuggestions();else clearLegacy()});
+  for(const event of ['malix-smart-kitchen-updated','malix-food-preferences-changed','malix-recipe-favorites-changed','malix-user-recipes-updated','malix-cloud-updated','malix-account-data-ready','malix-entitlement-changed','malix-transactional-updated'])document.addEventListener(event,()=>{if(lastMode&&finder.classList.contains('active-view')&&legacyValid())showSuggestions();else clearLegacy()});
   window.addEventListener('storage',clearLegacy);
   function reset(){
     clearLegacy();choices.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed','false'));mode='alla';lastMode=null;state.time=null;state.budget='any';state.tag=null;state.energy='any';

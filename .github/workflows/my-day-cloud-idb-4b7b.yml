@@ -4,6 +4,11 @@ on:
     branches: [my-day-review]
     paths:
       - '.github/workflows/my-day-cloud-idb-4b7b.yml'
+      - 'app.js'
+      - 'finder-v2.js'
+      - 'rescue-plus.js'
+      - 'diary-history.js'
+      - 'food-monthly.js'
       - 'storage-transaction.js'
       - 'food-favorites.js'
       - 'diary.js'

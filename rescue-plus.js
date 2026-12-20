@@ -1,6 +1,8 @@
 (() => {
   const esc=s=>String(s||'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 
+  const transactional=window.malixActiveStorage;
+  const ownerKey=()=>transactional?(transactional.ready()?transactional.sessionIdentity():null):localStorage.getItem('malixLocalOwnerV1');
   function stock(){return typeof window.malixGetKitchenStock==='function'?window.malixGetKitchenStock():[]}
 
   function appendChoice(input,item){
@@ -16,7 +18,7 @@
     const view=document.querySelector(viewSelector),input=document.querySelector(inputSelector);if(!view||!input)return;
     let box=view.querySelector(`[${marker}]`);
     if(!box){box=document.createElement('section');box.className='panel calm';box.setAttribute(marker,'1');view.querySelector('.panel')?.insertAdjacentElement('beforebegin',box)}
-    const owner=localStorage.getItem('malixLocalOwnerV1');const allowed=()=>!!owner&&owner===localStorage.getItem('malixLocalOwnerV1')&&window.malixHasKitchenAccess?.()===true;
+    const owner=ownerKey();const allowed=()=>!!owner&&owner===ownerKey()&&window.malixHasKitchenAccess?.()===true;
     if(!allowed()){box.replaceChildren();box.hidden=true;return}box.hidden=false;const items=stock();
     if(groupByPlace&&items.length){
       const places=['Kyl','Frys','Skafferi'],icons={Kyl:'🧊',Frys:'❄️',Skafferi:'🥫'};
@@ -47,6 +49,6 @@
 
   document.addEventListener('malix-smart-kitchen-updated',enhanceKitchenSearches);
   document.addEventListener('malix-plus-view-ready',enhanceKitchenSearches);
-  for(const name of ['malix-account-data-ready','malix-cloud-updated','malix-entitlement-changed'])document.addEventListener(name,enhanceKitchenSearches);
+  for(const name of ['malix-account-data-ready','malix-cloud-updated','malix-entitlement-changed','malix-transactional-updated'])document.addEventListener(name,enhanceKitchenSearches);
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',enhanceKitchenSearches,{once:true});else enhanceKitchenSearches();
 })();

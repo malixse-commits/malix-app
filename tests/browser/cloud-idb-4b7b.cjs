@@ -19,6 +19,8 @@ async function login(email){return (await json(await req('/auth/v1/token?grant_t
 async function row(table,id,token){const r=await json(await req('/rest/v1/'+table+'?user_id=eq.'+id+'&select=state,updated_at',{token}),'read');return r[0]||null}
 async function seed(id,token,state){return (await json(await req('/rest/v1/user_app_state?select=state,updated_at',{token,method:'POST',body:{user_id:id,state},prefer:'return=representation'}),'seed'))[0]}
 let origin,holdResponse=null,held=null,browser;const allowed=new Set(['cloud-sync.js','storage-transaction.js','my-time-mobile.js','my-day-summary.js','food-favorites.js','diary.js','meal-log-polish.js','food-history.js','smart-kitchen.js','meal-stock-bridge.js','recipe-schema.js','ingredient-catalog.js','user-recipes.js','smart-week-plan.js','nutrition-data-v1.js','recipe-nutrition-v1.js','food-day-lock.js','calm-navigation.js','kitchen-item-cleanup.js','nutrition-plus.js','food-preferences.js','food-bank.js']);
+const continuationScripts=['recipe-schema.js', 'ingredient-catalog.js', 'recipe-bank.js', 'recipe-legacy-adapter.js', 'food-favorites.js', 'app.js', 'user-recipes.js', 'diary.js', 'finder-v2.js', 'calm-navigation.js', 'my-time-mobile.js', 'my-day-summary.js', 'smart-kitchen.js', 'kitchen-item-cleanup.js', 'meal-stock-bridge.js', 'rescue-plus.js', 'food-preferences.js', 'food-bank.js', 'meal-log-polish.js', 'food-day-lock.js', 'food-history.js', 'diary-history.js', 'food-monthly.js'];
+for(const file of continuationScripts)allowed.add(file);
 const server=http.createServer(async(req,res)=>{
  res.setHeader('Cache-Control','no-store');const n=new URL(req.url,'http://127.0.0.1').pathname;
  if(n==='/sdk.js'){res.setHeader('Content-Type','text/javascript');return res.end(sdk)}
@@ -46,6 +48,15 @@ const server=http.createServer(async(req,res)=>{
  const remaining=process.env.MALIX_REMAINING_FOOD_ONLY==='1',planning=process.env.MALIX_PLANNING_ONLY==='1',foodMeals=process.env.MALIX_MEALS_ONLY==='1'||planning||remaining;
  const config={url:api.origin,anonKey:anon,bridge:'/bridge',name:'malix-4b7-integration-auth',manualTest:n!=='/automatic',foodMeals,foodKitchen:foodMeals};
  const html=foodMeals?fs.readFileSync(path.join(root,'index.html'),'utf8'):'';
+ if(remaining&&n==='/continuation'){
+  // Move the detached panel to its own host only in this compatibility fixture.
+  const body=html.slice(html.indexOf('<header'),html.indexOf('</main>')+7).replace(/<main[^>]*>/,'<main>');
+  assert.ok(body.includes('id="dailyReflection"')&&!body.includes('<script'));
+  res.setHeader('Content-Type','text/html');
+  return res.end('<!doctype html><meta charset="utf-8">'+body+'<script>document.body.append(document.querySelector(".daily-panel"))</script>'+
+   '<script src="/sdk.js"></script><script src="/storage-transaction.js"></script><script>window.MALIX_TRANSACTIONAL_TEST='+JSON.stringify(config)+'</script><script src="/cloud-sync.js"></script>'+
+   continuationScripts.map(file=>'<script src="/'+file+'"></script>').join(''));
+ }
  const food=foodMeals?html.slice(html.indexOf('<section id="foodLog"'),html.indexOf('<section id="recipeBank"')):'';
  if(foodMeals)assert.ok(food.includes('id="mealForm"')&&food.includes('id="calendarGrid"'));
  const section=id=>{const i=html.indexOf('<section id="'+id+'"');assert.ok(i>=0);return html.slice(i,html.indexOf('</section>',i)+10)};
@@ -901,6 +912,122 @@ async function runRemainingFood(){
   const beforeRevoke=await snapshot(pp);await pp.locator('#mealForm button[type=submit]').click();await expect(pp.locator('#mealSaved')).toContainText('PLUS-behörigheten har ändrats');assert.deepEqual(await snapshot(pp),beforeRevoke);
   console.log('4B7C5 PASS verified entitlement revocation rejects changed nutrition draft without altering previously saved meal');
  }finally{await pc.close()}
+ await continueFood();
+}
+
+async function continueFood(){
+ const kk='malix-smart-kitchen-v1',ik='malix-inventory-v1',mk='malix-meals',sk='malix-shopping-list-v1',pk='malix-food-preferences-v1';
+ const now=new Date(),date=now.toISOString(),stock={id:'rest-synthetic',item:'Syntetisk soppa',place:'Kyl',amount:'2 portion',kind:'leftover',unknown:37};
+ const old={name:'Provvara',unit:'g',location:'Kylskåp',quantity:50,extra:17};
+ const raw={...original,[ik]:JSON.stringify([old]),[kk]:JSON.stringify({stock:[stock],shopping:[],extra:14}),
+  [mk]:JSON.stringify([{meal:'Lunch',food:'Dagens testmat',date,taste:'😋 Väldigt gott'},{meal:'Middag',food:'Utan datum'},{meal:'Lunch',food:'Tidigare testmat',date:'2020-03-01T12:00:00Z'}]),
+  'malix-cooked-recipes':JSON.stringify([{recipeId:'kyckling-ugn',date}]),[sk]:'[]',[pk]:JSON.stringify({glutenFree:false,lactoseFree:false,extra:9})};
+ const f=await newFixture('continuation',raw);
+ const grant=async()=>json(await req('/rest/v1/user_plus_entitlements',{key:admin,method:'POST',body:{user_id:f.id},prefer:'return=representation'}),'synthetic plus');
+ await grant();
+ const c=await context(),p=await c.newPage(),errors=[];
+ p.on('pageerror',e=>{errors.push(e.message);console.error('food page error',e.message)});
+ p.on('dialog',dlg=>dlg.accept());
+ const snapshot=async page=>(await durable(page)).raw;
+ const sync=async()=>{assert.equal(await call(p,'synchronize'),'synced');assert.deepEqual((await row('malix_4b5_state',f.id,f.token)).state,await snapshot(p))};
+ try{
+  await p.goto(origin+'/continuation');await p.waitForFunction(()=>window.malixTransactionalCloud&&document.querySelector('#myTime'));
+  assert.equal(await call(p,'signIn',f.email,password),'legacy');assert.equal(await migrateWhenIdle(p,f),'active');
+  await p.waitForFunction(()=>malixActiveStorage.ready()&&malixHasKitchenAccess());
+  assert.deepEqual(errors,[]);
+  const menu=async()=>{await p.locator('#homeButton').click();await p.locator('#home [data-calm-open=foodHub]').click()};
+  await menu();await p.locator('#foodHub [data-calm-open=foodToday]').click();
+  for(const id of ['#foodTodayMeals','#homeMealStatus']){
+   await expect(p.locator(id)).toContainText('Dagens testmat');
+   await expect(p.locator(id)).not.toContainText(/Utan datum|Tidigare testmat/);
+  }
+  assert.equal(await p.evaluate(()=>window.malixFoodStorage===undefined&&localStorage.getItem('malix-meals')===null),true);
+  assert.deepEqual(await snapshot(p),raw);
+  console.log('4B7C5 PASS both actual overview panels read IDB only and exclude old and undated meals');
+  await p.locator('#foodToday [data-food-history-open]').click();await expect(p.locator('#calendarDayDetail')).toContainText('Dagens testmat');
+  await p.locator('[data-history-tab=food]').click();
+  const dates=p.locator('[data-history-panel=food] > div').first().locator('button');
+  await expect(dates).toHaveCount(2);await dates.last().click();await expect(p.locator('#calendarDayDetail')).toContainText('Tidigare testmat');
+  await p.evaluate(()=>malixOpenFoodMonth());await expect(p.locator('#foodMonth')).toContainText('Dagens testmat');await expect(p.locator('#foodMonth')).not.toContainText('Utan datum');
+  assert.deepEqual(await snapshot(p),raw);
+  console.log('4B7C5 PASS actual calendar, compatibility history dates and optional month use the same meal records');
+  await menu();await p.locator('#foodHub [data-calm-open=foodHelpHub]').click();await p.locator('#foodHelpHub [data-book=home]').click();
+  await expect(p.locator('#foodHelpHub .book-results')).toContainText(stock.item);
+  await p.locator('#foodHelpHub [data-choose]').click();await p.locator('#foodHelpHub [data-calm-open=finder]').click();
+  await p.locator('[data-inspiration-mode=appreciated]').click();await expect(p.locator('#suggestions')).toContainText('Dagens testmat');
+  assert.equal(await p.evaluate(()=>malixPreviouslyCookedIds().has('kyckling-ugn')),true);
+  await p.locator('#ingredient [data-stock-place=Kyl]').click();await expect(p.locator('#ingredient [data-stock-choice]')).toContainText(stock.item);
+  await p.locator('#leftovers [data-stock-place=Kyl]').click();await expect(p.locator('#leftovers [data-stock-choice]')).toContainText(stock.item);
+  assert.deepEqual(await snapshot(p),raw);
+  console.log('4B7C5 PASS home inspiration, previously cooked, appreciated meals and both PLUS stock choosers');
+  await p.evaluate(()=>show('inventory'));
+  const form=p.locator('#inventoryForm'),status=p.locator('#inventoryStatus'),name=form.locator('[name=name]');
+  const add=async(page,text,n)=>{const f=page.locator('#inventoryForm');await f.locator('[name=name]').fill(text);await f.locator('[name=quantity]').fill(String(n));await f.locator('[name=unit]').selectOption('g');await f.locator('[type=submit]').click()};
+  await p.evaluate(()=>{const put=IDBObjectStore.prototype.put;IDBObjectStore.prototype.put=function(...args){const result=put.apply(this,args);if(this.name==='records'&&args[1]==='active'){IDBObjectStore.prototype.put=put;this.transaction.abort()}return result}});
+  await add(p,old.name,25);await expect(status).toContainText('Uppgifterna kunde inte sparas');await expect(name).toHaveValue(old.name);assert.deepEqual(await snapshot(p),raw);
+  await form.locator('[type=submit]').click();await expect(status).toContainText('Sparat');
+  const changed={...raw,[ik]:JSON.stringify([{...old,quantity:75}])};assert.deepEqual(await snapshot(p),changed);
+  await add(p,'Testvara',3);await expect(p.locator('#inventoryList article')).toHaveCount(2);
+  await p.locator('#inventoryList article').filter({hasText:'Testvara'}).locator('button').click();await expect(status).toContainText('Borttaget');
+  assert.deepEqual(await snapshot(p),changed);await sync();
+  console.log('4B7C5 PASS older inventory abort and retry, quantity merge, add and delete preserve metadata, modern stock and cloud state');
+  await req('/rest/v1/user_plus_entitlements?user_id=eq.'+f.id,{key:admin,method:'DELETE'});await call(p,'refreshKitchenPlan');
+  await expect(p.locator('#inventoryList')).toBeEmpty();await expect(form).toHaveJSProperty('inert',true);
+  assert.equal(await p.evaluate(()=>malixGetKitchenStock().length),0);
+  assert.equal(await p.evaluate(async k=>{try{await malixActiveStorage.mutateLegacyInventory({action:'delete',index:0},malixActiveStorage.capture(k));return 'unexpected'}catch(e){return e.code}},ik),'food-entitlement');
+  await menu();await p.locator('#foodHub [data-calm-open=freeShoppingList]').click();await p.locator('#freeShoppingInput').fill('FREE under uppehåll');await p.locator('#freeShoppingAdd').click();
+  await expect(p.locator('#freeShoppingStatus')).toContainText('Tillagt');
+  const free=await snapshot(p);assert.deepEqual({...free,[sk]:raw[sk]},changed);await sync();
+  await grant();await call(p,'refreshKitchenPlan');await expect(p.locator('#inventoryList')).toContainText('Provvara');assert.deepEqual(await p.evaluate(()=>malixGetKitchenStock()),[stock]);
+  await p.reload();assert.equal(await call(p,'restart'),'active');await expect(p.locator('#inventoryList')).toContainText('Provvara');assert.deepEqual(await snapshot(p),free);
+  assert.deepEqual(await p.evaluate(()=>malixGetKitchenStock()),[stock]);
+  console.log('4B7C5 PASS PLUS revocation blocks inventory edits, FREE continues, both stocks survive reactivation, sync and reload');
+  const log=()=>p.evaluate(()=>{window.malixRecipeLogDateKey='2020-03-01';window.malixRecipeLogMealType='Lunch';return malixAddRecipeToMealLog('Testrecept','synthetic-recipe')});
+  assert.equal(await log(),true);assert.equal(await log(),false);
+  const added=await snapshot(p);assert.deepEqual({...added,[mk]:free[mk]},free);const meals=JSON.parse(added[mk]);assert.equal(meals.length,4);assert.equal(meals[0].date.slice(0,10),'2020-03-01');assert.equal(meals[0].recipeId,'synthetic-recipe');assert.equal(meals[0].source,'receptbank');assert.deepEqual(meals.slice(1),JSON.parse(raw[mk]));
+  await p.evaluate(d=>malixActiveStorage.setFoodDayLock(d,true,malixActiveStorage.capture('malix-food-day-locks-v1'),malixActiveStorage.capture('malix-day-finalized-'+d)),'2020-03-01');
+  const locked=await snapshot(p);await p.evaluate(()=>{window.malixRecipeLogDateKey='2020-03-01';return malixAddRecipeToMealLog('Ska stoppas','other')});assert.deepEqual(await snapshot(p),locked);await sync();
+  console.log('4B7C5 PASS explicit legacy recipe meal preserves original date, deduplicates and respects food lock without stock deductions');
+  const ev=p.waitForEvent('popup');await p.evaluate(()=>{window.open(location.href,'_blank')});const tab=await ev;await tab.waitForFunction(()=>window.malixTransactionalCloud);
+  assert.equal(await call(tab,'restart'),'active');
+  for(const key of [sk,pk,ik,FL]){
+   const token=await p.evaluate(async k=>{await malixActiveStorage.refresh();return malixActiveStorage.capture(k)},key);
+   const write=(page,n)=>page.evaluate(async({key,token,n,sk,pk,ik})=>{
+    const db=malixActiveStorage;
+    try{
+     if(key===sk)await db.mutateFreeShopping({action:'add',items:['Flik '+n],source:'egen'},token);
+     else if(key===pk)await db.setFoodPreferences({glutenFree:n===1,lactoseFree:n===2},token);
+     else if(key===ik)await db.mutateLegacyInventory({action:'add',name:'Provvara',quantity:n,location:'Kylskåp',unit:'g'},token);
+     else {const day='2020-04-0'+n;await db.setFoodDayLock(day,true,token,{...token,key:'malix-day-finalized-'+day,raw:null})}
+     return 'ok';
+    }catch(e){return e.code}
+   },{key,token,n,sk,pk,ik});
+   const before=await snapshot(p),result=await Promise.all([write(p,1),write(tab,2)]);
+   assert.deepEqual([...result].sort(),['ok','stale']);const winner=result.indexOf('ok')+1;
+   const after=await snapshot(p);assert.deepEqual({...after,[key]:before[key]},before);
+   const data=JSON.parse(after[key]);
+   if(key===sk)assert.deepEqual(data.map(x=>x.text),['FREE under uppehåll','Flik '+winner]);
+   if(key===pk)assert.deepEqual(data,{glutenFree:winner===1,lactoseFree:winner===2,extra:9});
+   if(key===ik)assert.deepEqual(data,[{...old,quantity:75+winner}]);
+   if(key===FL){assert.equal(data['2020-04-0'+winner].locked,true);assert.equal(Object.keys(data).length,2)}
+   console.log('4B7C5 PASS two tabs from same revision, one durable winner and one stale rejection '+key);
+  }
+  await tab.close();await sync();
+  const dc=await context(),dp=await dc.newPage();
+  try{
+   await dp.goto(origin+'/continuation');assert.equal(await call(dp,'signIn',f.email,password),'active');
+   await c.setOffline(true);await dc.setOffline(true);
+   for(const [page,n] of [[p,11],[dp,22]]){await page.evaluate(()=>show('inventory'));await add(page,old.name,n);await expect(page.locator('#inventoryStatus')).toContainText('Sparat')}
+   const ra=await snapshot(p),rb=await snapshot(dp);assert.notEqual(ra[ik],rb[ik]);await c.setOffline(false);await sync();
+   await dc.setOffline(false);assert.equal(await call(dp,'synchronize'),'conflict');const conflict=await call(dp,'conflict');
+   assert.equal(conflict.local[ik],rb[ik]);assert.equal(conflict.remote[ik],ra[ik]);assert.deepEqual(await snapshot(dp),rb);
+   console.log('4B7C5 PASS separate devices preserve both divergent offline inventory quantities on reconnect');
+  }finally{await dc.close()}
+  await p.evaluate(()=>malixOpenFoodMonth());await call(p,'suspend');
+  for(const id of ['#foodTodayMeals','#homeMealStatus','#calendarDayDetail','#foodMonth','#inventoryList','#suggestions','#foodHelpHub .book-page','#ingredient','#leftovers'])await expect(p.locator(id)).not.toContainText(/Dagens testmat|Provvara|Syntetisk soppa|Testrecept|Tidigare testmat/);
+  assert.deepEqual(errors,[]);
+  console.log('4B7C5 PASS session suspension clears personal history, inspiration, inventory and overview');
+ }finally{await c.close()}
 }
 
 (process.env.MALIX_REMAINING_FOOD_ONLY==='1'?runRemainingFood():process.env.MALIX_PLANNING_ONLY==='1'?runFoodPlanning():process.env.MALIX_MEALS_ONLY==='1'?runFoodMeals():process.env.MALIX_FAVORITES_ONLY==='1'?runFoodFavorites():process.env.MALIX_LIFECYCLE_ONLY==='1'?runLifecycle():run()).catch(e=>{console.error(e);process.exitCode=1}).finally(async()=>{if(held)release();if(browser)await browser.close();server.close()});

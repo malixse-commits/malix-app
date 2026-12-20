@@ -150,3 +150,45 @@ fridge-check-moduler i kartläggningen saknar egna beständiga mat-skrivare.
 Ingen aktivering av dem eller ny produktregel beställs här.
 Testsviten `remaining` är tillagd utan att ta bort någon tidigare svit.
 Kandidatstatus ska avgöras av GitHub-körning och oberoende granskning.
+
+## 4B.7c.5 – fortsatt integration efter 54e9d87
+
+Denna tabell ersätter listan över återstående matvägar i föregående avsnitt.
+Allt nedan avser den uttryckligen monterade testmiljön. Ordinarie appstart
+ligger kvar på tidigare lagring tills hela övergången har granskats.
+
+| Funktion | Läsning och skrivning i den isolerade monteringen |
+| --- | --- |
+| Matinspiration | app.js läser egna recept via modulen för egna recept, tidigare tillagningar och uppskattade måltider från aktuell version i IndexedDB. finder-v2.js och rescue-plus.js utgår från samma session. Förrådsförslag kräver PLUS. Fritextsökning i inspiration finns kvar för FREE. |
+| Matöversikt | calm-navigation.js läser dagens daterade måltider i båda vyerna. Testet kontrollerar även att odaterade och äldre poster finns kvar och att ingen lokal kopia skapats. |
+| Mathistorik | food-history.js är ordinarie kalender i testet. diary-history.js använder samma måltider och dagar. Dess tidigare värdpanel flyttas enbart i testet eftersom navigationen tar bort panelen. food-monthly.js är en valfri PLUS-läsare som bara monteras i testet. |
+| Äldre förråd | app.js läser malix-inventory-v1 och använder mutateLegacyInventory med verifierad PLUS, exakt session, revision och ursprungsvärde. Befintlig första namnträff, enhet och plats styr summering. Borttagning är bunden till den visade versionen även för poster utan id. Ingen överföring till malix-smart-kitchen-v1 och ingen ny meny. |
+| Recept direkt till måltid | diary.js använder logRecipeMeal för det äldre uttryckliga anropet. Samma datum, måltidstyp och matnamn ger ingen dubblett. Lås kontrolleras i transaktionen. Detta API testas direkt. Enbart visning, planering eller tillagning anropar det inte. |
+| Reservfunktioner | Den gamla synkrona matadaptern, måltidsformulärets extra lyssnare, receptets gamla reservskrivare och det bortkopplade reflektionsformuläret aktiveras inte i IDB-läget. diary.js, meal-stock-bridge.js och food-history.js ansvarar för respektive ordinarie flöde. |
+
+Kvar utanför denna montering är den fullständiga starten, ordinarie konto-
+och migreringsflöde, fysisk mobiltestning samt övriga modulers äldre lagring.
+evening-meal-mirror.js hanterar aktivitet och rörelse i malix-self-care-v1.
+Den filen är inte en måltidslagring och monteras inte här. Ingen
+produktionskonfiguration eller produktionsdatabas används. Det äldre
+förrådet och månadsvyn får inga nya ingångar i den ordinarie appen.
+
+I befintliga jobbet remaining följer en separat testmontering efter de sex
+tidigare kontrollerna. Den använder lokal Supabase, syntetiska konton och
+Chromium. Samtidighet prövas med två flikar från samma revision för FREE,
+matinställningar, äldre förråd och matlås, och på två oberoende enheter med
+olika offlineändringar i äldre förråd. Jämför faktisk logg för resultat.
+
+### Två tidigare tidsgränser följs upp separat
+
+- [food-transaction-3a3.cjs](https://github.com/malixse-commits/malix-app/actions/runs/50461844533/job/155702992671)
+  väntade på posten för rester i måltidsväljaren efter två återställningsfall.
+  Följ upp om samma post åter visas efter varje återställning.
+- [food-meal-3h1.cjs](https://github.com/malixse-commits/malix-app/actions/runs/50462110624/job/155704004593)
+  väntade i kitchenFollowup på resultat i inspirationsvyn. Följ upp både
+  öppningen från förrådet och visningen efter lagerändring.
+
+Båda passerade på 54e9d87. Orsakerna är fortfarande öppna. Vid återfall
+ska testnamn, version, jobb och sista lyckade steg jämföras. Inga
+väntetider eller förväntningar har lättats. B4B2-01 gäller separat
+samtidighet och skrivgränser i den gamla lagringen.
