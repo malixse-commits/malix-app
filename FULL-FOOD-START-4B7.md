@@ -7,13 +7,13 @@ Körs sist i remaining i det befintliga lokala Supabase-jobbet. Endast syntetisk
 
 Kontrollerna gäller den körda vägen. De observerar Storage-metoder, lokal nyckeluppsättning, gamla molntabellen och slutförda ändringar av aktiv IndexedDB-post. SDK:ns tillfälliga lagringsprov kräver matchande setItem och removeItem på samma slumpnyckel från SDK-skriptet samt tomt lager. Min månad och vatten har bindande kontroller i samma körning.
 
-Kvar att integrera är bland annat städning, inre kompass, närvaro, egenomsorg, sömn och gemensam lagring av frysta sammanställningar. Den separata food-monthly.js laddas inte. Ingen automatisk uppgradering på plats, fysisk mobil eller ordinarie aktivering omfattas.
+Kvar att integrera är bland annat städning, inre kompass, närvaro, egenomsorg och sömn. Den separata food-monthly.js laddas inte. Ingen automatisk uppgradering på plats, fysisk mobil eller ordinarie aktivering omfattas.
 
 B4B2-01 kvarstår som äldre baslinje. Tidigare timeout i food-transaction-3a3.cjs respektive food-meal-3h1.cjs följs separat. Godkänd omkörning fastställer inte orsaken.
 
 ## G4B7-05–08
 
-- Min månad använder aktiv lagring för måltider, tidsregistrering, städning, kompass, sömn, närvaro, egenomsorg, riktning och läsning av sparad månad. Den uppdaterar inte övriga modulers skrivare. En saknad nyckel i ett verifierat konto betyder tom historik. Otillgängligt konto eller oläsbar datakälla får inte ge en ny sammanställning med nollor.
+- Min månad använder aktiv lagring för måltider, tidsregistrering, städning, kompass, sömn, närvaro, egenomsorg, riktning och läsning av sparad månad. Gemensamma vecko- och månadssammanställningar går via det befintliga API:t med transaktionskvitto i testläget. Automatisk lagring har inte aktiverats. Övriga moduler har fortfarande egna skrivvägar. En saknad nyckel i ett verifierat konto betyder tom historik. Otillgängligt konto eller oläsbar datakälla får inte ge en ny sammanställning med nollor.
 - Vatten summeras i en skrivtransaktion per tryck inom samma konto, session och lagringsepok. Två flikar arbetar offline. 350 ml plus två glas, minus ett glas och plus 125 ml ska ge 675 ml även efter synkning. Andra datum och andra konton kontrolleras separat.
 - finishLogout kräver först en lyckad serverbekräftelse och anropar därefter SDK:ns signOut för lokal städning. Testet granskar ordningsföljden, eventuell felkod på andra anropet, avslutad session och kontobyte. Inga autentiseringsuppgifter loggas.
 - my-time-mobile.js schemalägger init efter 350 ms. Kontots klartecken garanterar inte att vyn är monterad. tabs mäter detta i båda flikarna och kräver både monterad och synlig vy före de ursprungliga samtidiga skrivningarna. Det tidigare synlighetsfelet har ingen säkerställd enskild orsak.

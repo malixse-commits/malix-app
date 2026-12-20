@@ -20,9 +20,10 @@ const value=(raw,k)=>own(raw,k)?raw[k]:null;
 const exact=(a,b)=>rawOK(a)&&rawOK(b)&&Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>a[k]===b[k]);
 const KITCHEN='malix-smart-kitchen-v1';
 const LK='malix-time-day-locks-v1',FL='malix-food-day-locks-v1',DAY='malix-my-day-v1',TIME='malix-my-time-v1';
+const SNAPSHOTS='malix-reflection-snapshots-v1';
 const WATER='malix-water-v1',DIRECTION='malix-month-direction-v1';
 const shapes={
- [WATER]:obj,[DIRECTION]:obj,
+ [SNAPSHOTS]:obj,[WATER]:obj,[DIRECTION]:obj,
  [TIME]:x=>Array.isArray(x)&&x.every(obj),
  [DAY]:x=>obj(x)&&Object.values(x).every(obj),
  [LK]:obj,[FL]:obj,
@@ -258,7 +259,7 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null,refreshFo
  function captureMany(keys){const r=ensure();return {owner:r.owner,version:token(r),raw:keys.map(k=>{check(keyOK(k),'invalid-key');return[k,value(r.raw,k)]})}}
  function current(t){try{return !!t&&sameToken(t.version,token(ensure()))&&t.owner===ensure().owner&&get(t.key)===t.raw}catch{return false}}
  function requireCurrent(t){check(current(t),'stale')}
- function read(k){const t=capture(k),v=parse(ensure().raw,k,[DAY,LK,FL,WATER,DIRECTION,KITCHEN,'malix-food-preferences-v1'].includes(k)?{}:[]);if(k===KITCHEN){v.stock??=[];v.shopping??=[]}versions.set(v,t);return v}
+ function read(k){const t=capture(k),v=parse(ensure().raw,k,[DAY,LK,FL,SNAPSHOTS,WATER,DIRECTION,KITCHEN,'malix-food-preferences-v1'].includes(k)?{}:[]);if(k===KITCHEN){v.stock??=[];v.shopping??=[]}versions.set(v,t);return v}
  function commit({version,expected,changes,date,lockPolicy}){
   check(Array.isArray(expected)&&Array.isArray(changes)&&changes.length>0,'invalid-operation');
   const frozen=copy({version,expected,changes,date,lockPolicy});
@@ -579,6 +580,23 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null,refreshFo
    return {record:next,result:amount,write:true};
   });
  }
+ function saveReflectionSnapshot(group,period,data,expected){
+  const item=copy(data),t=copy(expected);
+  check(obj(item)&&typeof period==='string'&&(
+    group==='weeks'&&dateOK(period)&&item.periodStart===period||
+    group==='months'&&dateOK(period+'-01')&&item.period===period
+  ),'invalid-operation');
+  return run('readwrite',(r,s)=>{
+   authorized(r,s);expectedKey(r,t,SNAPSHOTS);
+   const all=parse(r.raw,SNAPSHOTS,{weeks:{},months:{}});
+   check(Object.keys(all).every(k=>k==='weeks'||k==='months')&&
+     [all.weeks,all.months].every(map=>obj(map)&&Object.values(map).every(obj)),'invalid-shape');
+   all[group][period]=item;
+   const encoded=JSON.stringify(all);
+   const next={...r,revision:r.revision+1,dirty:true,raw:{...r.raw,[SNAPSHOTS]:encoded}};
+   return {record:next,result:JSON.parse(encoded)[group][period],write:true};
+  });
+ }
  function saveMonthDirection(period,fields,expected){
   const values=copy(fields),t=copy(expected),keys=['keep','less','more','try'];
   check(dateOK(period+'-01')&&obj(values)&&Object.keys(values).length===4&&keys.every(k=>typeof values[k]==='string'),'invalid-operation');
@@ -683,7 +701,7 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null,refreshFo
   for(const d of dependencies)requireCurrent(d);
   return commit({version:t.version,expected:[t,...dependencies.filter(d=>d.key!==k)].map(d=>[d.key,d.raw]),changes:[[k,JSON.stringify(v)]],date,lockPolicy});
  }
- const api=Object.freeze({bootstrap,refresh,resumeVerified,prepareVerified,syncView,settleSync,recordConflict,listConflicts,restoreConflictCopy,recoveryCopies,lifecycleView,beginLifecycle,releaseClean,clearDeleted,invalidate(){projection=null},get,capture,captureMany,current,requireCurrent,read,token:v=>versions.get(v),commit,writeDay,adjustWater,saveMonthDirection,toggleRecipeFavorite,mutateMeal,registerFoodOperation,saveFoodReflection,saveManualKitchen,mutateWeekPlan,mutateUserRecipe,mutateFreeShopping,mutateLegacyInventory,logRecipeMeal,setFoodDayLock,foodOwnDateLocked,normalizeLegacyKitchenNames,setFoodPreferences,foodPlan,foodDateLocked,report,owner:()=>{const s=session();return ownerOK(s)?s.owner:null},sessionIdentity:()=>{const s=session();return ownerOK(s)?s.owner+':'+s.session:null},ready:()=>{try{ensure();return true}catch{return false}},snapshot:()=>copy(ensure().raw),version:()=>token(ensure()),close(){closed=true;projection=null;channel?.close();db?.close();db=null}});
+ const api=Object.freeze({bootstrap,refresh,resumeVerified,prepareVerified,syncView,settleSync,recordConflict,listConflicts,restoreConflictCopy,recoveryCopies,lifecycleView,beginLifecycle,releaseClean,clearDeleted,invalidate(){projection=null},get,capture,captureMany,current,requireCurrent,read,token:v=>versions.get(v),commit,writeDay,adjustWater,saveMonthDirection,saveReflectionSnapshot,toggleRecipeFavorite,mutateMeal,registerFoodOperation,saveFoodReflection,saveManualKitchen,mutateWeekPlan,mutateUserRecipe,mutateFreeShopping,mutateLegacyInventory,logRecipeMeal,setFoodDayLock,foodOwnDateLocked,normalizeLegacyKitchenNames,setFoodPreferences,foodPlan,foodDateLocked,report,owner:()=>{const s=session();return ownerOK(s)?s.owner:null},sessionIdentity:()=>{const s=session();return ownerOK(s)?s.owner+':'+s.session:null},ready:()=>{try{ensure();return true}catch{return false}},snapshot:()=>copy(ensure().raw),version:()=>token(ensure()),close(){closed=true;projection=null;channel?.close();db?.close();db=null}});
  let readGeneration=0;
  const refreshVisible=()=>{if(closed||!ownerOK(session()))return;const generation=++readGeneration;refresh().then(()=>{if(generation===readGeneration)document.dispatchEvent(new CustomEvent('malix-transactional-updated'))}).catch(()=>{if(generation===readGeneration){projection=null;document.dispatchEvent(new CustomEvent('malix-transactional-updated'))}})};
  if(channel)channel.onmessage=refreshVisible;

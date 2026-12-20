@@ -1,4 +1,5 @@
 (() => {
+  const store = window.malixActiveStorage;
   const SNAPSHOT_KEY = 'malix-reflection-snapshots-v1';
   const emptySnapshots = () => ({ weeks: {}, months: {} });
   const isObject = value => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -21,6 +22,14 @@
   }
 
   function readAllSnapshots() {
+    if (store) {
+      if (!store.ready()) return undefined;
+      try {
+        return readSnapshotsForWrite();
+      } catch {
+        return undefined;
+      }
+    }
     try {
       const raw = localStorage.getItem(SNAPSHOT_KEY);
       return raw ? normalizeSnapshots(JSON.parse(raw)) : emptySnapshots();
@@ -30,7 +39,7 @@
   }
 
   function readSnapshotsForWrite() {
-    const raw = localStorage.getItem(SNAPSHOT_KEY);
+    const raw = store ? store.get(SNAPSHOT_KEY) : localStorage.getItem(SNAPSHOT_KEY);
     if (raw === null) return emptySnapshots();
     const value = JSON.parse(raw);
     if (!isObject(value)) throw new TypeError('Snapshotlagret har ogiltig rotstruktur.');
@@ -64,18 +73,23 @@
 
   function getWeek(periodStart) {
     const key = periodKey(periodStart, 'periodStart');
-    const snapshot = readAllSnapshots().weeks[key];
+    const all = readAllSnapshots();
+    if (!all) return undefined;
+    const snapshot = all.weeks[key];
     return snapshot ? clone(snapshot) : null;
   }
 
   function getMonth(monthKey) {
     const key = periodKey(monthKey, 'monthKey');
-    const snapshot = readAllSnapshots().months[key];
+    const all = readAllSnapshots();
+    if (!all) return undefined;
+    const snapshot = all.months[key];
     return snapshot ? clone(snapshot) : null;
   }
 
   function setWeek(periodStart, snapshot) {
     const key = periodKey(periodStart, 'periodStart');
+    if (store) return store.saveReflectionSnapshot('weeks', key, snapshotObject(snapshot), store.capture(SNAPSHOT_KEY));
     const all = readSnapshotsForWrite();
     all.weeks[key] = snapshotObject(snapshot);
     writeAllSnapshots(all);
@@ -84,6 +98,7 @@
 
   function setMonth(monthKey, snapshot) {
     const key = periodKey(monthKey, 'monthKey');
+    if (store) return store.saveReflectionSnapshot('months', key, snapshotObject(snapshot), store.capture(SNAPSHOT_KEY));
     const all = readSnapshotsForWrite();
     all.months[key] = snapshotObject(snapshot);
     writeAllSnapshots(all);
