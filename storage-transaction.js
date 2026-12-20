@@ -666,6 +666,37 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null,refreshFo
    return {record,result:token(record),write:true};
   });
  }
+ function mutateCare(command,expected){
+  const op=copy(command),t=copy(expected),key='malix-self-care-v1';
+  const types=['🏃 Träning','🚶 Vardagsrörelse','🌤️ Frisk luft','🧘 Stilla stund','💚 Mjuka tankar','🌙 Reflektion'];
+  check(['add','edit','delete'].includes(op.action)&&t?.key===key,'invalid-operation');
+  if(op.action!=='delete'){
+   check(types.includes(op.type)&&typeof op.text==='string'&&typeof op.extra==='string','invalid-operation');
+   if(op.type==='🏃 Träning')check(Number.isInteger(op.minutes)&&op.minutes>0&&op.minutes<=1499&&(op.distance===''||Number.isFinite(op.distance)&&op.distance>=0)&&typeof op.unit==='string'&&typeof op.feeling==='string'&&!!op.text,'invalid-operation');
+   else check(op.action==='add'&&(!!op.text||!!op.extra),'invalid-operation');
+  }
+  if(op.action!=='add')check(typeof op.id==='string'&&op.id.length>0,'invalid-operation');
+  return run('readwrite',(r,s)=>{
+   authorized(r,s);
+   if(op.action!=='add')expectedKey(r,t,key);
+   else check(t.owner===r.owner&&t.version?.owner===r.owner&&t.version?.session===r.session&&t.version?.epoch===r.epoch,'stale');
+   const raw=value(r.raw,key),list=raw===null?[]:JSON.parse(raw);
+   check(Array.isArray(list)&&list.every(obj),'invalid-shape');
+   if(op.action==='add'){
+    const entry={id:'care-'+crypto.randomUUID(),date:new Date().toISOString(),type:op.type,text:op.text,extra:op.extra};
+    if(op.type==='🏃 Träning')Object.assign(entry,{minutes:op.minutes,distance:op.distance,unit:op.unit,feeling:op.feeling});
+    list.unshift(entry);
+   }else{
+    const matches=list.map((x,i)=>String(x.id)===op.id&&x.id!==null&&x.id!==undefined?i:-1).filter(i=>i>=0);
+    check(matches.length===1,'stale');
+    const i=matches[0];
+    if(op.action==='delete')list.splice(i,1);
+    else{check(op.type==='🏃 Träning'&&list[i].type===op.type,'invalid-operation');list[i]={...list[i],text:op.text,minutes:op.minutes,distance:op.distance,unit:op.unit,feeling:op.feeling}}
+   }
+   const record={...r,revision:r.revision+1,dirty:true,raw:{...r.raw,[key]:JSON.stringify(list)}};
+   return {record,result:token(record),write:true};
+  });
+ }
  function adjustWater(date,delta){
   check(dateOK(date)&&Number.isSafeInteger(delta)&&(delta>0||delta===-200),'invalid-operation');
   const start=token(ensure());
@@ -800,7 +831,7 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null,refreshFo
   for(const d of dependencies)requireCurrent(d);
   return commit({version:t.version,expected:[t,...dependencies.filter(d=>d.key!==k)].map(d=>[d.key,d.raw]),changes:[[k,JSON.stringify(v)]],date,lockPolicy});
  }
- const api=Object.freeze({bootstrap,refresh,resumeVerified,prepareVerified,syncView,settleSync,recordConflict,listConflicts,restoreConflictCopy,recoveryCopies,lifecycleView,beginLifecycle,releaseClean,clearDeleted,invalidate(){projection=null},get,capture,captureMany,current,requireCurrent,read,token:v=>versions.get(v),commit,writeDay,adjustWater,mutateCompass,mutatePresence,saveCleaning,saveMonthDirection,saveReflectionSnapshot,toggleRecipeFavorite,mutateMeal,registerFoodOperation,saveFoodReflection,saveManualKitchen,mutateWeekPlan,mutateUserRecipe,mutateFreeShopping,mutateLegacyInventory,logRecipeMeal,setFoodDayLock,foodOwnDateLocked,normalizeLegacyKitchenNames,setFoodPreferences,foodPlan,foodDateLocked,report,owner:()=>{const s=session();return ownerOK(s)?s.owner:null},sessionIdentity:()=>{const s=session();return ownerOK(s)?s.owner+':'+s.session:null},ready:()=>{try{ensure();return true}catch{return false}},snapshot:()=>copy(ensure().raw),version:()=>token(ensure()),close(){closed=true;projection=null;channel?.close();db?.close();db=null}});
+ const api=Object.freeze({bootstrap,refresh,resumeVerified,prepareVerified,syncView,settleSync,recordConflict,listConflicts,restoreConflictCopy,recoveryCopies,lifecycleView,beginLifecycle,releaseClean,clearDeleted,invalidate(){projection=null},get,capture,captureMany,current,requireCurrent,read,token:v=>versions.get(v),commit,writeDay,adjustWater,mutateCompass,mutatePresence,mutateCare,saveCleaning,saveMonthDirection,saveReflectionSnapshot,toggleRecipeFavorite,mutateMeal,registerFoodOperation,saveFoodReflection,saveManualKitchen,mutateWeekPlan,mutateUserRecipe,mutateFreeShopping,mutateLegacyInventory,logRecipeMeal,setFoodDayLock,foodOwnDateLocked,normalizeLegacyKitchenNames,setFoodPreferences,foodPlan,foodDateLocked,report,owner:()=>{const s=session();return ownerOK(s)?s.owner:null},sessionIdentity:()=>{const s=session();return ownerOK(s)?s.owner+':'+s.session:null},ready:()=>{try{ensure();return true}catch{return false}},snapshot:()=>copy(ensure().raw),version:()=>token(ensure()),close(){closed=true;projection=null;channel?.close();db?.close();db=null}});
  let readGeneration=0;
  const refreshVisible=()=>{if(closed||!ownerOK(session()))return;const generation=++readGeneration;refresh().then(()=>{if(generation===readGeneration)document.dispatchEvent(new CustomEvent('malix-transactional-updated'))}).catch(()=>{if(generation===readGeneration){projection=null;document.dispatchEvent(new CustomEvent('malix-transactional-updated'))}})};
  if(channel)channel.onmessage=refreshVisible;

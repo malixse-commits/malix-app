@@ -16,7 +16,7 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
  let target=index;
  for(const tag of tags)if(tag[1]===cdn||['cloud-config.js','cloud-sync.js'].includes(fileOf(tag[1])))target=target.replace(tag[0],'');
  target=target.replace(tags[0][0],()=>'<script src="/storage-transaction.js"></script><script src="'+cdn+'"></script><script>window.MALIX_TRANSACTIONAL_TEST='+JSON.stringify(config)+'</script><script src="/cloud-sync.js"></script>'+tags[0][0]);
- const mk='malix-meals',ck='malix-cooked-recipes',rk='malix-user-recipes-v1',fk='malix-recipe-favorites-v1',wk='malix-week-plan-v1',kk='malix-smart-kitchen-v1',sk='malix-shopping-list-v1',day='malix-my-day-v1',water='malix-water-v1',clean='malix-cleaning-square-v2',compass='malix-inner-compass-v1',compassDaily='malix-daily-compass-v2',presence='malix-presence-reflections-v1',presenceDone='malix-presence-done-v1';
+ const mk='malix-meals',ck='malix-cooked-recipes',rk='malix-user-recipes-v1',fk='malix-recipe-favorites-v1',wk='malix-week-plan-v1',kk='malix-smart-kitchen-v1',sk='malix-shopping-list-v1',day='malix-my-day-v1',water='malix-water-v1',clean='malix-cleaning-square-v2',compass='malix-inner-compass-v1',compassDaily='malix-daily-compass-v2',presence='malix-presence-reflections-v1',presenceDone='malix-presence-done-v1',care='malix-self-care-v1';
  const today=new Date().toISOString().slice(0,10),past='2020-03-05',old={meal:'Lunch',food:'Äldre testmåltid',date:past+'T12:00:00Z',unknown:29};
  const oldClean={rooms:{'Kök':{tasks:['Torka bord','Diska'],priority:['Torka bord'],unknown:9}},schedule:{[new Date().getUTCDay()]:'Kök'},done:{[past]:{'Kök::Torka bord':true,'osäker post':true}},dailyTasks:{[past]:[{id:'old-daily',text:'Äldre uppgift',extra:12}]},reflections:{[past]:{managed:'Äldre text',note:'Bevara',extraUnknown:22}},activityLog:{[past]:[{room:'Kök',text:'Äldre fri registrering',createdAt:1,extra:3}]},futureField:{v:17}};
  const oldCompass={circle:'red',why:'Äldre kompassreflektion',notice:'Äldre upplevelse',unknown:29,systemReflection:{noticed:'Äldre fördjupning',extra:12}};
@@ -25,7 +25,10 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
  const oldPresence={date:past+'T12:00:00Z',exercise:'Känn kroppen',feel:'Annorlunda',notice:'Äldre närvarotext',feeling:'Äldre känsla',unknown:37};
  const removePresence={id:'presence-old-remove',date:past+'T13:00:00Z',exercise:'Tre andetag',notice:'Äldre separat post',extra:12};
  const oldPresenceDone={date:past+'T11:00:00Z',localDate:past,exercise:'Vad hör du?',extra:63};
- const source={[presence]:JSON.stringify([removePresence,oldPresence]),[presenceDone]:JSON.stringify([oldPresenceDone]),[compass]:JSON.stringify({[past]:oldCompass,[today]:oldCompassToday}),[compassDaily]:JSON.stringify({[past]:oldDailyCompass,[today]:{unknown:77}}),[clean]:JSON.stringify(oldClean),[mk]:JSON.stringify([old]),[day]:JSON.stringify({[past]:{good:'Tidigare dag',foodReflection:{liked:'Äldre matstund',extra:42}}}),
+ const oldTraining={id:16001,date:'2020-04-05T12:00:00Z',type:'🏃 Träning',text:'Syntetisk äldre träning',extra:'35 min · 2 km · Skönt',unknown:91};
+ const oldCare={date:'2020-04-04T12:00:00Z',type:'🌙 Reflektion',text:'Äldre egenomsorg',extra:'Äldre ord',unknown:92};
+ const removeCare={id:16002,date:'2020-04-03T12:00:00Z',type:'💚 Mjuka tankar',text:'Äldre separat tanke',extra:'Test',unknown:93};
+ const source={[care]:JSON.stringify([oldTraining,oldCare,removeCare]),[presence]:JSON.stringify([removePresence,oldPresence]),[presenceDone]:JSON.stringify([oldPresenceDone]),[compass]:JSON.stringify({[past]:oldCompass,[today]:oldCompassToday}),[compassDaily]:JSON.stringify({[past]:oldDailyCompass,[today]:{unknown:77}}),[clean]:JSON.stringify(oldClean),[mk]:JSON.stringify([old]),[day]:JSON.stringify({[past]:{good:'Tidigare dag',foodReflection:{liked:'Äldre matstund',extra:42}}}),
   [kk]:JSON.stringify({stock:[],shopping:[],extra:7}),[wk]:'[]',[sk]:'[]',[ck]:'[]',[fk]:'[]',[rk]:'[]',
   'malix-reflection-snapshots-v1':JSON.stringify({weeks:{},months:{'2020-03':{period:'2020-03',summary:{mealsCount:7}}}}),
   [water]:JSON.stringify({[today]:350,[past]:175}),'malix-my-time-v1':'[]','malix-future-test':' {"v":23} '};
@@ -143,7 +146,7 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   }
  };
  const checked=async()=>{
-  const audit=await p.evaluate(()=>({writes:foodStartAudit.writes,keys:Object.keys(localStorage),reads:foodStartAudit.reads.filter(k=>/^malix-(?:meals|cooked-recipes|user-recipes-v1|recipe-favorites-v1|week-plan-v1|smart-kitchen-v1|shopping-list-v1|inventory-v1|cleaning-square-v2|inner-compass-v1|daily-compass-v2|presence-reflections-v1|presence-done-v1|food-)/.test(k))}));
+  const audit=await p.evaluate(()=>({writes:foodStartAudit.writes,keys:Object.keys(localStorage),reads:foodStartAudit.reads.filter(k=>/^malix-(?:meals|cooked-recipes|user-recipes-v1|recipe-favorites-v1|week-plan-v1|smart-kitchen-v1|shopping-list-v1|inventory-v1|cleaning-square-v2|inner-compass-v1|daily-compass-v2|presence-reflections-v1|presence-done-v1|self-care-v1|food-)/.test(k))}));
   verifyProbes(audit.writes);assert.deepEqual(audit.keys,[]);assert.deepEqual(audit.reads,[]);verifyProbes(writes);assert.deepEqual(network,[]);assert.deepEqual(errors,[]);
  };
  const receipt=async(label,action)=>{
@@ -649,6 +652,93 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
    await openPresence(dp);await call(dp,'suspend');await expect(historyBox(dp)).not.toContainText('Närvaro enhet B');await expect(dp.locator('#presenceNotice')).toHaveCount(0);
   }finally{await presenceDevice.c.close()}
   pass('PRESENCE-IDB-03 independent browser sessions preserve both exact divergent presence keys and durable conflict after reload and suspension');
+  const openCare=async(page,id)=>{
+   const parent=['careTraining','careEveryday'].includes(id)?'careMoveHub':['careAir','careQuiet'].includes(id)?'careRecoverHub':'careMindHub';
+   await page.locator('#homeButton').click();await page.locator('#home [data-calm-open=careHub]').click();
+   await page.locator('#careHub [data-care='+parent+']').click();await page.locator('#'+parent+' [data-care='+id+']').click();await expect(page.locator('#'+id)).toBeVisible();
+  };
+  const careStatus=(page,id)=>page.locator('#'+id+' [data-care-status]');
+  const careSave=(page,id)=>page.locator('#'+id+' [data-save-activity]');
+  const careInput=(page,id)=>page.locator('#'+id+'Other');
+  const careList=async page=>JSON.parse((await durable(page)).raw[care]||'[]');
+  await c.setOffline(true);
+  for(const [id,label] of [['careEveryday','Syntetisk vardagsrörelse'],['careAir','Syntetisk frisk luft'],['careQuiet','Syntetisk stilla stund']]){
+   await openCare(p,id);await careInput(p,id).fill(label);
+   if(id==='careEveryday')await failedCleaning(()=>careSave(p,id).click(),careStatus(p,id),careInput(p,id),label);
+   await receipt('care '+id,()=>careSave(p,id).click());await expect(careStatus(p,id)).toContainText('Sparat');await expect(careInput(p,id)).toHaveValue('');
+   assert.equal((await careList(p))[0].text,label);
+  }
+  await openCare(p,'careKind');await expect(p.locator('#kindHistory')).toContainText('Äldre separat tanke');
+  await p.locator('#kindFriend').fill('Syntetiska ord till en vän');await p.locator('#kindMe').fill('Syntetisk mjuk tanke');
+  await failedCleaning(()=>p.locator('#saveKind').click(),careStatus(p,'careKind'),p.locator('#kindMe'),'Syntetisk mjuk tanke');
+  await expect(p.locator('#kindFriend')).toHaveValue('Syntetiska ord till en vän');
+  await receipt('kind retry',()=>p.locator('#saveKind').click());await expect(p.locator('#kindHistory')).toContainText('Syntetisk mjuk tanke');
+  await openCare(p,'careReflection');await p.locator('#careTake').fill('Syntetiskt eget ord');
+  await failedCleaning(()=>p.locator('#saveCareReflection').click(),careStatus(p,'careReflection'),p.locator('#careTake'),'Syntetiskt eget ord');
+  await receipt('optional care reflection',()=>p.locator('#saveCareReflection').click());
+  await expect(careStatus(p,'careReflection')).toContainText('Reflektionen är sparad');
+  assert.equal((await careList(p))[0].text,'');assert.equal((await careList(p))[0].extra,' · Syntetiskt eget ord');
+  await openCare(p,'careTraining');await p.locator('#careTrainingOther').fill('Syntetisk ny träning');await p.locator('#trainingHours').fill('1');await p.locator('#trainingMinutes').fill('15');
+  await p.locator('#trainingDistance').fill('2.5');await p.locator('#trainingUnit').selectOption('km');
+  await failedCleaning(()=>p.locator('#saveTraining').click(),careStatus(p,'careTraining'),p.locator('#careTrainingOther'),'Syntetisk ny träning');
+  await receipt('training retry',()=>p.locator('#saveTraining').click());await expect(careStatus(p,'careTraining')).toContainText('Sparat');
+  assert.equal((await careList(p))[0].minutes,75);assert.equal((await careList(p))[0].distance,2.5);assert.equal((await careList(p))[0].feeling,'');
+  await p.locator('#trainingHistoryDetails summary').click();await p.locator('#trainingHistory [data-training-edit="16001"]').click();
+  await expect(p.locator('#trainingMinutes')).toHaveValue('35');await expect(p.locator('#trainingDistance')).toHaveValue('2');await expect(p.locator('#trainingFeeling')).toHaveValue('Skönt');
+  await p.locator('#careTrainingOther').fill('Syntetisk ändrad äldre träning');
+  await failedCleaning(()=>p.locator('#saveTraining').click(),careStatus(p,'careTraining'),p.locator('#careTrainingOther'),'Syntetisk ändrad äldre träning');
+  await receipt('historical training edit retry',()=>p.locator('#saveTraining').click());await expect(careStatus(p,'careTraining')).toContainText('Ändringen är sparad');
+  assert.deepEqual((await careList(p)).find(x=>x.id===16001),{...oldTraining,text:'Syntetisk ändrad äldre träning',minutes:35,distance:2,unit:'km',feeling:'Skönt'});
+  await openCare(p,'careKind');const careDelete=p.locator('#kindHistory [data-kind-delete="16002"]');
+  const beforeCareDelete=await durable(p);await abortCleaning(p);await careDelete.click();await expect(careStatus(p,'careKind')).toContainText('kunde inte sparas');assert.deepEqual(await durable(p),beforeCareDelete);
+  await receipt('kind deletion retry',()=>careDelete.click());await expect(careDelete).toHaveCount(0);
+  assert.deepEqual((await careList(p)).find(x=>x.text===oldCare.text),oldCare);
+  await checked();
+  final=await raw();await c.setOffline(false);await expect.poll(async()=> (await durable(p)).dirty,{timeout:20000}).toBe(false);assert.deepEqual((await row('malix_4b5_state',a.id,a.token)).state,final);
+  await p.reload();await p.waitForFunction(()=>window.malixActiveStorage?.ready());await openCare(p,'careReflection');await expect(p.locator('#careHistory')).toContainText('Syntetiskt eget ord');await expect(p.locator('#careHistory')).toContainText(oldCare.text);
+  await openMonth();await p.locator('#myMonthSelect').selectOption('2020-04');await expect(p.locator('#myMonth .summary-card').filter({hasText:'🌿 Omsorg'}).first().locator('strong')).toHaveText('2');
+  pass('CARE-IDB-01 all actual care forms, optional answers, aborted add/edit/delete, exact legacy date and fields, offline sync, reload and month history');
+  await openCare(p,'careQuiet');
+  const carePopup=p.waitForEvent('popup');await p.evaluate(()=>window.open(location.href,'_blank'));const careTab=await carePopup;
+  await careTab.waitForFunction(()=>window.malixActiveStorage?.ready());await openCare(careTab,'careQuiet');
+  await Promise.all([p,careTab].map(page=>page.waitForLoadState('networkidle')));
+  await c.setOffline(true);
+  const careTabBase=await durable(p);
+  await Promise.all([p,careTab].map((page,i)=>careInput(page,'careQuiet').fill('Samtidig egenomsorg '+i)));
+  await Promise.all([p,careTab].map(page=>careSave(page,'careQuiet').click()));
+  await Promise.all([p,careTab].map(page=>expect(careStatus(page,'careQuiet')).toContainText('Sparat')));
+  await expect.poll(async()=> (await durable(p)).revision).toBe(careTabBase.revision+2);
+  assert.equal((await careList(p)).length,JSON.parse(careTabBase.raw[care]).length+2);
+  assert.ok([0,1].every(i=>JSON.parse((careTabBase.raw[care])).every(x=>x.text!=='Samtidig egenomsorg '+i)));
+  assert.equal((await careList(p)).filter(x=>x.text.startsWith('Samtidig egenomsorg ')).length,2);
+  await openCare(p,'careTraining');await p.locator('#trainingHistoryDetails summary').click();await p.locator('#trainingHistory [data-training-edit="16001"]').click();await p.locator('#careTrainingOther').fill('Inaktuell egenomsorg');
+  await openCare(careTab,'careTraining');await careTab.locator('#trainingHistoryDetails summary').click();await careTab.locator('#trainingHistory [data-training-edit="16001"]').click();await careTab.locator('#careTrainingOther').fill('Vinnande egenomsorg');await careTab.locator('#saveTraining').click();await expect(careStatus(careTab,'careTraining')).toContainText('Ändringen är sparad');
+  await expect.poll(async()=> (await careList(p)).find(x=>x.id===16001).text).toBe('Vinnande egenomsorg');
+  const staleCare=await durable(p);await p.locator('#saveTraining').click();await expect(careStatus(p,'careTraining')).toContainText('ändrats');await expect(p.locator('#careTrainingOther')).toHaveValue('Inaktuell egenomsorg');assert.deepEqual(await durable(p),staleCare);
+  await careTab.close();await c.setOffline(false);await expect.poll(async()=> (await durable(p)).dirty,{timeout:20000}).toBe(false);final=await raw();
+  pass('CARE-IDB-02 concurrent actual append from two tabs, exact two receipts and stale edit retains draft without overwrite');
+  const careDevice=await boot(true);
+  try{
+   const dp=careDevice.p,dc=careDevice.c;await autoLogin(dp,a);await dp.waitForFunction(()=>window.malixActiveStorage?.ready());
+   const base=await raw();assert.deepEqual((await durable(dp)).raw,base);assert.notEqual(await p.evaluate(()=>malixTransactionalCloud.identity().session),await dp.evaluate(()=>malixTransactionalCloud.identity().session));
+   await Promise.all([p,dp].map(page=>openCare(page,'careTraining')));
+   if(!await p.locator('#trainingHistoryDetails').evaluate(el=>el.open))await p.locator('#trainingHistoryDetails summary').click();
+   await dp.locator('#trainingHistoryDetails summary').click();
+   await Promise.all([p,dp].map(page=>page.locator('#trainingHistory [data-training-edit="16001"]').click()));
+   await Promise.all([c,dc].map(ctx=>ctx.setOffline(true)));
+   for(const [page,label] of [[p,'Egenomsorg enhet A'],[dp,'Egenomsorg enhet B']]){
+    await page.locator('#careTrainingOther').fill(label);await page.locator('#saveTraining').click();await expect(careStatus(page,'careTraining')).toContainText('Ändringen är sparad');
+   }
+   const first=await raw(),second=(await durable(dp)).raw;assert.notEqual(first[care],second[care]);
+   await c.setOffline(false);await expect.poll(async()=> (await durable(p)).dirty,{timeout:20000}).toBe(false);
+   await dc.setOffline(false);
+   const archive=()=>call(dp,'conflicts'),matches=x=>x.local[care]===second[care]&&x.remote[care]===first[care]&&x.base[care]===base[care];
+   await expect.poll(async()=> (await archive()).some(matches),{timeout:20000}).toBe(true);
+   await dp.reload();await dp.waitForFunction(()=>window.malixActiveStorage?.ready());assert.ok((await archive()).some(matches));assert.deepEqual((await durable(dp)).raw,second);assert.deepEqual((await row('malix_4b5_state',a.id,a.token)).state,first);
+   final=first;await openCare(dp,'careTraining');await call(dp,'suspend');await expect(dp.locator('#trainingHistory')).not.toContainText('Egenomsorg enhet B');
+  }finally{await careDevice.c.close()}
+  pass('CARE-IDB-03 independent same-account training edits retain exact competing versions and durable conflict archive after reload');
+  await openCare(p,'careReflection');await p.locator('#careDid').fill('Osparad privat egenomsorg');
   // Complete a new selection, then leave uncommitted text to test logout.
   await openPresence(p);await choice(p,5).click();await expect(p.locator('#savePresence')).toBeEnabled();
   await p.locator('#presenceNotice').fill('Osparad privat närvarotext');
@@ -686,6 +776,7 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   await expect(p.locator('#compassWhy')).toHaveValue('');
   await expect(p.locator('#compassTodayList')).toBeEmpty();
   await expect(p.locator('#presenceNotice')).toHaveCount(0);
+  await expect(p.locator('#careDid')).toHaveValue('');await expect(p.locator('#trainingHistory')).not.toContainText('Egenomsorg enhet A');
   await expect(historyBox(p)).not.toContainText('Närvaro enhet A');
   await expect(p.locator('#cleaningToday')).not.toContainText('Syntetisk dagsuppgift');
   await expect(p.locator('#cleaningStructure')).not.toContainText('Syntetiskt rum');
@@ -718,6 +809,10 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   await expect(p.locator('#presenceStatus')).toContainText('Reflektionen är sparad');
   await expect(historyBox(p)).toContainText('FREE närvaro');
   pass('PRESENCE-IDB-04 logout clears previous presence and drafts; distinct FREE account uses selection and reflection');
+  await openCare(p,'careReflection');await expect(p.locator('#careHistory')).not.toContainText('Syntetiskt eget ord');await expect(p.locator('#careDid')).toHaveValue('');
+  await openCare(p,'careAir');await careInput(p,'careAir').fill('FREE egenomsorg');await careSave(p,'careAir').click();await expect(careStatus(p,'careAir')).toContainText('Sparat');
+  await openCare(p,'careReflection');await expect(p.locator('#careHistory')).toContainText('FREE egenomsorg');
+  pass('CARE-IDB-04 logout clears previous care drafts and histories; new FREE account uses actual care form');
   await go(p,'foodToday');await expect(p.locator('#waterSummary')).toHaveText('0 ml idag');
   await p.locator('#waterHost summary').click();await p.locator('#quickWaterButton').click();await expect(p.locator('#waterSummary')).toHaveText('200 ml idag');
   await list(p,'Endast FREE');await expect.poll(async()=> (await durable(p)).dirty,{timeout:20000}).toBe(false);

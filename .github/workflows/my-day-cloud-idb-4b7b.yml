@@ -34,6 +34,7 @@ on:
       - 'my-month.js'
       - 'water-tracker.js'
       - 'presence-care.js'
+      - 'self-care.js'
       - 'presence-done.js'
       - 'inner-compass.js'
       - 'cleaning-square.js'
