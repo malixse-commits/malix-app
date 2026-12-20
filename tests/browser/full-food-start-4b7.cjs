@@ -32,7 +32,7 @@ module.exports=async function fullFoodStart({root,origin,documents,api,anon,sdk,
   p.on('pageerror',e=>{errors.push(e.message);console.error('4B7 FULL browser error',e.stack?.slice(0,450))});
   p.on('response',r=>{if(r.request().resourceType()==='script'&&r.status()!==200)errors.push('script '+fileOf(r.url())+' '+r.status())});
   if(idb){
-   await p.exposeFunction('recordLegacyAccess',(action,key)=>{if(action==='getItem')reads.add(key);else writes.push([action,key])});
+   await p.exposeFunction('recordLegacyAccess',(action,key,probe)=>{if(action==='getItem')reads.add(key);else writes.push([action,key,probe])});
    await p.addInitScript(()=>{
     // Observe actual calls, without returning substituted values or dropping writes.
     const audit=window.foodStartAudit={writes:[],reads:[],receipts:[]};
@@ -41,8 +41,9 @@ module.exports=async function fullFoodStart({root,origin,documents,api,anon,sdk,
      Storage.prototype[action]=function(...args){
       if(this===localStorage){
        const key=String(args[0]??'*');
-       if(action==='getItem')audit.reads.push(key);else audit.writes.push([action,key]);
-       window.recordLegacyAccess(action,key).catch(()=>{});
+       const probe=action!=='getItem'&&key.startsWith('lswt-')&&new Error().stack.includes('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2');
+       if(action==='getItem')audit.reads.push(key);else audit.writes.push([action,key,probe]);
+       window.recordLegacyAccess(action,key,probe).catch(()=>{});
       }
       return original.apply(this,args);
      };
@@ -123,9 +124,18 @@ module.exports=async function fullFoodStart({root,origin,documents,api,anon,sdk,
  await grant(a.id);
  const {c,p}=await boot(true);
  const raw=async()=> (await durable(p)).raw;
+ // The SDK probes storage availability once per document. Require exact matched
+ // set/remove pairs, an SDK call site, and no retained keys. No app key is exempt.
+ const verifyProbes=ops=>{
+  assert.equal(ops.length%2,0,JSON.stringify(ops));
+  for(let i=0;i<ops.length;i+=2){
+   const key=ops[i][1];assert.match(key,/^lswt-0\.\d+0\.\d+$/);
+   assert.deepEqual(ops.slice(i,i+2),[['setItem',key,true],['removeItem',key,true]]);
+  }
+ };
  const checked=async()=>{
   const audit=await p.evaluate(()=>({writes:foodStartAudit.writes,keys:Object.keys(localStorage),reads:foodStartAudit.reads.filter(k=>/^malix-(?:meals|cooked-recipes|user-recipes-v1|recipe-favorites-v1|week-plan-v1|smart-kitchen-v1|shopping-list-v1|inventory-v1|food-)/.test(k))}));
-  assert.deepEqual(audit,{writes:[],keys:[],reads:[]});assert.deepEqual(writes,[]);assert.deepEqual(network,[]);assert.deepEqual(errors,[]);
+  verifyProbes(audit.writes);assert.deepEqual(audit.keys,[]);assert.deepEqual(audit.reads,[]);verifyProbes(writes);assert.deepEqual(network,[]);assert.deepEqual(errors,[]);
  };
  const receipt=async(label,action)=>{
   const before=await durable(p),start=await p.evaluate(()=>foodStartAudit.receipts.length);
@@ -184,10 +194,11 @@ module.exports=async function fullFoodStart({root,origin,documents,api,anon,sdk,
   assert.deepEqual(await raw(),final);await checkOld(p);await history(p,today);await expect(ref.locator('[name=liked]')).toHaveValue('Matstund i helheten');
   await go(p,'foodToday');await expect(p.locator('#foodTodayMeals article')).toHaveCount(2);await checked();
   pass('reconnect, automatic cloud receipt, full reload and current and historical navigation');
+  console.log('4B7 FULL SDK probe pairs',writes.length/2);
   console.log('4B7 FULL observed legacy reads during food',JSON.stringify([...reads].sort()));
   const month=await p.evaluate(period=>window.malixMonthSnapshotBuilder.buildMonthSnapshot(period).summary.mealsCount,today.slice(0,7));
   console.log('4B7 FULL dependency probe',JSON.stringify({generalMonthMeals:month,expectedMeals:2,water:await p.evaluate(()=>document.querySelector('#waterSummary')?.textContent??'unmounted'),legacyReads:[...reads].sort()}));
-  assert.deepEqual(writes,[]);assert.deepEqual(await raw(),final);
+  verifyProbes(writes);assert.deepEqual(await raw(),final);
   const logout=async()=>{try{return await call(p,'signOut')}catch(e){if(!/logout-state/.test(e.message))throw e;return 'busy'}};
   await expect.poll(logout,{timeout:15000}).toBe('signed-out');await expect(p.locator('main')).toBeHidden();
   await autoLogin(p,b);assert.equal(await migrateWhenIdle(p,b),'active');await expect(p.locator('main')).toBeVisible();
@@ -199,7 +210,7 @@ module.exports=async function fullFoodStart({root,origin,documents,api,anon,sdk,
   await list(p,'Endast FREE');await expect.poll(async()=> (await durable(p)).dirty,{timeout:20000}).toBe(false);
   const second=await raw();assert.deepEqual(JSON.parse(second[sk]).map(x=>x.text),['Endast FREE']);assert.equal(second[kk],b.exported.raw[kk]);
   assert.deepEqual((await row('malix_4b5_state',b.id,b.token)).state,second);assert.deepEqual((await row('malix_4b5_state',a.id,a.token)).state,final);
-  assert.deepEqual(errors,[]);assert.deepEqual(network,[]);assert.deepEqual(writes,[]);assert.deepEqual(await p.evaluate(()=>Object.keys(localStorage)),[]);
+  assert.deepEqual(errors,[]);assert.deepEqual(network,[]);verifyProbes(writes);assert.deepEqual(await p.evaluate(()=>Object.keys(localStorage)),[]);
   pass('same full page logout and FREE login, empty history, independent list, retained PLUS data, no parallel local or legacy cloud writes in the journey');
  }finally{await c.close()}
  if(sourceError)throw sourceError;
