@@ -1,8 +1,20 @@
 (() => {
+ const store=window.malixActiveStorage;
+ const snapshots='malix-reflection-snapshots-v1';
+ const unavailable='Månadsuppgifterna kan inte visas just nu.';
+ const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
  const KEYS={care:'malix-self-care-v1',presence:'malix-presence-reflections-v1',meals:'malix-meals',cleaning:'malix-cleaning-square-v2',compass:'malix-inner-compass-v1',time:'malix-my-time-v1',sleep:'malix-sleep-reflection-v1',direction:'malix-month-direction-v1'};
  const MONTHS=['januari','februari','mars','april','maj','juni','juli','augusti','september','oktober','november','december'];
  const esc=v=>String(v??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
- const read=(k,f)=>{try{return JSON.parse(localStorage.getItem(k)||JSON.stringify(f))}catch{return f}};
+ const read=(k,f)=>{
+  if(store){
+   const raw=store.get(k);
+   if(raw===null)return f;
+   const data=JSON.parse(raw);
+   if(Array.isArray(f)?!Array.isArray(data)||!data.every(object):!object(data))throw Error(unavailable);
+   return data;
+  }
+  try{return JSON.parse(localStorage.getItem(k)||JSON.stringify(f))}catch{return f}};
  const save=(k,v)=>localStorage.setItem(k,JSON.stringify(v));
  const mk=d=>{const x=new Date(d);return Number.isNaN(x.getTime())?'':`${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,'0')}`};
  const label=k=>{const [y,m]=k.split('-').map(Number);return `${MONTHS[m-1]} ${y}`};
@@ -22,8 +34,14 @@
  function monthSupportData(d){const kinds={};d.care.forEach(x=>{const t=String(x.type||'').replace(/^[^A-Za-zÅÄÖåäö]+\s*/,'')||'Omsorg';kinds[t]=(kinds[t]||0)+1});if(d.presence.length)kinds.Närvaro=d.presence.length;return {topChoices:Object.entries(kinds).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([label,count])=>({label,count}))}}
  function support(d){const top=monthSupportData(d).topChoices;if(top.length)return `<p>Det du oftast valde för dig själv var <strong>${top.map(x=>`${esc(x.label)} (${x.count})`).join(', ')}</strong>. Det säger inte vad du borde göra mer av, men det kan vara värt att känna efter vad av detta som faktiskt hjälpte.</p>`;return '<p class="note">När du har några sparade stunder kan appen hjälpa dig att se vad du oftast återvände till.</p>'}
  function buildMonthSnapshot(period){const key=String(period??'').trim();if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(key))throw new TypeError('period måste vara YYYY-MM.');const d=collect(key),summary=monthSummaryData(d),sleep=monthSleepData(d);return {period:key,snapshotAt:new Date().toISOString(),summary,patterns:{observations:monthPatternObservations(d)},support:monthSupportData(d),sleep}}
- function saveMonthSnapshotForPeriod(targetPeriod){const period=String(targetPeriod??'').trim();if(!period)throw new TypeError('targetPeriod krävs.');const api=window.malixReflectionSnapshots;if(!api||typeof api.setMonth!=='function')throw new TypeError('Snapshotlagret är inte tillgängligt.');const snapshot=buildMonthSnapshot(period);if(!snapshot||snapshot.period!==period)throw new TypeError('Månadssnapshotens period matchar inte målperioden.');const saved=api.setMonth(period,snapshot);renderSavedMonthSnapshot();return saved}
- function readSavedMonthSnapshot(period){const api=window.malixReflectionSnapshots;return api&&typeof api.getMonth==='function'?api.getMonth(period):undefined}
+ function saveMonthSnapshotForPeriod(targetPeriod){if(store)throw Error(unavailable);const period=String(targetPeriod??'').trim();if(!period)throw new TypeError('targetPeriod krävs.');const api=window.malixReflectionSnapshots;if(!api||typeof api.setMonth!=='function')throw new TypeError('Snapshotlagret är inte tillgängligt.');const snapshot=buildMonthSnapshot(period);if(!snapshot||snapshot.period!==period)throw new TypeError('Månadssnapshotens period matchar inte målperioden.');const saved=api.setMonth(period,snapshot);renderSavedMonthSnapshot();return saved}
+ function readSavedMonthSnapshot(period){
+  if(store){
+   const all=read(snapshots,{months:{}});
+   if(!object(all.months)||Object.hasOwn(all.months,period)&&!object(all.months[period]))throw Error(unavailable);
+   return all.months[period]??null;
+  }
+  const api=window.malixReflectionSnapshots;return api&&typeof api.getMonth==='function'?api.getMonth(period):undefined}
  function snapshotDateLabel(value){const d=new Date(value);return Number.isNaN(d.getTime())?String(value||''):d.toLocaleString('sv-SE',{day:'numeric',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit'})}
  function savedMonthSummaryHtml(value){const x=value||{},circles=x.compassCounts||{},tc=x.timeCounts||{};return `<div class="recipe-grid"><article class="summary-card"><span>🌿 Omsorg</span><strong>${Number(x.careAndPresenceCount)||0}</strong><small>sparade stunder</small></article><article class="summary-card"><span>🍽️ Mat</span><strong>${Number(x.mealsCount)||0}</strong><small>registreringar</small></article><article class="summary-card"><span>🧹 Hemmet</span><strong>${Number(x.cleaningDoneCount)||0}</strong><small>gjorda saker</small></article><article class="summary-card"><span>🧭 Kompassen</span><strong>${Number(x.compassCount)||0}</strong><small>avstämningar</small></article><article class="summary-card"><span>😴 Sömn</span><strong>${Number(x.sleepCount)||0}</strong><small>morgonreflektioner</small></article><article class="summary-card"><span>🌙 Drömmar</span><strong>${Number(x.dreamCount)||0}</strong><small>morgnar med drömminne</small></article></div><p class="note">🟢 ${Number(circles.green)||0} · 🔵 ${Number(circles.blue)||0} · 🔴 ${Number(circles.red)||0} &nbsp; | &nbsp; Min tid: 🟥${Number(tc.red)||0} 🟨${Number(tc.yellow)||0} 🟩${Number(tc.green)||0} 🟦${Number(tc.blue)||0}</p>`}
  function savedMonthPatternsHtml(value){const observations=Array.isArray(value)?value:[];return observations.length?`<h4>🧭 Sparade observationer</h4>${observations.map(x=>`<p>• ${esc(x)}</p>`).join('')}`:'<p class="note">Inga sparade observationer finns i den här månadssammanställningen.</p>'}
@@ -33,9 +51,51 @@
  function previousDirection(key){const p=read(KEYS.direction,{})[previous(key)];if(!p||![p.keep,p.less,p.more,p.try].some(Boolean))return'';return `<section class="panel calm"><p class="eyebrow">Från ${esc(label(previous(key)))}</p><h3>🌱 Det här ville jag ta med mig</h3>${p.keep?`<p><strong>Ha med mig:</strong><br>${esc(p.keep)}</p>`:''}${p.less?`<p><strong>Mindre av:</strong><br>${esc(p.less)}</p>`:''}${p.more?`<p><strong>Mer av:</strong><br>${esc(p.more)}</p>`:''}${p.try?`<p><strong>Prova:</strong><br>${esc(p.try)}</p>`:''}<p class="note">När du ser tillbaka på månaden: fick något av detta plats? Du behöver inte ha lyckats med allt.</p></section>`}
  function directionForm(key){const x=read(KEYS.direction,{})[key]||{};return `<section class="panel calm"><h3>🌱 Min riktning nästa månad</h3><p>Utgå gärna från det du har sett i återblicken. Det här är en riktning, inte ett krav eller något du måste lyckas med.</p><label><strong>Det här vill jag ha med mig</strong><textarea id="monthKeep" rows="2" placeholder="Något som fungerade eller kändes viktigt …">${esc(x.keep||'')}</textarea></label><label><strong>Det här vill jag göra mindre av</strong><textarea id="monthLess" rows="2" placeholder="Något som tog mer än det gav …">${esc(x.less||'')}</textarea></label><label><strong>Det här behöver jag mer av</strong><textarea id="monthMore" rows="2" placeholder="Något jag vill ge mer plats …">${esc(x.more||'')}</textarea></label><label><strong>Något jag vill prova</strong><textarea id="monthTry" rows="2" placeholder="Ett litet försök, om jag vill …">${esc(x.try||'')}</textarea></label><button type="button" class="primary" id="saveMonthDirection">Spara min riktning</button><p id="monthDirectionStatus" class="status"></p><p class="note">Alla fält är frivilliga. Det är också okej att inte välja någon riktning just nu.</p></section>`}
  let selected=current();
- function render(){const root=ensure(),d=collect(selected),ms=months();root.innerHTML=`<button type="button" class="back" data-my-month-back>← Hem</button><p class="eyebrow">Se tillbaka</p><h2>🌿 Min månad – ${esc(label(selected))}</h2><p class="subtitle">Här möts det du har sparat i appens olika delar. Syftet är att hjälpa dig se din vardag – inte att bedöma den.</p><section class="panel"><label>Visa månad <select id="myMonthSelect">${ms.map(m=>`<option value="${m}"${m===selected?' selected':''}>${esc(label(m))}</option>`).join('')}</select></label></section>${previousDirection(selected)}<section class="panel"><h3>Den här månaden i korthet</h3>${summary(d)}</section><section class="panel calm"><h3>😴 Sömn & 🌙 drömmar</h3>${sleepReflection(d)}</section><section class="panel"><h3>🧭 Mönster jag kan vara nyfiken på</h3>${patterns(d)}</section><section class="panel calm"><h3>💚 Det här återvände jag till</h3>${support(d)}</section><section id="savedMonthSnapshot" class="panel calm"><p class="eyebrow">Historik</p><h3>💾 Sparad månadssammanställning</h3><p class="note">Ett sparat och fryst resultat för samma valda månad.</p><div id="savedMonthSnapshotBody"></div></section>${directionForm(selected)}`;root.querySelector('[data-my-month-back]').onclick=()=>{root.classList.remove('active-view');document.querySelector('#home')?.classList.add('active-view');window.scrollTo({top:0,behavior:'smooth'})};root.querySelector('#myMonthSelect').onchange=e=>{selected=e.target.value;render()};root.querySelector('#saveMonthDirection').onclick=()=>{const all=read(KEYS.direction,{});all[selected]={keep:root.querySelector('#monthKeep').value.trim(),less:root.querySelector('#monthLess').value.trim(),more:root.querySelector('#monthMore').value.trim(),try:root.querySelector('#monthTry').value.trim(),savedAt:new Date().toISOString()};save(KEYS.direction,all);root.querySelector('#monthDirectionStatus').textContent='Din riktning är sparad. Nästa månad kan du se tillbaka på den här.'};renderSavedMonthSnapshot()}
+ let identity=null,displayed=null;
+ const fingerprint=()=>JSON.stringify([...Object.values(KEYS),snapshots].map(k=>store.get(k)));
+ function render(){
+  if(!store)return paint();
+  try{
+   identity=store.sessionIdentity();displayed=fingerprint();paint();
+  }catch{
+   const root=ensure();root.replaceChildren();
+   const back=document.createElement('button');back.type='button';back.className='back';back.textContent='← Hem';
+   back.onclick=()=>document.querySelector('#homeButton').click();
+   root.append(back,document.createTextNode(unavailable));displayed=null;
+  }
+ }
+ function paint(){const root=ensure(),d=collect(selected),ms=months();root.innerHTML=`<button type="button" class="back" data-my-month-back>← Hem</button><p class="eyebrow">Se tillbaka</p><h2>🌿 Min månad – ${esc(label(selected))}</h2><p class="subtitle">Här möts det du har sparat i appens olika delar. Syftet är att hjälpa dig se din vardag – inte att bedöma den.</p><section class="panel"><label>Visa månad <select id="myMonthSelect">${ms.map(m=>`<option value="${m}"${m===selected?' selected':''}>${esc(label(m))}</option>`).join('')}</select></label></section>${previousDirection(selected)}<section class="panel"><h3>Den här månaden i korthet</h3>${summary(d)}</section><section class="panel calm"><h3>😴 Sömn & 🌙 drömmar</h3>${sleepReflection(d)}</section><section class="panel"><h3>🧭 Mönster jag kan vara nyfiken på</h3>${patterns(d)}</section><section class="panel calm"><h3>💚 Det här återvände jag till</h3>${support(d)}</section><section id="savedMonthSnapshot" class="panel calm"><p class="eyebrow">Historik</p><h3>💾 Sparad månadssammanställning</h3><p class="note">Ett sparat och fryst resultat för samma valda månad.</p><div id="savedMonthSnapshotBody"></div></section>${directionForm(selected)}`;root.querySelector('[data-my-month-back]').onclick=()=>{root.classList.remove('active-view');document.querySelector('#home')?.classList.add('active-view');window.scrollTo({top:0,behavior:'smooth'})};root.querySelector('#myMonthSelect').onchange=e=>{selected=e.target.value;render()};let expected=store?.capture(KEYS.direction),editing=false;
+ const status=root.querySelector('#monthDirectionStatus');
+ root.querySelectorAll('textarea').forEach(el=>el.oninput=()=>{editing=true;status.textContent=''});
+ root.querySelector('#saveMonthDirection').onclick=async()=>{
+  const fields={keep:root.querySelector('#monthKeep').value.trim(),less:root.querySelector('#monthLess').value.trim(),more:root.querySelector('#monthMore').value.trim(),try:root.querySelector('#monthTry').value.trim()};
+  if(store){
+   try{
+    await store.saveMonthDirection(selected,fields,expected);
+    if(!status.isConnected)return;
+    expected=store.capture(KEYS.direction);
+    displayed=fingerprint();editing=false;
+   }catch{status.textContent='Kunde inte spara. Kontrollera uppgifterna och öppna månaden igen.';return}
+  }else{
+   const all=read(KEYS.direction,{});all[selected]={...fields,savedAt:new Date().toISOString()};save(KEYS.direction,all);
+  }
+  status.textContent='Din riktning är sparad. Nästa månad kan du se tillbaka på den här.'};
+  root.refreshMonth=()=>{
+   if(!store.ready()||identity!==store.sessionIdentity()){root.replaceChildren();selected=current();return}
+   if(fingerprint()!==displayed){
+    if(editing){status.textContent='Månadsuppgifterna har ändrats. Kontrollera dem innan du fortsätter.';return}
+    render();
+   }else if(!editing)expected=store.capture(KEYS.direction);
+  };
+  renderSavedMonthSnapshot()}
  function addHomeCard(){const home=document.querySelector('#home');if(!home||home.querySelector('[data-my-month]'))return;const daily=home.querySelector('[data-calm-open="dailyOverview"]')?.closest('section');const sec=document.createElement('section');sec.className='panel';sec.style.marginTop='10px';sec.dataset.myMonth='1';sec.innerHTML='<button type="button" class="secondary" data-open-my-month style="width:100%;text-align:left">🌿 <strong>Min månad</strong> <span style="float:right">→</span></button>';daily?.after(sec)||home.appendChild(sec);sec.querySelector('[data-open-my-month]').onclick=()=>{selected=current();render();show()}}
  window.malixMonthSnapshotBuilder=Object.freeze({buildMonthSnapshot});
- window.addEventListener('load',renderSavedMonthSnapshot,{once:true});
+ if(store)document.addEventListener('malix-transactional-updated',()=>{
+  const root=document.querySelector('#myMonth');
+  if(!root)return;
+  if(!store.ready()||identity!==store.sessionIdentity()){root.replaceChildren();root.refreshMonth=null;selected=current();displayed=null}
+  else if(root.classList.contains('active-view'))root.refreshMonth?.();
+ });
+ else window.addEventListener('load',renderSavedMonthSnapshot,{once:true});
  addHomeCard();setTimeout(addHomeCard,100);window.malixOpenMyMonth=()=>{selected=current();render();show()};
 })();

@@ -205,7 +205,15 @@ const groups={
  async tabs(t){
   const {p,c}=t;const q=await c.newPage();
   try{
-   await q.goto(origin);await ready(q);await open(p,'myTime');await open(q,'myTime');
+   await q.goto(origin);await ready(q);
+   // Account readiness can precede the delayed init() of my-time-mobile.js.
+   for(const [label,page] of [['A',p],['B',q]]){
+    const mounted=await page.locator('#myTime').count();
+    console.log('G4B7-08 before navigation',label,'mounted',mounted);
+    await expect(page.locator('#myTime')).toBeAttached();
+    await open(page,'myTime');
+    console.log('G4B7-08 visible',label);
+   }
    await fill(p,'Flik A');await fill(q,'Flik B');
    // No artificial data change between form opening and actual clicks.
    await Promise.all([time(p).locator('#save').click(),time(q).locator('#save').click()]);

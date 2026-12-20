@@ -20,7 +20,8 @@ module.exports=async function fullFoodStart({root,origin,documents,api,anon,sdk,
  const today=new Date().toISOString().slice(0,10),past='2020-03-05',old={meal:'Lunch',food:'Äldre testmåltid',date:past+'T12:00:00Z',unknown:29};
  const source={[mk]:JSON.stringify([old]),[day]:JSON.stringify({[past]:{good:'Tidigare dag',foodReflection:{liked:'Äldre matstund',extra:42}}}),
   [kk]:JSON.stringify({stock:[],shopping:[],extra:7}),[wk]:'[]',[sk]:'[]',[ck]:'[]',[fk]:'[]',[rk]:'[]',
-  [water]:JSON.stringify({[today]:350}),'malix-my-time-v1':'[]','malix-future-test':' {"v":23} '};
+  'malix-reflection-snapshots-v1':JSON.stringify({weeks:{},months:{'2020-03':{period:'2020-03',summary:{mealsCount:7}}}}),
+  [water]:JSON.stringify({[today]:350,[past]:175}),'malix-my-time-v1':'[]','malix-future-test':' {"v":23} '};
  const a=await newFixture('whole-plus',source),b=await newFixture('whole-free',{[mk]:'[]',[sk]:'[]',[kk]:JSON.stringify({stock:[{id:'held',item:'Bevarad vara',amount:'1 kg',kind:'raw',place:'Kyl'}],shopping:[]})});
 
  const pass=label=>console.log('4B7 FULL PASS '+label);
@@ -32,8 +33,8 @@ module.exports=async function fullFoodStart({root,origin,documents,api,anon,sdk,
   p.on('pageerror',e=>{errors.push(e.message);console.error('4B7 FULL browser error',e.stack?.slice(0,450))});
   p.on('response',r=>{if(r.request().resourceType()==='script'&&r.status()!==200)errors.push('script '+fileOf(r.url())+' '+r.status())});
   if(idb){
-   await p.exposeFunction('recordLegacyAccess',(action,key,probe)=>{if(action==='getItem')reads.add(key);else writes.push([action,key,probe])});
-   await p.addInitScript(()=>{
+   await c.exposeFunction('recordLegacyAccess',(action,key,probe)=>{if(action==='getItem')reads.add(key);else writes.push([action,key,probe])});
+   await c.addInitScript(()=>{
     // Observe actual calls, without returning substituted values or dropping writes.
     const audit=window.foodStartAudit={writes:[],reads:[],receipts:[]};
     for(const action of ['getItem','setItem','removeItem','clear']){
@@ -184,7 +185,7 @@ module.exports=async function fullFoodStart({root,origin,documents,api,anon,sdk,
   assert.equal(JSON.parse(eaten[mk]).length,3);assert.equal(JSON.parse(eaten[kk]).stock[0].amount,'1 portion');assert.equal(eaten[ck],cooked[ck]);
   await history(p,today);await expect(p.locator('#calendarDayDetail')).toContainText(name);
   const ref=p.locator('[data-food-reflection-form]');await ref.locator('[name=liked]').fill('Matstund i helheten');
-  const final=await receipt('reflection',()=>ref.locator('button[type=submit]').click());
+  let final=await receipt('reflection',()=>ref.locator('button[type=submit]').click());
   assert.equal(JSON.parse(final[day])[today].foodReflection.liked,'Matstund i helheten');assert.deepEqual(JSON.parse(final[day])[past],JSON.parse(source[day])[past]);
   assert.equal(final[wk],planned[wk]);assert.equal(final[sk],a.exported.raw[sk]);assert.equal(final[water],source[water]);assert.equal(final['malix-future-test'],source['malix-future-test']);assert.deepEqual(answers,[]);
   await checked();pass('one durable commit per action across cooking, leftover meal, overview and reflection; preserved history and untouched fields');
@@ -197,18 +198,76 @@ module.exports=async function fullFoodStart({root,origin,documents,api,anon,sdk,
   console.log('4B7 FULL SDK probe pairs',writes.length/2);
   console.log('4B7 FULL observed legacy reads during food',JSON.stringify([...reads].sort()));
   const month=await p.evaluate(period=>window.malixMonthSnapshotBuilder.buildMonthSnapshot(period).summary.mealsCount,today.slice(0,7));
-  console.log('4B7 FULL dependency probe',JSON.stringify({generalMonthMeals:month,expectedMeals:2,water:await p.evaluate(()=>document.querySelector('#waterSummary')?.textContent??'unmounted'),legacyReads:[...reads].sort()}));
-  verifyProbes(writes);assert.deepEqual(await raw(),final);
+  assert.equal(month,2);
+  const openMonth=async()=>{
+   await p.locator('#homeButton').click();await p.locator('#home [data-open-my-month]').click();
+   await expect(p.locator('#myMonth')).toBeVisible();
+  };
+  const count=p.locator('#myMonth .summary-card').filter({hasText:'🍽️ Mat'}).first().locator('strong');
+  await openMonth();await expect(count).toHaveText('2');
+  await p.locator('#myMonthSelect').selectOption('2020-03');await expect(count).toHaveText('1');
+  await expect(p.locator('#savedMonthSnapshotBody')).toContainText('7');
+  assert.deepEqual(await raw(),final);await checked();
+  pass('G4B7-05 two actual meals, one historical meal, frozen snapshot unchanged');
+  const openWater=async page=>{
+   await go(page,'foodToday');const host=page.locator('#waterHost');
+   if(!await host.evaluate(el=>el.open))await host.locator('summary').click();
+   await expect(page.locator('#waterSummary')).toHaveText('350 ml idag');
+  };
+  await openWater(p);
+  const popup=p.waitForEvent('popup');await p.evaluate(()=>{window.open(location.href,'_blank')});
+  const tab=await popup;await tab.waitForFunction(()=>window.malixActiveStorage?.ready());await openWater(tab);
+  await c.setOffline(true);await Promise.all([p,tab].map(page=>page.waitForFunction(()=>!navigator.onLine)));
+  const before=await durable(p);
+  await Promise.all([p,tab].map(page=>page.locator('#quickWaterButton').click()));
+  await Promise.all([p,tab].map(page=>expect(page.locator('#waterSummary')).toHaveText('750 ml idag')));
+  const concurrent=await durable(p);assert.equal(concurrent.revision,before.revision+2);assert.equal(concurrent.dirty,true);
+  await tab.close();
+  await p.locator('#waterOpen').click();
+  await receipt('correction',()=>p.locator('[data-water="-200"]').click());
+  await expect(p.locator('#waterSummary')).toHaveText('550 ml idag');
+  await p.locator('#waterCustom input').fill('125');
+  const added=await receipt('custom amount',()=>p.locator('#waterCustom button').click());
+  await expect(p.locator('#waterCustomStatus')).toContainText('Mängden är sparad');
+  assert.deepEqual(JSON.parse(added[water]),{[today]:675,[past]:175});assert.deepEqual({...added,[water]:final[water]},final);
+  assert.deepEqual((await row('malix_4b5_state',a.id,a.token)).state,final);final=added;
+  await c.setOffline(false);await expect.poll(async()=> (await durable(p)).dirty,{timeout:20000}).toBe(false);
+  assert.deepEqual((await row('malix_4b5_state',a.id,a.token)).state,final);
+  await p.reload();await p.waitForFunction(()=>window.malixActiveStorage?.ready());
+  await expect(p.locator('#waterSummary')).toHaveText('675 ml idag');await checked();
+  assert.deepEqual(await raw(),final);
+  pass('G4B7-06 350 ml, two concurrent offline tabs, correction, custom amount, old day, sync and reload 675 ml');
+  await openMonth();await expect(count).toHaveText('2');
+  const requests=[];
+  p.on('response',r=>{if(new URL(r.url()).pathname==='/auth/v1/logout'&&r.request().method()==='POST')requests.push(r)});
   const logout=async()=>{try{return await call(p,'signOut')}catch(e){if(!/logout-state/.test(e.message))throw e;return 'busy'}};
   await expect.poll(logout,{timeout:15000}).toBe('signed-out');await expect(p.locator('main')).toBeHidden();
+  const statuses=requests.map(r=>r.status());
+  console.log('4B7 FULL logout HTTP',statuses);
+  assert.ok(statuses[0]>=200&&statuses[0]<300);
+  assert.ok(statuses.length===1||statuses.length===2&&[200,204,403].includes(statuses[1]));
+  if(statuses[1]===403){
+   const code=(await requests[1].json()).error_code;
+   console.log('4B7 FULL SDK second response',code);
+   assert.equal(code,'session_not_found');
+  }
+  assert.ok(await p.evaluate(()=>!malixActiveStorage.ready()&&!malixTransactionalCloud.identity()&&!Object.keys(sessionStorage).some(k=>/^sb-.*-auth-token$/.test(k))));
+  await expect(p.locator('#myMonth')).toBeEmpty();
+  await expect(p.locator('#waterSummary')).toContainText('Ingen översikt');
+  assert.equal(await p.evaluate(period=>{try{malixMonthSnapshotBuilder.buildMonthSnapshot(period);return false}catch{return true}},today.slice(0,7)),true);
+  await expect(p.locator('#malixAuthGate')).toBeVisible();await expect(p.locator('main')).toBeHidden();
+  pass('G4B7-07 confirmed server logout before SDK cleanup, no active session or stale month and water after logout');
   await autoLogin(p,b);assert.equal(await migrateWhenIdle(p,b),'active');await expect(p.locator('main')).toBeVisible();
   assert.equal(await p.evaluate(()=>malixActiveStorage.foodPlan()),'free');assert.deepEqual(await raw(),b.exported.raw);
   await go(p,'foodToday');await expect(p.locator('#foodTodayMeals')).not.toContainText(name);await expect(p.locator('#foodTodayMeals article')).toHaveCount(0);
   await go(p,'recipeBank');await expect(p.locator('#userRecipeResults')).not.toContainText(name);
   await go(p,'foodHelpHub');await p.locator('#foodHelpHub [data-book=home]').click();await expect(p.locator('.book-results')).toContainText('Skriv en råvara');
   assert.deepEqual(await p.evaluate(()=>malixGetKitchenStock()),[]);
+  await openMonth();await expect(count).toHaveText('0');await expect(p.locator('#myMonthSelect option[value="2020-03"]')).toHaveCount(0);
+  await go(p,'foodToday');await expect(p.locator('#waterSummary')).toHaveText('0 ml idag');
+  await p.locator('#waterHost summary').click();await p.locator('#quickWaterButton').click();await expect(p.locator('#waterSummary')).toHaveText('200 ml idag');
   await list(p,'Endast FREE');await expect.poll(async()=> (await durable(p)).dirty,{timeout:20000}).toBe(false);
-  const second=await raw();assert.deepEqual(JSON.parse(second[sk]).map(x=>x.text),['Endast FREE']);assert.equal(second[kk],b.exported.raw[kk]);
+  const second=await raw();assert.deepEqual(JSON.parse(second[sk]).map(x=>x.text),['Endast FREE']);assert.equal(second[kk],b.exported.raw[kk]);assert.deepEqual(JSON.parse(second[water]),{[today]:200});
   assert.deepEqual((await row('malix_4b5_state',b.id,b.token)).state,second);assert.deepEqual((await row('malix_4b5_state',a.id,a.token)).state,final);
   assert.deepEqual(errors,[]);assert.deepEqual(network,[]);verifyProbes(writes);assert.deepEqual(await p.evaluate(()=>Object.keys(localStorage)),[]);
   pass('same full page logout and FREE login, empty history, independent list, retained PLUS data, no parallel local or legacy cloud writes in the journey');
