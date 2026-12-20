@@ -251,13 +251,15 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   console.log('4B7 FULL offline tab closure observation',JSON.stringify(stateAfterClose));
   await expect(p.locator('main')).toBeVisible();
   await expect(p.locator('#waterSummary')).toHaveText('675 ml idag');
-  assert.ok(await p.evaluate(()=>malixAccountDataReady()&&malixActiveStorage.ready()&&!navigator.onLine));
+  assert.ok(await p.evaluate(()=>malixAccountDataReady()&&malixActiveStorage.ready()));
   await openMonth();await expect(count).toHaveText('2');
   await go(p,'foodToday');await expect(p.locator('#foodTodayMeals article')).toHaveCount(2);
   await history(p,past);await expect(p.locator('#calendarDayDetail')).toContainText(old.food);
   await p.waitForTimeout(5500);
-  assert.ok(await p.evaluate(()=>malixAccountDataReady()&&malixActiveStorage.ready()&&!navigator.onLine));
+  assert.ok(await p.evaluate(()=>malixAccountDataReady()&&malixActiveStorage.ready()));
   assert.deepEqual(await raw(),final);
+  assert.equal((await durable(p)).dirty,true);
+  assert.notDeepEqual((await row('malix_4b5_state',a.id,a.token)).state,final);
   pass('G4B7-06 continuous offline availability after popup closure for water, month, meals and history');
   await c.setOffline(false);
   await p.waitForFunction(()=>window.malixActiveStorage?.ready(),null,{timeout:30000});

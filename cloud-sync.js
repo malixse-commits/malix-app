@@ -366,14 +366,14 @@
   function startTransactionalIntegration(config){
     if(location.hostname!=='127.0.0.1'||new URL(config.url).origin!=='http://127.0.0.1:54321'||new URL(config.bridge,location.origin).origin!==location.origin||!window.MalixTransactionalStorage||!window.supabase)throw Error('integration-only');
     const sdk=window.supabase.createClient(config.url,config.anonKey,{auth:{persistSession:true,autoRefreshToken:!config.manualTest,detectSessionInUrl:false,storage:sessionStorage}});
-    let proof=null,access=null,generation=0,busy=false,conflict=null,expiryTimer=null,syncTimer=null,gateOpen=null,refreshing=false,waking=false;const automatic=!config.manualTest;
+    let proof=null,access=null,generation=0,busy=false,conflict=null,expiryTimer=null,syncTimer=null,gateOpen=null,refreshing=false,waking=false,offlineInterval=!navigator.onLine;const automatic=!config.manualTest;
     const store=window.MalixTransactionalStorage.mountForIntegration({name:config.name,session:()=>proof,cloudMerge:mergeSnapshotsV1,refreshFoodPlan:config.foodKitchen===true?refreshKitchenPlan:null});
     const fail=code=>Object.assign(Error(code),{code});
     const require=(v,code)=>{if(!v)throw fail(code)};
     const active=()=>proof&&Date.now()<proof.expires;
     const notify=()=>{document.dispatchEvent(new CustomEvent('malix-transactional-updated'));if(automatic){const open=!active()||!store.ready();if(open!==gateOpen){gateOpen=open;if(open)showGate();else hideGate()}}};
     const traceAvailability=(event,detail)=>{if(config.traceAvailability===true)console.info('4B7 availability',event,detail??'',navigator.onLine)};
-    function invalidate(reason='lifecycle'){traceAvailability('invalidate',reason);generation++;clearTimeout(expiryTimer);clearTimeout(syncTimer);expiryTimer=null;syncTimer=null;proof=null;access=null;conflict=null;store.invalidate();notify()}
+    function invalidate(reason='lifecycle'){traceAvailability('invalidate',reason);offlineInterval=false;generation++;clearTimeout(expiryTimer);clearTimeout(syncTimer);expiryTimer=null;syncTimer=null;proof=null;access=null;conflict=null;store.invalidate();notify()}
     function claims(session){const x=session.access_token.split('.')[1];return JSON.parse(atob(x.replace(/-/g,'+').replace(/_/g,'/')))}
     function guard(g){require(g===generation&&active(),'account-or-session')}
     async function bridge(token,action,args={}){
@@ -385,10 +385,20 @@
       require(current.phase!=='deleted','deleted');require(current.phase==='active','phase');return current
     }
     function rawRow(r){require(r&&typeof r.version==='string'&&r.state&&typeof r.state==='object'&&!Array.isArray(r.state),'invalid-remote');return{version:r.version,raw:r.state}}
-    async function verify(session,g){
+    async function verify(session,g,background=false){
       require(session?.access_token,'signed-out');
       const {data,error}=await sdk.auth.getUser(session.access_token);
-      if(error){traceAvailability('verify-error',String(error.name||'unknown')+' '+String(error.status??'unknown'));throw fail('authentication')}
+      if(error){
+        traceAvailability('verify-error',String(error.name||'unknown')+' '+String(error.status??'unknown'));
+        // A transport failure during a known offline interval is not a
+        // successful verification. Do not change the existing proof, access
+        // credential, deadline, entitlement, or generation. Explicit sign-in
+        // and refresh, expired proofs and server denials still fail closed.
+        if(background&&offlineInterval&&g===generation&&active()&&store.ready()&&
+           error.name==='AuthRetryableFetchError'&&error.status===0)
+          throw fail('offline-transport');
+        throw fail('authentication')
+      }
       const c=claims(session);
       require(g===generation&&data.user?.id===c.sub&&typeof c.session_id==='string'&&c.exp*1000>Date.now(),'authentication');
       const status=await bridge(session.access_token,'status');
@@ -401,7 +411,7 @@
         require(g===generation,'account-or-session');
         if(!entitlement.error)foodPlan=entitlement.data?'plus':'free';
       }
-      proof={owner:data.user.id,session:c.session_id,verified:true,expires:c.exp*1000,foodPlan};access=session.access_token;
+      proof={owner:data.user.id,session:c.session_id,verified:true,expires:c.exp*1000,foodPlan};access=session.access_token;offlineInterval=false;
       clearTimeout(expiryTimer);expiryTimer=setTimeout(()=>{if(g===generation)invalidate('expired')},Math.max(0,proof.expires-Date.now()));
       return status
     }
@@ -544,7 +554,7 @@
       try{
         const c=claims(session);
         if(proof&&proof.owner===c.sub&&proof.session===c.session_id){
-          const status=await verify(session,g);guard(g);
+          const status=await verify(session,g,true);guard(g);
           if(status.phase==='deleted'){await store.clearDeleted({phase:'deleted',owner:proof.owner});invalidate();return}
           // Retry a pending logout after a transient network failure, even
           // when the page was not reloaded. Do not reopen an empty record.
@@ -555,7 +565,7 @@
           notify()
         }else if(!proof){await openVerified(session,g)}
         scheduleSync()
-      }catch(e){if(g===generation&&['authentication','session','deleted','foreign-local-state'].includes(e.code))invalidate(e.code)}
+      }catch(e){if(g===generation&&['authentication','session','deleted','foreign-local-state'].includes(e.code))invalidate(e.code);else if(e.code==='offline-transport')traceAvailability('deferred','offline-transport')}
       finally{refreshing=false}
     }
     async function wake(){
@@ -586,6 +596,7 @@
         else if(target.closest('[data-cloud-delete]')&&window.confirm('Radera dina synkade uppgifter?')){try{await erase()}catch{setStatus('Raderingen behöver återupptas.')}}
       });
       document.addEventListener('malix-transactional-updated',()=>{if(!busy)scheduleSync()});
+      window.addEventListener('offline',()=>{offlineInterval=true});
       window.addEventListener('online',wake);window.addEventListener('focus',wake);
       document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')wake()});
       setInterval(wake,5000);
