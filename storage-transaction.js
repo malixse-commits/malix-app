@@ -601,6 +601,45 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null,refreshFo
    return {record,result:token(record),write:true};
   });
  }
+ // The compass is FREE and independent of the time/meal day locks.
+ // Only the requested action on today's exact record can be committed.
+ function mutateCompass(date,command,expected){
+  const op=copy(command),t=copy(expected),key=op.action==='daily'?'malix-daily-compass-v2':'malix-inner-compass-v1';
+  const fields=['circle','why','notice','need','compassion','takeaway'];
+  check(dateOK(date)&&['add','edit','deepen','delete','daily'].includes(op.action),'invalid-operation');
+  if(['add','edit'].includes(op.action))check(obj(op.fields)&&Object.keys(op.fields).length===fields.length&&fields.every(k=>typeof op.fields[k]==='string')&&['','green','blue','red'].includes(op.fields.circle)&&Object.values(op.fields).some(Boolean),'invalid-operation');
+  if(op.action==='daily')check(typeof op.noticedToday==='string'&&typeof op.takeWithMe==='string','invalid-operation');
+  if(op.action==='deepen')check(typeof op.deeper==='string','invalid-operation');
+  return run('readwrite',(r,s)=>{
+   authorized(r,s);expectedKey(r,t,key);
+   const now=new Date(),current=now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0')+'-'+String(now.getDate()).padStart(2,'0');
+   check(date===current,'stale');
+   const all=t.raw===null?{}:JSON.parse(t.raw);check(obj(all),'invalid-shape');
+   const old=all[date],stamp=now.toISOString();
+   if(op.action==='daily'){
+    check(old===undefined||obj(old),'invalid-shape');
+    all[date]={...old,noticedToday:op.noticedToday,takeWithMe:op.takeWithMe,updatedAt:stamp};
+   }else{
+    check(old===undefined||obj(old)||Array.isArray(old)&&old.every(obj),'invalid-shape');
+    const entries=old===undefined?[]:Array.isArray(old)?old:[{...old,id:old.id||'legacy-'+date,savedAt:old.savedAt||new Date(date+'T12:00:00').toISOString()}];
+    const ids=entries.map(x=>x.id);
+    check(ids.every(x=>typeof x==='string'&&x.length>0)&&new Set(ids).size===ids.length,'invalid-shape');
+    if(op.action==='add')entries.push({...op.fields,id:'compass-'+crypto.randomUUID(),savedAt:stamp,systemReflection:{}});
+    else{
+     const index=entries.findIndex(x=>x.id===op.id);check(index>=0,'stale');
+     const row=entries[index];
+     if(op.action==='edit')entries[index]={...row,...op.fields,editedAt:stamp};
+     else if(op.action==='deepen'){
+      check(row.systemReflection===undefined||obj(row.systemReflection),'invalid-shape');
+      entries[index]={...row,systemReflection:{...row.systemReflection,deeper:op.deeper,answeredAt:stamp}};
+     }else entries.splice(index,1);
+    }
+    all[date]=entries;
+   }
+   const record={...r,revision:r.revision+1,dirty:true,raw:{...r.raw,[key]:JSON.stringify(all)}};
+   return {record,result:token(record),write:true};
+  });
+ }
  function adjustWater(date,delta){
   check(dateOK(date)&&Number.isSafeInteger(delta)&&(delta>0||delta===-200),'invalid-operation');
   const start=token(ensure());
@@ -735,7 +774,7 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null,refreshFo
   for(const d of dependencies)requireCurrent(d);
   return commit({version:t.version,expected:[t,...dependencies.filter(d=>d.key!==k)].map(d=>[d.key,d.raw]),changes:[[k,JSON.stringify(v)]],date,lockPolicy});
  }
- const api=Object.freeze({bootstrap,refresh,resumeVerified,prepareVerified,syncView,settleSync,recordConflict,listConflicts,restoreConflictCopy,recoveryCopies,lifecycleView,beginLifecycle,releaseClean,clearDeleted,invalidate(){projection=null},get,capture,captureMany,current,requireCurrent,read,token:v=>versions.get(v),commit,writeDay,adjustWater,saveCleaning,saveMonthDirection,saveReflectionSnapshot,toggleRecipeFavorite,mutateMeal,registerFoodOperation,saveFoodReflection,saveManualKitchen,mutateWeekPlan,mutateUserRecipe,mutateFreeShopping,mutateLegacyInventory,logRecipeMeal,setFoodDayLock,foodOwnDateLocked,normalizeLegacyKitchenNames,setFoodPreferences,foodPlan,foodDateLocked,report,owner:()=>{const s=session();return ownerOK(s)?s.owner:null},sessionIdentity:()=>{const s=session();return ownerOK(s)?s.owner+':'+s.session:null},ready:()=>{try{ensure();return true}catch{return false}},snapshot:()=>copy(ensure().raw),version:()=>token(ensure()),close(){closed=true;projection=null;channel?.close();db?.close();db=null}});
+ const api=Object.freeze({bootstrap,refresh,resumeVerified,prepareVerified,syncView,settleSync,recordConflict,listConflicts,restoreConflictCopy,recoveryCopies,lifecycleView,beginLifecycle,releaseClean,clearDeleted,invalidate(){projection=null},get,capture,captureMany,current,requireCurrent,read,token:v=>versions.get(v),commit,writeDay,adjustWater,mutateCompass,saveCleaning,saveMonthDirection,saveReflectionSnapshot,toggleRecipeFavorite,mutateMeal,registerFoodOperation,saveFoodReflection,saveManualKitchen,mutateWeekPlan,mutateUserRecipe,mutateFreeShopping,mutateLegacyInventory,logRecipeMeal,setFoodDayLock,foodOwnDateLocked,normalizeLegacyKitchenNames,setFoodPreferences,foodPlan,foodDateLocked,report,owner:()=>{const s=session();return ownerOK(s)?s.owner:null},sessionIdentity:()=>{const s=session();return ownerOK(s)?s.owner+':'+s.session:null},ready:()=>{try{ensure();return true}catch{return false}},snapshot:()=>copy(ensure().raw),version:()=>token(ensure()),close(){closed=true;projection=null;channel?.close();db?.close();db=null}});
  let readGeneration=0;
  const refreshVisible=()=>{if(closed||!ownerOK(session()))return;const generation=++readGeneration;refresh().then(()=>{if(generation===readGeneration)document.dispatchEvent(new CustomEvent('malix-transactional-updated'))}).catch(()=>{if(generation===readGeneration){projection=null;document.dispatchEvent(new CustomEvent('malix-transactional-updated'))}})};
  if(channel)channel.onmessage=refreshVisible;

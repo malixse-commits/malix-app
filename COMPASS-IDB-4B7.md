@@ -1,0 +1,9 @@
+# 4B.7 – Min inre kompass (isolerad appstart)
+Bas: 331ae52a2231a213aa03fbf8b7540e001bb767fd.
+
+- `malix-inner-compass-v1`: avstämningar, valfri grön/blå/röd cirkel, ändring, fördjupning och borttagning. Äldre enskilda dagobjekt läses som tidigare, omvandlas endast för den dag som faktiskt ändras. Okända uppgiftsfält, fördjupningsfält och övriga datum bevaras.
+- `malix-daily-compass-v2`: dagens samlade reflektion; övriga datum och okända fält bevaras.
+- `inner-compass.js`: i den isolerade starten läses båda nycklarna endast från den auktoritativa IndexedDB-projektionen. Enbart verifierad session och aktuell avstämd version kan spara via `mutateCompass`. FREE kvarstår; kompassens oberoende från tidens och matens dagslås ändras inte. Frågor, färger, frivillighet och nuvarande layout bevaras. Sparbesked först efter skrivkvitto. Vid avbrott finns osparad text kvar i aktuellt formulär, inte som en extra beständig kopia. Vid inaktuell vy måste användaren läsa om aktuella uppgifter före nytt sparförsök. Vid sessionsförlust eller kontobyte rensas personligt innehåll och utkast.
+- Min dag, vecka, Min månad och översikter läser redan auktoritativ lagring i teststarten. Tidigare frysta sammanfattningar skrivs inte om. Befintlig molnmerge och konfliktarkiv används, ingen ändring av algoritmen.
+- Planerade riktade tester i den fullständiga appstarten: frivilligt färgval, tre cirklar, verkliga formulär, avbrott/återförsök, ändring/fördjupning/borttagning, daglig reflektion, äldre och okända fält, dag- och månadshistorik, offline/synk/omladdning, samtidiga flikar, oberoende kontexter, konfliktarkiv, sessionssuspension och kontobyte. Testresultat redovisas separat från denna kartläggning.
+- Ingen ordinarie aktivering, ingen ändring av main/produktionsdatabas. B4B2-01 och matens intermittenta timeout kvarstår separat. Fysiska mobiler ej verifierade.

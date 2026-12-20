@@ -16,10 +16,13 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
  let target=index;
  for(const tag of tags)if(tag[1]===cdn||['cloud-config.js','cloud-sync.js'].includes(fileOf(tag[1])))target=target.replace(tag[0],'');
  target=target.replace(tags[0][0],()=>'<script src="/storage-transaction.js"></script><script src="'+cdn+'"></script><script>window.MALIX_TRANSACTIONAL_TEST='+JSON.stringify(config)+'</script><script src="/cloud-sync.js"></script>'+tags[0][0]);
- const mk='malix-meals',ck='malix-cooked-recipes',rk='malix-user-recipes-v1',fk='malix-recipe-favorites-v1',wk='malix-week-plan-v1',kk='malix-smart-kitchen-v1',sk='malix-shopping-list-v1',day='malix-my-day-v1',water='malix-water-v1',clean='malix-cleaning-square-v2';
+ const mk='malix-meals',ck='malix-cooked-recipes',rk='malix-user-recipes-v1',fk='malix-recipe-favorites-v1',wk='malix-week-plan-v1',kk='malix-smart-kitchen-v1',sk='malix-shopping-list-v1',day='malix-my-day-v1',water='malix-water-v1',clean='malix-cleaning-square-v2',compass='malix-inner-compass-v1',compassDaily='malix-daily-compass-v2';
  const today=new Date().toISOString().slice(0,10),past='2020-03-05',old={meal:'Lunch',food:'Äldre testmåltid',date:past+'T12:00:00Z',unknown:29};
  const oldClean={rooms:{'Kök':{tasks:['Torka bord','Diska'],priority:['Torka bord'],unknown:9}},schedule:{[new Date().getUTCDay()]:'Kök'},done:{[past]:{'Kök::Torka bord':true,'osäker post':true}},dailyTasks:{[past]:[{id:'old-daily',text:'Äldre uppgift',extra:12}]},reflections:{[past]:{managed:'Äldre text',note:'Bevara',extraUnknown:22}},activityLog:{[past]:[{room:'Kök',text:'Äldre fri registrering',createdAt:1,extra:3}]},futureField:{v:17}};
- const source={[clean]:JSON.stringify(oldClean),[mk]:JSON.stringify([old]),[day]:JSON.stringify({[past]:{good:'Tidigare dag',foodReflection:{liked:'Äldre matstund',extra:42}}}),
+ const oldCompass={circle:'red',why:'Äldre kompassreflektion',notice:'Äldre upplevelse',unknown:29,systemReflection:{noticed:'Äldre fördjupning',extra:12}};
+ const oldCompassToday={circle:'green',why:'Syntetisk tidigare avstämning',unknown:17,systemReflection:{extra:31}};
+ const oldDailyCompass={noticedToday:'Äldre daglig kompass',takeWithMe:'Äldre text',unknown:42};
+ const source={[compass]:JSON.stringify({[past]:oldCompass,[today]:oldCompassToday}),[compassDaily]:JSON.stringify({[past]:oldDailyCompass,[today]:{unknown:77}}),[clean]:JSON.stringify(oldClean),[mk]:JSON.stringify([old]),[day]:JSON.stringify({[past]:{good:'Tidigare dag',foodReflection:{liked:'Äldre matstund',extra:42}}}),
   [kk]:JSON.stringify({stock:[],shopping:[],extra:7}),[wk]:'[]',[sk]:'[]',[ck]:'[]',[fk]:'[]',[rk]:'[]',
   'malix-reflection-snapshots-v1':JSON.stringify({weeks:{},months:{'2020-03':{period:'2020-03',summary:{mealsCount:7}}}}),
   [water]:JSON.stringify({[today]:350,[past]:175}),'malix-my-time-v1':'[]','malix-future-test':' {"v":23} '};
@@ -137,7 +140,7 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   }
  };
  const checked=async()=>{
-  const audit=await p.evaluate(()=>({writes:foodStartAudit.writes,keys:Object.keys(localStorage),reads:foodStartAudit.reads.filter(k=>/^malix-(?:meals|cooked-recipes|user-recipes-v1|recipe-favorites-v1|week-plan-v1|smart-kitchen-v1|shopping-list-v1|inventory-v1|cleaning-square-v2|food-)/.test(k))}));
+  const audit=await p.evaluate(()=>({writes:foodStartAudit.writes,keys:Object.keys(localStorage),reads:foodStartAudit.reads.filter(k=>/^malix-(?:meals|cooked-recipes|user-recipes-v1|recipe-favorites-v1|week-plan-v1|smart-kitchen-v1|shopping-list-v1|inventory-v1|cleaning-square-v2|inner-compass-v1|daily-compass-v2|food-)/.test(k))}));
   verifyProbes(audit.writes);assert.deepEqual(audit.keys,[]);assert.deepEqual(audit.reads,[]);verifyProbes(writes);assert.deepEqual(network,[]);assert.deepEqual(errors,[]);
  };
  const receipt=async(label,action)=>{
@@ -429,6 +432,112 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
    pass('CLEAN-IDB-03 separate browser contexts with independent sessions preserve exact divergent cleaning versions and durable conflict archive after reload');
   }finally{await secondDevice.c.close()}
 
+  const openCompass=async page=>{
+   await page.locator('#homeButton').click();await page.locator('#home [data-calm-open=careHub]').click();
+   await page.locator('#careHub [data-calm-open=compassHub]').click();
+   await page.locator('#compassHub [data-compass-open=compassReflect]').click();
+   await expect(page.locator('#compassReflect')).toBeVisible();
+  };
+  const compassList=page=>page.locator('#compassTodayList');
+  const expandCompass=async page=>{
+   const details=page.locator('#compassReflect details.panel').filter({has:page.locator('#compassTodayList')}).first();
+   if(!await details.evaluate(x=>x.open))await details.locator(':scope > summary').click();
+  };
+  await openCompass(p);await expandCompass(p);
+  await expect(compassList(p)).toContainText('Syntetisk tidigare avstämning');
+  await c.setOffline(true);
+  await p.locator('#compassWhy').fill('Syntetisk blå avstämning');await p.locator('#compassCircle').selectOption('blue');
+  const beforeCompassAbort=await durable(p),beforeCompassReceipts=await p.evaluate(()=>foodStartAudit.receipts.length);
+  await abortCleaning(p);await p.locator('#saveCompass').click();
+  await expect(p.locator('#compassStatus')).toContainText('kunde inte sparas');await expect(p.locator('#compassWhy')).toHaveValue('Syntetisk blå avstämning');
+  assert.equal(await p.evaluate(()=>window.cleanAborted),1);assert.deepEqual(await durable(p),beforeCompassAbort);
+  assert.equal(await p.evaluate(()=>foodStartAudit.receipts.length),beforeCompassReceipts);
+  let compassRaw=await receipt('compass retry',()=>p.locator('#saveCompass').click());
+  await expect(compassList(p)).toContainText('Syntetisk blå avstämning');
+  for(const [color,label] of [['red','Syntetisk röd avstämning'],['','Syntetisk utan färg']]){
+   await p.locator('#compassWhy').fill(label);await p.locator('#compassCircle').selectOption(color);
+   compassRaw=await receipt('compass '+color,()=>p.locator('#saveCompass').click());
+   await expect(compassList(p)).toContainText(label);
+  }
+  let entries=JSON.parse(compassRaw[compass])[today];
+  assert.deepEqual(entries.map(x=>x.circle),['green','blue','red','']);
+  const legacy=entries[0].id,blue=entries[1].id,unselected=entries[3].id;
+  assert.equal(entries[0].unknown,17);assert.equal(entries[0].systemReflection.extra,31);
+  const entryCard=(page,id)=>compassList(page).locator('details').filter({has:page.locator('[data-compass-edit="'+id+'"]')});
+  await entryCard(p,legacy).locator('summary').click();await p.locator('[data-compass-edit="'+legacy+'"]').click();
+  await p.locator('#compassNeed').fill('Syntetiskt behov');
+  compassRaw=await receipt('compass edit',()=>p.locator('#saveCompass').click());
+  assert.equal(JSON.parse(compassRaw[compass])[today][0].unknown,17);
+  await entryCard(p,legacy).locator('summary').click();await p.locator('[data-compass-deepen="'+legacy+'"]').click();
+  await p.locator('#compassDeeper').fill('Syntetisk fördjupning');
+  compassRaw=await receipt('compass depth',()=>p.locator('#saveCompassDepth').click());
+  assert.equal(JSON.parse(compassRaw[compass])[today][0].systemReflection.extra,31);
+  await p.locator('#dailyCompassNoticedToday').fill('Dagens syntetiska iakttagelse');
+  await p.locator('#dailyCompassTakeWithMe').fill('Dagens syntetiska text');
+  compassRaw=await receipt('compass daily',()=>p.locator('#saveDailyCompassReflection').click());
+  assert.equal(JSON.parse(compassRaw[compassDaily])[today].unknown,77);
+  await entryCard(p,unselected).locator('summary').click();
+  compassRaw=await receipt('compass remove',()=>p.locator('[data-compass-delete="'+unselected+'"]').click());
+  entries=JSON.parse(compassRaw[compass])[today];assert.equal(entries.length,3);assert.ok(entries.some(x=>x.id===blue));
+  assert.deepEqual(JSON.parse(compassRaw[compass])[past],oldCompass);
+  assert.deepEqual(JSON.parse(compassRaw[compassDaily])[past],oldDailyCompass);
+  assert.deepEqual(await p.evaluate(date=>malixWeekSnapshotBuilder.buildWeekSnapshot(date).days.find(x=>x.date===date).compassCounts,today),{green:1,blue:1,red:1});
+  await checked();
+  final=compassRaw;await c.setOffline(false);await expect.poll(async()=> (await durable(p)).dirty,{timeout:20000}).toBe(false);
+  assert.deepEqual((await row('malix_4b5_state',a.id,a.token)).state,final);
+  await p.reload();await p.waitForFunction(()=>window.malixActiveStorage?.ready());await openCompass(p);await expandCompass(p);
+  await expect(compassList(p)).toContainText('Syntetisk fördjupning');
+  await expect(p.locator('#dailyCompassTakeWithMe')).toHaveValue('Dagens syntetiska text');
+  pass('COMPASS-IDB-01 real UI, optional circle, three colors, edit/deepen/delete, daily reflection, aborted write and retained text, historical fields, offline receipts and synced reload');
+  // Historical reflection UI is already an authoritative reader.
+  await p.locator('#homeButton').click();await p.locator('#home [data-calm-open=dayHub]').click();await p.locator('#dayHub [data-calm-open=reflectionOverview]').click();
+  await p.locator('#reflectionPickDay').fill(past);await p.locator('#reflectionPickDay').dispatchEvent('change');
+  await expect(p.locator('#reflectionDay')).toContainText('Äldre kompassreflektion');
+  await openMonth();await p.locator('#myMonthSelect').selectOption('2020-03');
+  await expect(p.locator('#myMonth .summary-card').filter({hasText:'🧭 Kompassen'}).first().locator('strong')).toHaveText('1');
+  await openCompass(p);await expandCompass(p);
+  const compassPopup=p.waitForEvent('popup');await p.evaluate(()=>window.open(location.href,'_blank'));const compassTab=await compassPopup;
+  await compassTab.waitForFunction(()=>window.malixActiveStorage?.ready());await openCompass(compassTab);
+  await Promise.all([p,compassTab].map(page=>page.waitForLoadState('networkidle')));
+  await c.setOffline(true);
+  await compassTab.locator('#compassWhy').fill('Osparad andra fliken');
+  await p.locator('#compassWhy').fill('Samtidig första fliken');
+  final=await receipt('compass first tab',()=>p.locator('#saveCompass').click());
+  await expect(compassTab.locator('#compassStatus')).toContainText('har ändrats');
+  await compassTab.locator('#saveCompass').click();await expect(compassTab.locator('#compassWhy')).toHaveValue('Osparad andra fliken');
+  assert.deepEqual((await durable(compassTab)).raw,final);
+  await compassTab.close();await expect(compassList(p)).toContainText('Samtidig första fliken');
+  await c.setOffline(false);await expect.poll(async()=> (await durable(p)).dirty,{timeout:20000}).toBe(false);
+  assert.deepEqual((await row('malix_4b5_state',a.id,a.token)).state,final);
+  pass('COMPASS-IDB-02 authoritative day/month history and stale tab draft retained without overwrite, offline tab closure and sync');
+  // True separate contexts with distinct verified sessions. Same entry
+  // edited differently: use the existing durable conflict archive.
+  const compassDevice=await boot(true);
+  try{
+   const dp=compassDevice.p,dc=compassDevice.c;await autoLogin(dp,a);await dp.waitForFunction(()=>window.malixActiveStorage?.ready());
+   const base=await raw();assert.deepEqual((await durable(dp)).raw,base);
+   assert.notEqual(await p.evaluate(()=>malixTransactionalCloud.identity().session),await dp.evaluate(()=>malixTransactionalCloud.identity().session));
+   await Promise.all([p,dp].map(page=>openCompass(page)));await Promise.all([p,dp].map(page=>expandCompass(page)));
+   await Promise.all([c,dc].map(ctx=>ctx.setOffline(true)));
+   for(const [page,label] of [[p,'Kompass enhet A'],[dp,'Kompass enhet B']]){
+    await entryCard(page,blue).locator('summary').click();await page.locator('[data-compass-edit="'+blue+'"]').click();
+    await page.locator('#compassWhy').fill(label);await page.locator('#saveCompass').click();await expect(compassList(page)).toContainText(label);
+   }
+   const first=await raw(),second=(await durable(dp)).raw;assert.notEqual(first[compass],second[compass]);
+   await c.setOffline(false);await expect.poll(async()=> (await durable(p)).dirty,{timeout:20000}).toBe(false);
+   await dc.setOffline(false);
+   const archives=()=>call(dp,'conflicts');
+   await expect.poll(async()=> (await archives()).some(x=>x.local[compass]===second[compass]&&x.remote[compass]===first[compass]&&x.base[compass]===base[compass]),{timeout:20000}).toBe(true);
+   assert.deepEqual((await durable(dp)).raw,second);
+   await dp.reload();await dp.waitForFunction(()=>window.malixActiveStorage?.ready());
+   assert.ok((await archives()).some(x=>x.local[compass]===second[compass]&&x.remote[compass]===first[compass]));
+   assert.deepEqual((await durable(dp)).raw,second);assert.deepEqual((await row('malix_4b5_state',a.id,a.token)).state,first);
+   await openCompass(dp);await dp.locator('#compassWhy').fill('Osparad kompass i inaktiv session');
+   await call(dp,'suspend');await expect(dp.locator('#compassWhy')).toHaveValue('');await expect(compassList(dp)).toBeEmpty();
+   final=first;
+  }finally{await compassDevice.c.close()}
+  await openCompass(p);await p.locator('#compassWhy').fill('Osparad privat kompasstext');
+  pass('COMPASS-IDB-03 independent same-account sessions preserve competing compass edit versions and conflict after reload');
   // Reopen views after the additional cleaning reload so the existing sign-out
   // assertions still verify real populated DOM rather than unmounted elements.
   await openMonth();await expect(count).toHaveText('2');
@@ -458,6 +567,8 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   }
   assert.ok(await p.evaluate(()=>!malixActiveStorage.ready()&&!malixTransactionalCloud.identity()&&!Object.keys(sessionStorage).some(k=>/^sb-.*-auth-token$/.test(k))));
   await expect(p.locator('#myMonth')).toBeEmpty();
+  await expect(p.locator('#compassWhy')).toHaveValue('');
+  await expect(p.locator('#compassTodayList')).toBeEmpty();
   await expect(p.locator('#cleaningToday')).not.toContainText('Syntetisk dagsuppgift');
   await expect(p.locator('#cleaningStructure')).not.toContainText('Syntetiskt rum');
   await expect(p.locator('#waterSummary')).toContainText('Ingen översikt');
@@ -478,6 +589,11 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   await p.locator('#addTodayCleaningTask').click();await expect(p.locator('#cleaningToday')).toContainText('FREE egen uppgift');
   await openClean(p,'cleaningStep');await p.locator('[data-support-room="K%C3%B6k"]').click();await expect(p.locator('[data-step-done]')).toBeVisible();
   assert.equal(await p.evaluate(async()=>{const store=malixActiveStorage,t=store.capture('malix-cleaning-square-v2');try{await store.saveCleaning(JSON.stringify({...JSON.parse(t.raw),rooms:{'Otillåtet':{tasks:[]}}}),t,'structure');return false}catch{return true}}),true);
+  await openCompass(p);await expect(compassList(p)).not.toContainText('Kompass enhet A');
+  await expect(p.locator('#compassWhy')).toHaveValue('');
+  await p.locator('#compassWhy').fill('FREE kompass');await p.locator('#compassCircle').selectOption('red');await p.locator('#saveCompass').click();
+  await expect(compassList(p)).toContainText('FREE kompass');
+  pass('COMPASS-IDB-04 logout clears previous saved and unsaved compass text, distinct FREE account can register');
   await go(p,'foodToday');await expect(p.locator('#waterSummary')).toHaveText('0 ml idag');
   await p.locator('#waterHost summary').click();await p.locator('#quickWaterButton').click();await expect(p.locator('#waterSummary')).toHaveText('200 ml idag');
   await list(p,'Endast FREE');await expect.poll(async()=> (await durable(p)).dirty,{timeout:20000}).toBe(false);

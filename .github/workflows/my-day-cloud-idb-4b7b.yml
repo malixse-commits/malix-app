@@ -33,6 +33,7 @@ on:
       - 'styles.css'
       - 'my-month.js'
       - 'water-tracker.js'
+      - 'inner-compass.js'
       - 'cleaning-square.js'
       - 'cleaning-reflection-history-edit.js'
       - 'cleaning-flex-log.js'
