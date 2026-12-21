@@ -293,6 +293,12 @@
       document.querySelector('#foodQuantityDialog[open]')?.close();
     };
     document.addEventListener('malix-account-data-ready',onAccount);
+    // Legacy search hides private results during sync or entitlement verification.
+    // Re-evaluate the existing query when the real gates settle, without weakening them.
+    if(!window.malixActiveStorage){
+      document.addEventListener('malix-legacy-sync-settled',onAccount);
+      document.addEventListener('malix-entitlement-changed',onAccount);
+    }
     if(window.malixActiveStorage)document.addEventListener('malix-transactional-updated',()=>{if(owner!==accountIdentity()||!store.ready())onAccount()});
     function chooseMeal(type){
       if(!manualPanel.hidden&&manualInput.value.trim()&&!window.malixPrepareMealDraftForSave(form))return;
