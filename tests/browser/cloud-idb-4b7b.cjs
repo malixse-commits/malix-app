@@ -46,6 +46,9 @@ const server=http.createServer(async(req,res)=>{
     const r=await row('malix_4b5_state',id.uid,token);if(!r)throw Error('missing active row');out={ok:true,state:r.state,version:r.updated_at}
    }else if(c.action==='save')out=await gw.save(token,c.expected,c.state);
    else if(c.action==='erase')out=await gw.erase(token);
+   else if(c.action==='delete-identity')out=await gw.deleteIdentity(token);
+   else if(c.action==='import-conflicts')out={ok:true,entries:await gw.importConflicts(token)};
+   else if(c.action==='save-import-copy')out=await gw.saveImportCopy(token,c.attempt,c.digest,c.choice);
    else throw Error('unknown action');
    if(holdResponse===c.action){holdResponse=null;await new Promise(resolve=>{held={action:c.action,resolve}})}
    res.end(JSON.stringify(out))

@@ -80,6 +80,11 @@ function gateway({api,anon,db,merge}){
   // Return an exact separate recovery copy. Never replace the active row.
   return {attempt,digest,choice,raw:entry[choice],remoteVersion:entry.remoteVersion};
  }
+ async function saveImportCopy(token,attempt,digest,choice){
+  const id=await identity(token),copy=await recoverImportConflict(token,attempt,digest,choice);
+  return checked(command(id,{action:'save-import-copy',...copy}));
+ }
+ async function deleteIdentity(token){return checked(command(await identity(token),{action:'delete-identity'}))}
  async function checkpoint(token,bundle,expected){
   const id=await identity(token);must(bundle?.format==='malix-4b4-synthetic-v1'&&bundle.state?.owner==='synthetic-'+id.uid&&bundle.state.session===id.sid&&uuid(bundle.state.epoch)&&Number.isSafeInteger(bundle.state.revision)&&bundle.state.revision>0&&rawMap(bundle.state.raw),'foreign-backup');
   const {digest,...payload}=bundle;must(digest===hash(payload),'backup-integrity');
@@ -107,6 +112,6 @@ function gateway({api,anon,db,merge}){
   return checked(command(id,{action:'rollback',seq:checkpoint.seq,manifest:checkpoint.manifest,expected:m.expected,verified_raw:readback,rollback_session:legacy.sid}));
  }
  async function erase(token){return checked(command(await identity(token),{action:'erase'}))}
- return {identity,prepare,activate,initialize,status,save,issueImport,importLegacy,importConflicts,recoverImportConflict,checkpoint,latest,verifyBackup,rollback,erase,sql};
+ return {identity,prepare,activate,initialize,status,save,issueImport,importLegacy,importConflicts,recoverImportConflict,saveImportCopy,deleteIdentity,checkpoint,latest,verifyBackup,rollback,erase,sql};
 }
 module.exports={gateway,hash,stable,eq};

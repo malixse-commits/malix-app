@@ -381,7 +381,9 @@
     const store=window.MalixTransactionalStorage.mountForIntegration({name:config.name,profileMigration:config.profileMigration===true,session:()=>proof,cloudMerge:mergeSnapshotsV1,refreshFoodPlan:config.foodKitchen===true?refreshKitchenPlan:null});
     const profile=config.profileMigration===true;
     let profileVerified=!profile,profileModulesReady=!profile,profileLoad=null,profileRetryBlocked=false;
-    let profileSync='Kontot verifieras.',challenge=null,archiveView=null;
+    let profileSync='Kontot verifieras.',challenge=null,archiveView=null,importPause=null;
+    const deleteMarker='malix-isolated-identity-removal';
+    const pendingIdentity=()=>profile&&proof&&sessionStorage.getItem(deleteMarker)===proof.owner;
     const sourceGet=Storage.prototype.getItem;
     const sourceRead=k=>sourceGet.call(localStorage,k);
     if(profile){
@@ -399,7 +401,7 @@
     const active=()=>proof&&Date.now()<proof.expires;
     const notify=()=>{if(profile)renderProfileAccount();document.dispatchEvent(new CustomEvent('malix-transactional-updated'));if(automatic){const open=!active()||!store.ready()||!profileVerified||!profileModulesReady;if(open!==gateOpen){gateOpen=open;if(open)showGate();else hideGate()}}};
     const traceAvailability=(event,detail)=>{if(config.traceAvailability===true)console.info('4B7 availability',event,detail??'',navigator.onLine)};
-    function invalidate(reason='lifecycle'){profileVerified=!profile;challenge=null;archiveView=null;profileSync='Kontot verifieras.';traceAvailability('invalidate',reason);offlineInterval=false;generation++;clearTimeout(expiryTimer);clearTimeout(syncTimer);expiryTimer=null;syncTimer=null;proof=null;access=null;conflict=null;store.invalidate();renderProfileAccount();notify()}
+    function invalidate(reason='lifecycle'){profileVerified=!profile;challenge=null;archiveView=null;importPause=null;profileSync='Kontot verifieras.';traceAvailability('invalidate',reason);offlineInterval=false;generation++;clearTimeout(expiryTimer);clearTimeout(syncTimer);expiryTimer=null;syncTimer=null;proof=null;access=null;conflict=null;store.invalidate();renderProfileAccount();notify()}
     function claims(session){const x=session.access_token.split('.')[1];return JSON.parse(atob(x.replace(/-/g,'+').replace(/_/g,'/')))}
     function guard(g){require(g===generation&&active(),'account-or-session')}
     async function bridge(token,action,args={}){
@@ -520,6 +522,9 @@
           // the local trusted gateway authenticates the old base, merges or
           // preserves a conflict. Refused imports leave this profile locked.
           const imported=await bridge(access,'profile-import',{exported:source.exported,attempt:status.attempt});guard(g);
+          if(imported.status==='conflict'){
+            importPause={generation:g,owner:proof.owner};throw fail('profile-import-conflict');
+          }
           require(imported.status==='merged','profile-import-conflict');
           remote=rawRow(await bridge(access,'read'));guard(g);
         }
@@ -568,7 +573,7 @@
       const p=accountPanel();
       if(!active()||!profileVerified||!store.ready()){archiveView=null;p.replaceChildren();return}
       if(!p.querySelector('[data-cloud-logout]')){
-        p.innerHTML='<details><summary>Konto &amp; synkning</summary><p data-profile-plan></p><p data-cloud-status role="status"></p><button type="button" data-cloud-push>Synkronisera</button> <button type="button" data-cloud-logout>Logga ut</button><details><summary>Konflikter och återställningskopior</summary><p>Välj en separat kopia. Dina aktiva uppgifter skrivs inte över.</p><button type="button" data-profile-conflicts>Visa sparade kopior</button><div data-profile-archives></div></details><details><summary>Hantera appuppgifter</summary><p>Radering gäller synkade appuppgifter, inte själva inloggningskontot. Äldre original eller återställningsdata i enheten kräver separat beslut.</p><button type="button" data-cloud-delete>Radera mina appuppgifter</button></details></details>';
+        p.innerHTML='<details><summary>Konto &amp; synkning</summary><p data-profile-plan></p><p data-cloud-status role="status"></p><button type="button" data-cloud-push>Synkronisera</button> <button type="button" data-cloud-logout>Logga ut</button><details><summary>Konflikter och återställningskopior</summary><p>Välj en separat kopia. Dina aktiva uppgifter skrivs inte över.</p><button type="button" data-profile-conflicts>Visa sparade kopior</button><div data-profile-archives></div></details><details><summary>Hantera appuppgifter</summary><p>Radering gäller synkade appuppgifter, inte själva inloggningskontot. Äldre original eller återställningsdata i enheten kräver separat beslut.</p><button type="button" data-cloud-delete>Radera mina appuppgifter</button><p>Permanent kontoradering tar även bort inloggningskontot. Kopior på andra enheter kan finnas kvar.</p><button type="button" data-profile-delete-identity>Radera hela kontot permanent</button></details></details>';
       }
       p.querySelector('[data-profile-plan]').textContent=proof.foodPlan==='plus'?'PLUS – verifierad behörighet':proof.foodPlan==='free'?'FREE – verifierad behörighet':'Behörighet kan inte verifieras';
       p.querySelector('[data-cloud-status]').textContent=profileSync;
@@ -604,6 +609,41 @@
       await restoreConflictCopy(button.dataset.profileRestore,button.dataset.profileChoice,selection.version);
       guard(selection.generation);await showProfileArchives();guard(selection.generation);
       profileStatus('Återställningskopia sparad. Aktiva uppgifter och båda konfliktversionerna finns kvar.');
+    }
+    async function showImportPause(g){
+      guard(g);require(importPause?.generation===g&&importPause.owner===proof.owner,'account-or-session');
+      const result=await bridge(access,'import-conflicts');guard(g);
+      const host=gate();setGateOpen(true);
+      host.innerHTML='<div style="max-width:640px;margin:auto;background:white;padding:24px"><h2>Övergången är pausad</h2><p>Två versioner skiljer sig åt. Ingen har skrivits över. Välj en separat kopia; appen förblir pausad.</p><div data-import-entries></div><button type="button" data-import-exit>Logga ut utan att ändra uppgifter</button><p data-gate-status role="status"></p></div>';
+      const list=host.querySelector('[data-import-entries]');
+      const elem=(tag,text)=>{const n=document.createElement(tag);n.textContent=text;return n};
+      for(const entry of result.entries){
+        const group=elem('details','');group.append(elem('summary','Sparad importkonflikt'));
+        for(const [choice,label] of [['local','Äldre enhet'],['remote','Molnets version'],['base','Tidigare gemensam version']]){
+          const detail=elem('details','');detail.append(elem('summary',label),elem('pre',JSON.stringify(entry[choice],null,2)));
+          const btn=elem('button','Spara separat återställningskopia');btn.type='button';btn.dataset.importCopy=choice;btn.dataset.attempt=entry.attempt;btn.dataset.digest=entry.digest;detail.append(btn);group.append(detail)
+        }
+        list.append(group)
+      }
+      if(!result.entries.length)list.append(elem('p','Ingen verifierad kopia kunde hittas. Originalen bevaras.'));
+    }
+    function showIdentityPending(){
+      const host=gate();setGateOpen(true);
+      host.innerHTML='<div style="max-width:520px;margin:auto;background:white;padding:24px"><h2>Kontoradering pågår</h2><p>Appuppgifterna är raderade på servern och den här verifierade lagringen. Otillgängliga enheter kan fortfarande ha kopior. Bekräfta för att radera inloggningskontot permanent.</p><button type="button" data-profile-finish-identity>Bekräfta permanent radering</button><p data-gate-status role="status"></p></div>';
+    }
+    async function finishIdentity(g){
+      guard(g);require(pendingIdentity()&&!retainedProfileData(),'profile-original-retained');
+      const receipt=await bridge(access,'delete-identity');guard(g);require(receipt.phase==='identity-deleted','identity-receipt');
+      sessionStorage.removeItem(deleteMarker);
+      await sdk.auth.signOut({scope:'local'});invalidate();showGate();setStatus('Inloggningskontot och verifierade appuppgifter är raderade. Otillgängliga kopior omfattas inte.');
+    }
+    async function beginIdentityDeletion(){
+      require(profile&&profileVerified&&active()&&store.ready()&&!busy&&!retainedProfileData(),'profile-original-retained');
+      const g=generation;busy=true;
+      try{
+        sessionStorage.setItem(deleteMarker,proof.owner);
+        await store.beginLifecycle('erase');guard(g);notify();await finishErase(g);
+      }finally{busy=false}
     }
     function retainedProfileData(){
       // Retain original, journals, unowned reflections and old recovery
@@ -656,14 +696,18 @@
     }
     async function openVerified(session,g){
       const status=await verify(session,g);guard(g);
-      if(status.phase==='deleted'){await store.clearDeleted({phase:'deleted',owner:proof.owner});invalidate();throw fail('deleted')}
+      if(status.phase==='deleted'){await store.clearDeleted({phase:'deleted',owner:proof.owner});guard(g);
+        if(pendingIdentity()&&!retainedProfileData()){profileRetryBlocked=true;showIdentityPending();return 'delete-pending'}
+        invalidate();throw fail('deleted')}
       if(status.phase==='active'||status.phase==='prepared'){
         const intent=await store.lifecycleView();guard(g);
         if(intent?.kind==='erase'){await finishErase(g);return 'deleted'}
         if(intent?.kind==='logout'){await finishLogout(g);return 'signed-out'}
       }
       if(profile){
-        const remote=await prepareProfile(status,g);guard(g);
+        let remote;
+        try{remote=await prepareProfile(status,g)}catch(e){if(e.code==='profile-import-conflict'){profileRetryBlocked=true;await showImportPause(g);return 'import-paused'}throw e}
+        guard(g);
         if(!store.ready())await store.resumeVerified(remote);guard(g);
         profileVerified=true;
         await loadProfileModules(g);guard(g);renderProfileAccount();notify();scheduleSync();return 'active'
@@ -771,6 +815,7 @@
     async function finishErase(g){
       guard(g);const receipt=await bridge(access,'erase');guard(g);
       await store.clearDeleted({phase:receipt.phase,owner:proof.owner});guard(g);
+      if(pendingIdentity()&&!retainedProfileData()){profileRetryBlocked=true;showIdentityPending();return 'delete-pending'}
       await sdk.auth.signOut({scope:'local'});invalidate();return 'deleted'
     }
     async function erase(){
@@ -839,6 +884,18 @@
           const code=gate().querySelector('[data-profile-code]')?.value.trim(),password=gate().querySelector('[data-profile-new]')?.value||'';
           if(challenge?.kind==='recovery'&&(password.length<8||password!==gate().querySelector('[data-profile-again]')?.value)){setStatus('Ange samma nya lösenord (minst åtta tecken) två gånger.');return}
           try{await finishEmailChallenge(code,password)}catch{setStatus('Koden eller begäran kunde inte verifieras. Begär vid behov en ny kod.')}
+        }else if(profile&&target.closest('[data-import-copy]')){
+          if(busy||!importPause)return;const button=target.closest('[data-import-copy]'),g=generation;busy=true;
+          try{guard(g);require(importPause.owner===proof.owner&&importPause.generation===g,'account-or-session');const r=await bridge(access,'save-import-copy',{attempt:button.dataset.attempt,digest:button.dataset.digest,choice:button.dataset.importCopy});guard(g);require(r.saved,'copy-receipt');setStatus('Separat återställningskopia sparad. Övergången är fortfarande pausad.')}catch{setStatus('Kopian kunde inte bekräftas. Originalen finns kvar. Försök igen.')}finally{busy=false}
+        }else if(profile&&target.closest('[data-import-exit]')){
+          if(!busy){await suspend().catch(()=>{});showGate()}
+        }else if(profile&&target.closest('[data-profile-delete-identity]')){
+          if(window.confirm('Radera hela ditt konto permanent? Appuppgifter, konfliktkopior och inloggning tas bort. Otillgängliga kopior kan finnas kvar.')){
+            try{await beginIdentityDeletion()}catch(e){profileStatus(e.code==='profile-original-retained'?'Radering stoppad: äldre original eller återställningsdata finns kvar. Ingen radering genomfördes.':'Raderingen behöver verifieras igen.')}
+          }
+        }else if(profile&&target.closest('[data-profile-finish-identity]')){
+          if(busy)return;busy=true;const g=generation;
+          try{await finishIdentity(g)}catch{invalidate();showGate();setStatus('Slutförandet kunde inte bekräftas. Försök logga in igen för att kontrollera status.')}finally{busy=false}
         }else if(profile&&target.closest('[data-profile-conflicts]')){try{await showProfileArchives()}catch{profileStatus('Kopiorna kunde inte läsas. Försök igen.')}} 
         else if(profile&&target.closest('[data-profile-restore]')){try{await chooseProfileCopy(target.closest('[data-profile-restore]'))}catch{profileStatus('Kopian sparades inte. Läs in listan igen.')}} 
         else if(target.closest('[data-gate-signup],[data-gate-forgot]'))setStatus('Den funktionen är inte ansluten i testmiljön.')

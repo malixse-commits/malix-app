@@ -23,6 +23,16 @@ create table malix_4b6_private.checkpoints (
  seq bigint generated always as identity, manifest jsonb not null,
  bundle jsonb not null, primary key(user_id,seq)
 );
+-- Separate immutable copies of authenticated import-conflict versions.
+create table malix_4b6_private.import_recoveries (
+ user_id uuid not null references auth.users(id) on delete cascade,
+ attempt uuid not null, digest text not null,
+ choice text not null check(choice in ('local','remote','base')),
+ raw jsonb not null, primary key(user_id,attempt,digest,choice),
+ foreign key(user_id,attempt,digest) references malix_4b6_private.imports(user_id,attempt,digest) on delete cascade
+);
+alter table malix_4b6_private.import_recoveries enable row level security;
+revoke all on malix_4b6_private.import_recoveries from public, anon, authenticated;
 -- Secret stays inside this disposable trusted database. Restarting a gateway
 -- process over the SAME database must not invalidate previously sealed data.
 create table malix_4b6_private.gateway_secret (
@@ -88,6 +98,14 @@ begin
  if action='status' then
   return jsonb_build_object('ok',true,'phase',coalesce(t.phase,'legacy'),'attempt',t.attempt,'legacy_version',oldrow.updated_at,'new_version',newrow.updated_at);
  end if;
+ -- Final identity removal is permitted only after the app-data tombstone.
+ -- The private local gateway has already verified the live owner session.
+ if action='delete-identity' then
+  if t.phase is distinct from 'deleted' then return jsonb_build_object('ok',false,'code','data-not-erased');end if;
+  delete from auth.users where id=uid;
+  if exists(select 1 from auth.users where id=uid) then raise exception 'identity not removed';end if;
+  return jsonb_build_object('ok',true,'phase','identity-deleted');
+ end if;
  if t.phase='deleted' then
   return jsonb_build_object('ok',action='erase','code','deleted');
  end if;
@@ -152,6 +170,16 @@ begin
   else return jsonb_build_object('ok',false,'code','decision');end if;
   insert into malix_4b6_private.imports values(uid,t.attempt,c->>'digest',c->'envelope',out);
   return out;
+ elsif action='save-import-copy' then
+  if t.phase is distinct from 'active' or c->>'choice' not in ('local','remote','base') or not exists(
+   select 1 from malix_4b6_private.imports i where i.user_id=uid and i.attempt=(c->>'attempt')::uuid and i.digest=c->>'digest' and i.outcome->>'status'='conflict'
+  ) then return jsonb_build_object('ok',false,'code','archive-not-found');end if;
+  insert into malix_4b6_private.import_recoveries(user_id,attempt,digest,choice,raw)
+   values(uid,(c->>'attempt')::uuid,c->>'digest',c->>'choice',c->'raw')
+   on conflict(user_id,attempt,digest,choice) do nothing;
+  if not exists(select 1 from malix_4b6_private.import_recoveries r where r.user_id=uid and r.attempt=(c->>'attempt')::uuid and r.digest=c->>'digest' and r.choice=c->>'choice' and r.raw=c->'raw') then
+   return jsonb_build_object('ok',false,'code','copy-mismatch');end if;
+  return jsonb_build_object('ok',true,'saved',true);
  elsif action='list-import-conflicts' then
   return jsonb_build_object('ok',true,'entries',coalesce((select jsonb_agg(jsonb_build_object('attempt',i.attempt,'digest',i.digest,'envelope',i.envelope,'outcome',i.outcome) order by i.attempt,i.digest) from malix_4b6_private.imports i where i.user_id=uid and i.outcome->>'status'='conflict'),'[]'::jsonb));
  elsif action='checkpoint' then

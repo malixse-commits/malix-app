@@ -1196,4 +1196,59 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   assert.equal(await p.evaluate(()=>malixAccountDataReady()),false);
   pass('ACCOUNT-4B-06 explicit app-data erasure, lost receipt, durable tombstone and no resurrection; authentication account remains');
  }finally{documents.set('/index.html',target);await fresh.c.close()}
+
+ // Full identity deletion in a fresh profile with no retained legacy sources.
+ const doomed=await boot(false,true,profileTarget);
+ try{
+  const {p}=doomed;const otherBefore=(await row('malix_4b5_state',f.id,await login(f.email))).state;
+  await loginForm(p,b);await loaded(p);
+  const identity=await call(p,'identity');assert.equal(identity.owner,b.id);
+  const ap=await panel(p);await ap.locator('summary').filter({hasText:'Hantera appuppgifter'}).click();
+  p.once('dialog',d=>d.dismiss());await ap.locator('[data-profile-delete-identity]').click();
+  assert.ok(await row('malix_4b5_state',b.id,await login(b.email)));
+  p.once('dialog',d=>d.accept());await ap.locator('[data-profile-delete-identity]').click();
+  await expect(p.locator('[data-profile-finish-identity]')).toBeVisible({timeout:20000});
+  assert.equal((await durable(p)).mode,'empty');await expect(p.locator('main')).toBeHidden();
+  // Interrupt after app-data removal, before final identity deletion.
+  await p.reload();await expect(p.locator('[data-profile-finish-identity]')).toBeVisible({timeout:20000});
+  await p.locator('[data-profile-finish-identity]').click();
+  await expect(p.locator('[data-gate-status]')).toContainText('Inloggningskontot och verifierade appuppgifter är raderade.',{timeout:20000});
+  await assert.rejects(()=>login(b.email));
+  assert.equal(sessionExists(identity),false);
+  assert.deepEqual((await durable(p)).raw,{});
+  assert.deepEqual((await row('malix_4b5_state',f.id,await login(f.email))).state,otherBefore);
+  await loginForm(p,b);await expect(p.locator('[data-gate-status]')).toContainText('Övergången är inte klar.');
+  pass('FINAL-4B-01 confirmed local identity deletion after interrupted data removal, failed old login and other account unchanged');
+ }finally{documents.set('/index.html',target);await doomed.c.close()}
+
+ // Two independent old profiles change the same historical data before transition.
+ const conflictAccount=await newFixture('legacy-import-conflict',source);
+ const olderA=await boot(false,true),olderB=await boot(false,true);
+ try{
+  for(const entry of [olderA,olderB]){
+   await loginForm(entry.p,conflictAccount);await expect(entry.p.locator('#malixAuthGate')).toBeHidden({timeout:30000});
+   await entry.p.waitForFunction(()=>window.malixAccountDataReady?.(true));
+   await entry.c.setOffline(true);
+   await entry.p.locator('#homeButton').click();await entry.p.locator('#home [data-calm-open=careHub]').click();
+   await entry.p.locator('#careHub [data-care=careRecoverHub]').click();await entry.p.locator('#careRecoverHub [data-care=careSleep]').click();
+   await entry.p.locator('#sleepNeed').fill(entry===olderA?'Äldre konflikt A':'Äldre konflikt B');
+   await entry.p.locator('#saveSleep').click();await expect(entry.p.locator('#sleepStatus')).toContainText('Sparat för idag');
+  }
+  const origA=await sourceMap(olderA.p),origB=await sourceMap(olderB.p);
+  for(const entry of [olderA,olderB]){await entry.p.goto('about:blank');await entry.c.setOffline(false)}
+  documents.set('/index.html',profileTarget);
+  await profileOpen(olderA.p);await loginForm(olderA.p,conflictAccount);await loaded(olderA.p);
+  await profileOpen(olderB.p);await loginForm(olderB.p,conflictAccount);
+  const host=olderB.p.locator('#malixAuthGate');
+  await expect(host).toContainText('Övergången är pausad',{timeout:20000});
+  await expect(olderB.p.locator('main')).toBeHidden();assert.deepEqual(await sourceMap(olderB.p),origB);
+  const detail=host.locator('[data-import-entries] > details').first();await detail.locator(':scope > summary').click();
+  const local=detail.locator(':scope > details').first();await local.locator(':scope > summary').click();
+  await expect(local.locator('pre')).toContainText('Äldre konflikt B');
+  await local.locator('[data-import-copy]').click();await expect(host.locator('[data-gate-status]')).toContainText('Separat återställningskopia sparad.');
+  assert.deepEqual((await row('malix_4b5_state',conflictAccount.id,await login(conflictAccount.email))).state,origA);
+  await olderB.p.reload();await expect(host).toContainText('Övergången är pausad',{timeout:20000});
+  assert.deepEqual(await sourceMap(olderB.p),origB);await expect(olderB.p.locator('main')).toBeHidden();
+  pass('FINAL-4B-02 older-client import conflict shows alternatives and saves separate verified copy, source and cloud remain unchanged after reload');
+ }finally{documents.set('/index.html',target);await olderA.c.close();await olderB.c.close()}
 };
