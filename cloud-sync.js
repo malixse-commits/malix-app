@@ -381,7 +381,7 @@
     const store=window.MalixTransactionalStorage.mountForIntegration({name:config.name,profileMigration:config.profileMigration===true,session:()=>proof,cloudMerge:mergeSnapshotsV1,refreshFoodPlan:config.foodKitchen===true?refreshKitchenPlan:null});
     const profile=config.profileMigration===true;
     let profileVerified=!profile,profileModulesReady=!profile,profileLoad=null,profileRetryBlocked=false;
-    let profileSync='Kontot verifieras.',challenge=null,archiveView=null,importPause=null,recoveryPanelRefresh=null;
+    let profileSync='Kontot verifieras.',challenge=null,archiveView=null,importPause=null,recoveryPanelRefresh=null,logoutFinishing=false;
     const deleteMarker='malix-isolated-identity-removal';
     const pendingIdentity=()=>profile&&proof&&sessionStorage.getItem(deleteMarker)===proof.owner;
     const sourceGet=Storage.prototype.getItem;
@@ -399,7 +399,20 @@
     const fail=code=>Object.assign(Error(code),{code});
     const require=(v,code)=>{if(!v)throw fail(code)};
     const active=()=>proof&&Date.now()<proof.expires;
-    const notify=()=>{if(profile)renderProfileAccount();document.dispatchEvent(new CustomEvent('malix-transactional-updated'));if(automatic){const open=!active()||!store.ready()||!profileVerified||!profileModulesReady;if(open!==gateOpen){gateOpen=open;if(open)showGate();else hideGate()}}};
+    const notify=()=>{if(profile)renderProfileAccount();document.dispatchEvent(new CustomEvent('malix-transactional-updated'));if(automatic){const open=!active()||!store.ready()||!profileVerified||!profileModulesReady;if(open!==gateOpen){gateOpen=open;if(open)showGate();else hideGate()}reflectLogoutGate()}};
+    // SIGNED_OUT hides the old account before the async logout coordinator
+    // returns. Keep the newly visible gate honest until the coordinator unlocks.
+    function reflectLogoutGate(){
+      if(!profile||gateOpen!==true||(!logoutFinishing&&proof))return;
+      const host=document.querySelector('#malixAuthGate');if(!host)return;
+      const message='Utloggningen slutförs. Vänta ett ögonblick.';
+      for(const button of host.querySelectorAll('[data-gate-signin],[data-gate-signup],[data-gate-forgot]')){
+        if(logoutFinishing){button.disabled=true;button.dataset.logoutPending=''}
+        else if(button.hasAttribute('data-logout-pending')){button.disabled=false;delete button.dataset.logoutPending}
+      }
+      const status=host.querySelector('[data-gate-status]');
+      if(status){if(logoutFinishing)status.textContent=message;else if(status.textContent===message)status.textContent=''}
+    }
     const traceAvailability=(event,detail)=>{if(config.traceAvailability===true)console.info('4B7 availability',event,detail??'',navigator.onLine)};
     function invalidate(reason='lifecycle'){const clearPausedGate=profile&&(!!importPause||!!document.querySelector('[data-profile-finish-identity]'));profileVerified=!profile;challenge=null;archiveView=null;importPause=null;recoveryPanelRefresh=null;profileSync='Kontot verifieras.';traceAvailability('invalidate',reason);offlineInterval=false;generation++;clearTimeout(expiryTimer);clearTimeout(syncTimer);expiryTimer=null;syncTimer=null;proof=null;access=null;conflict=null;store.invalidate();renderProfileAccount();notify();if(clearPausedGate&&automatic){showGate();gateOpen=true}}
     function claims(session){const x=session.access_token.split('.')[1];return JSON.parse(atob(x.replace(/-/g,'+').replace(/_/g,'/')))}
@@ -1050,9 +1063,9 @@
     async function transactionSignOut(){
       require(!busy&&active(),'logout-state');const result=await synchronize();
       require(result==='synced','unsynced-or-conflict');
-      const g=generation;busy=true;
+      const g=generation;busy=true;logoutFinishing=profile;
       try{guard(g);await store.beginLifecycle('logout');guard(g);notify();return await finishLogout(g)}
-      finally{busy=false}
+      finally{busy=false;logoutFinishing=false;reflectLogoutGate()}
     }
     async function finishErase(g){
       guard(g);const receipt=await bridge(access,'erase');guard(g);
