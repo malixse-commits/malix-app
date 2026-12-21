@@ -135,10 +135,10 @@ async function run(){
  await p.evaluate(()=>sessionStorage.setItem('malix-selected-meal-type','Lunch'));answers=['3','Kyl',true];await cook.click();await ready();
  const cooked=await read(ck),first=await read(kk);assert.equal(cooked.length,1);assert.equal((await read(mk)).length,1);const rest=first.stock.find(x=>x.kind==='leftover');assert.equal(rest.amount,'3 portion');assert.equal(first.stock.find(x=>x.id==='raw-water').amount,'1 l');assert.equal(first.stock.find(x=>x.id==='raw-water').extra,42);assert.equal(first.extra,7);
  passed('actual cooking creates one meal and cooked record, deducts confirmed raw ingredient once, saves three leftover portions');
- async function openMeal(){
+ async function openMeal(selectRest=true){
   if(await p.locator('#foodLog').isVisible()){await p.locator('#mealForm').evaluate(f=>f.reset());await p.waitForFunction(()=>!document.querySelector('#mealForm textarea[name=food]').value)}
   await p.locator('#homeButton').click();await p.locator('#home [data-calm-open=foodHub]').click();await p.locator('#foodHub [data-calm-open=foodToday]').click();await p.locator('#foodToday [data-calm-open=foodLog]').click();
-  await p.locator('[data-simple-meal=Lunch]').click();await p.locator('#simpleFoodSearch').fill('Syntetisk soppa');answers=['1 portion'];await p.locator('[data-kitchen-stock-id="'+rest.id+'"]').click();
+  await p.locator('[data-simple-meal=Lunch]').click();await p.locator('#simpleFoodSearch').fill('Syntetisk soppa');if(selectRest){answers=['1 portion'];await p.locator('[data-kitchen-stock-id="'+rest.id+'"]').click();}
  }
  // Inject one failure for each write while retaining genuine storage and journal logic.
  for(const target of ['malixSnapshotJournalV1',mk,kk]){
@@ -148,6 +148,35 @@ async function run(){
   assert.deepEqual(await snapshot(),old);assert.equal(await raw('malixSnapshotJournalV1'),null);
   await expect(p.locator('#mealSaved')).not.toContainText('sparad ✓');
   passed('actual meal form rollback after write fault '+target);
+   // TIMEOUT-02: hold an actual read of unchanged server state, not the
+   // readiness function. Type once during sync; releasing the request must
+   // refresh results without retyping or clicking again.
+   await eventually(async()=>{const remote=(await row(ids[0],access[0])).state;return Object.entries(old).every(([k,v])=>remote[k]===v)},'rollback cloud state');
+   await ready();
+   const match=url=>url.origin===api.origin&&url.pathname==='/rest/v1/user_app_state';
+   let release;
+   const held=new Promise(resolve=>{release=resolve});
+   const handler=async route=>{if(route.request().method()==='GET')await held;await route.continue()};
+   await p.route(match,handler);
+   try{
+    // Trigger the registered browser focus listener and its genuine pull.
+    await p.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await p.waitForFunction(()=>window.malixAccountDataReady?.()===true&&window.malixAccountDataReady?.(true)===false);
+    await openMeal(false);
+    const during=await p.evaluate(id=>({ready:window.malixAccountDataReady(true),query:document.querySelector('#simpleFoodSearch').value,visible:!!document.querySelector('[data-kitchen-stock-id="'+id+'"]'),stored:JSON.parse(localStorage.getItem('malix-smart-kitchen-v1')).stock.find(x=>x.id===id)?.amount}),rest.id);
+    console.log('TIMEOUT-02 during '+target+' '+JSON.stringify(during));
+    assert.deepEqual(during,{ready:false,query:'Syntetisk soppa',visible:false,stored:'3 portion'});
+    assert.deepEqual(await snapshot(),old);
+    release();
+    await ready();
+    const after=await p.evaluate(id=>({ready:window.malixAccountDataReady(true),query:document.querySelector('#simpleFoodSearch').value,visible:!!document.querySelector('[data-kitchen-stock-id="'+id+'"]'),stored:JSON.parse(localStorage.getItem('malix-smart-kitchen-v1')).stock.find(x=>x.id===id)?.amount}),rest.id);
+    console.log('TIMEOUT-02 after '+target+' '+JSON.stringify(after));
+    assert.deepEqual(await snapshot(),old);
+    await expect(p.locator('[data-kitchen-stock-id="'+rest.id+'"]')).toBeVisible();
+    assert.equal(await p.locator('#simpleFoodSearch').inputValue(),'Syntetisk soppa');
+    passed('TIMEOUT-02 search refresh after rollback '+target+'; exact app state preserved');
+   }finally{release();await p.unroute(match,handler)}
+
  }
  for(let left=2;left>=0;left--){
   await openMeal();await p.locator('#mealForm button[type=submit]').click();await ready();
