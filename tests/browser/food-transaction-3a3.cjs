@@ -174,6 +174,9 @@ async function run(){
     assert.deepEqual(await snapshot(),old);
     await expect(p.locator('[data-kitchen-stock-id="'+rest.id+'"]')).toBeVisible();
     assert.equal(await p.locator('#simpleFoodSearch').inputValue(),'Syntetisk soppa');
+    assert.match(await p.locator('[data-kitchen-stock-id="'+rest.id+'"]').innerText(),/3 portion/);
+    assert.deepEqual(await snapshot(),old);
+    console.log('TIMEOUT-02 verified visible after sync '+target);
     passed('TIMEOUT-02 search refresh after rollback '+target+'; exact app state preserved');
    }finally{release();await p.unroute(match,handler)}
 
@@ -184,6 +187,9 @@ async function run(){
   assert.equal(row?.amount??null,left?left+' portion':null);assert.equal(state.stock.find(x=>x.id==='raw-water').amount,'1 l');
   assert.equal(state.shopping.some(x=>x.item===recipe.name),false);
   assert.equal((await read(mk)).length,4-left);
+  assert.deepEqual(await read(ck),cooked);
+  assert.equal(state.stock.find(x=>x.id==='raw-water').extra,42);
+  assert.equal(state.extra,7);
   passed('actual leftover meal leaves '+left+' portions without repeated ingredient debit or shopping item');
  }
  const final=await snapshot();await eventually(async()=>{const remote=(await row(ids[0],access[0])).state;return Object.entries(final).every(([k,v])=>remote[k]===v)},'coordinated cloud state');
