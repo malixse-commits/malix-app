@@ -2,7 +2,7 @@
 // No production config is served. Both documents are built from the checked-out index.
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
-module.exports=async function fullFoodStart({sessionExists,root,origin,documents,api,anon,sdk,browser,expect,newFixture,grant,revoke,call,durable,row,password,autoLogin,migrateWhenIdle,login,holdProfileResponse,waitHeld,release}){
+module.exports=async function fullFoodStart({sessionExists,root,origin,documents,api,anon,sdk,browser,expect,newFixture,grant,revoke,call,durable,row,password,autoLogin,migrateWhenIdle,login,holdProfileResponse,waitHeld,release,recoveryTestFault,recoveryTestCounts,recoveryTestExpire}){
  assert.equal(api.origin,'http://127.0.0.1:54321');assert.equal(new URL(origin).hostname,'127.0.0.1');
  const index=fs.readFileSync(path.join(root,'index.html'),'utf8'),tags=[...index.matchAll(/<script src="([^"]+)"><\/script>/g)];
  const cdn='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2',fileOf=url=>new URL(url,origin).pathname.slice(1);
@@ -1553,6 +1553,121 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   assert.deepEqual((await row('malix_4b5_state',conflictAccount.id,returnSession)).state,normalNext);
   assert.deepEqual(await sourceMap(olderB.p),origB);
   pass('RECOVERY-UI-02 stale browser choice blocked after independent ordinary save; no restoration');
+
+  // 2D begins only after unchanged prior 2A–2C checks. No browser applies
+  // a recovery and participating original profiles stay offline.
+  await olderA.c.setOffline(true);await olderB.c.setOffline(true);
+  const immutableLocalA=await sourceMap(olderA.p),immutableLocalB=await sourceMap(olderB.p);
+  const intent=r=>({id:r.id,copyHash:r.copy_hash,expected:r.server_version,confirm:true});
+  async function nextPrep(priorId,version,token=returnSession){
+   return (await preparedRequest(token,'renew-recovery',{id:priorId,selection:{...selection,expected:version}})).receipt;
+  }
+  async function confirm(r,token=returnSession){return (await preparedRequest(token,'confirm-recovery-apply',intent(r))).confirmation}
+  const applyArgs=(r,c)=>({...intent(r),confirmationId:c.id});
+  const zero={originals:0,results:0};
+  await refusedPreparation(returnSession,'confirm-recovery-apply',intent(latestAfter.receipt),'preparation-not-current');
+  let restorePrep=await nextPrep(latestAfter.receipt.id,latestAfter.version);
+  await refusedPreparation(returnSession,'confirm-recovery-apply',{...intent(restorePrep),confirm:false},'invalid-confirmation');
+  await refusedPreparation(returnSession,'confirm-recovery-apply',{...intent(restorePrep),copyHash:'0'.repeat(64)},'confirmation-mismatch');
+  await refusedPreparation(otherToken,'confirm-recovery-apply',intent(restorePrep),'preparation-not-found');
+  await refusedPreparation(returnSession,'apply-recovery',{...intent(restorePrep),confirmationId:require('node:crypto').randomUUID()},'confirmation-mismatch');
+  const expired=await confirm(restorePrep);
+  assert.deepEqual(await confirm(restorePrep),expired);
+  assert.equal(recoveryTestExpire(restorePrep.id),1);
+  await refusedPreparation(returnSession,'confirm-recovery-apply',intent(restorePrep),'confirmation-expired');
+  await refusedPreparation(returnSession,'apply-recovery',applyArgs(restorePrep,expired),'confirmation-expired');
+  assert.deepEqual(recoveryTestCounts(restorePrep.id),zero);
+  await preparedRequest(returnSession,'cancel-recovery-preparation',{id:restorePrep.id});
+  // A new session cannot inherit a revoked session's explicit confirmation.
+  restorePrep=await nextPrep(restorePrep.id,latestAfter.version);
+  const temporary=await login(conflictAccount.email),revokedIntent=await confirm(restorePrep,temporary);
+  await refusedPreparation(secondSession,'apply-recovery',applyArgs(restorePrep,revokedIntent),'confirmation-mismatch');
+  const logout2D=await fetch(api.origin+'/auth/v1/logout?scope=local',{method:'POST',headers:{apikey:anon,Authorization:'Bearer '+temporary}});assert.ok(logout2D.ok);
+  const invalidSession=await preparationRequest(temporary,'apply-recovery',applyArgs(restorePrep,revokedIntent));
+  assert.equal(invalidSession.status,409);assert.ok(['authentication','session'].includes(invalidSession.body.code));
+  await preparedRequest(returnSession,'cancel-recovery-preparation',{id:restorePrep.id});
+  await refusedPreparation(returnSession,'apply-recovery',applyArgs(restorePrep,revokedIntent),'preparation-not-current');
+  assert.deepEqual(recoveryTestCounts(restorePrep.id),zero);
+  assert.deepEqual((await row('malix_4b5_state',conflictAccount.id,returnSession)).state,normalNext);
+  pass('RECOVERY-APPLY-01 explicit exact confirmation, expired and revoked sessions, wrong account, cancellation and no writes');
+
+  restorePrep=await nextPrep(restorePrep.id,latestAfter.version);
+  const staleIntent=await confirm(restorePrep);
+  const newer={...normalNext,'malix-recovery-2d-test':'{"ordinary":"newer independent version"}'};
+  const newerSave=await preparedRequest(secondSession,'save',{expected:latestAfter.version,state:newer});
+  await refusedPreparation(returnSession,'apply-recovery',applyArgs(restorePrep,staleIntent),'stale');
+  assert.deepEqual(recoveryTestCounts(restorePrep.id),zero);
+  assert.deepEqual((await row('malix_4b5_state',conflictAccount.id,returnSession)).state,newer);
+  await preparedRequest(returnSession,'cancel-recovery-preparation',{id:restorePrep.id});
+  restorePrep=await nextPrep(restorePrep.id,newerSave.version);
+  const finalIntent=await confirm(restorePrep);
+  const finalArgs=applyArgs(restorePrep,finalIntent);
+  await refusedPreparation(otherToken,'apply-recovery',finalArgs,'preparation-not-found');
+  await refusedPreparation(secondSession,'apply-recovery',finalArgs,'confirmation-mismatch');
+  const beforeFault=await row('malix_4b5_state',conflictAccount.id,returnSession);
+  // Failure is injected by the trusted local test runner precisely at result
+  // insertion, AFTER original insert, active replacement and status update.
+  assert.equal(recoveryTestFault(true),true);
+  try{await refusedPreparation(returnSession,'apply-recovery',finalArgs,'database-command')}
+  finally{assert.equal(recoveryTestFault(false),true)}
+  assert.deepEqual(await row('malix_4b5_state',conflictAccount.id,returnSession),beforeFault);
+  assert.deepEqual(recoveryTestCounts(restorePrep.id),zero);
+  assert.equal((await preparedRequest(returnSession,'read-recovery-preparation',{id:restorePrep.id})).receipt.status,'prepared');
+  await refusedPreparation(returnSession,'read-recovery-result',{id:restorePrep.id},'result-not-found');
+  pass('RECOVERY-APPLY-02 independent newer version refused; result insertion failure rolls back active data, original and preparation status');
+
+  // Lose the response AFTER commit. Independent ordinary writer was using
+  // the previous version; its in-flight request must be refused, as must
+  // conflicting cancellation. Repeated apply returns the original receipt.
+  holdProfileResponse('apply-recovery');
+  const interrupted=new AbortController();
+  const lostApply=preparationRequest(returnSession,'apply-recovery',finalArgs,interrupted.signal).then(()=>false,()=>true);
+  await waitHeld();
+  const exact=await preparedRequest(secondSession,'read-recovery-result',{id:restorePrep.id});
+  assert.deepEqual(exact.result.raw,origB);
+  assert.deepEqual(exact.backup.raw,newer);
+  assert.equal(exact.backup.server_version,restorePrep.server_version);
+  assert.equal(exact.result.backup_id,exact.backup.id);
+  assert.equal(exact.result.confirmation_id,finalIntent.id);
+  const afterApply=await row('malix_4b5_state',conflictAccount.id,returnSession);
+  assert.deepEqual(afterApply.state,origB);
+  assert.equal(Date.parse(afterApply.updated_at),Date.parse(exact.result.applied_version));
+  assert.notEqual(afterApply.updated_at,beforeFault.updated_at);
+  const [replayA,replayB,concurrentSave,concurrentCancel]=await Promise.all([
+   preparedRequest(returnSession,'apply-recovery',finalArgs),
+   preparedRequest(returnSession,'apply-recovery',finalArgs),
+   preparationRequest(secondSession,'save',{expected:restorePrep.server_version,state:normalNext}),
+   preparationRequest(secondSession,'cancel-recovery-preparation',{id:restorePrep.id})
+  ]);
+  assert.deepEqual(replayA,exact);assert.deepEqual(replayB,exact);
+  assert.equal(concurrentSave.status,409);assert.equal(concurrentSave.body.code,'stale');
+  assert.equal(concurrentCancel.status,409);assert.equal(concurrentCancel.body.code,'already-applied');
+  interrupted.abort();release();assert.equal(await lostApply,true);
+  assert.deepEqual(recoveryTestCounts(restorePrep.id),{originals:1,results:1});
+  assert.deepEqual(await row('malix_4b5_state',conflictAccount.id,returnSession),afterApply);
+  assert.equal((await preparedRequest(returnSession,'read-recovery-preparation',{id:restorePrep.id})).receipt.status,'applied');
+  await refusedPreparation(otherToken,'read-recovery-result',{id:restorePrep.id},'preparation-not-found');
+  await refusedPreparation(returnSession,'confirm-recovery-apply',intent(restorePrep),'preparation-not-current');
+  const freshReader=await login(conflictAccount.email);
+  assert.deepEqual(await preparedRequest(freshReader,'read-recovery-result',{id:restorePrep.id}),exact);
+  await refusedPreparation(freshReader,'apply-recovery',finalArgs,'confirmation-mismatch');
+  assert.deepEqual(await row('user_app_state',conflictAccount.id,returnSession),legacyBefore);
+  assert.deepEqual(await row('malix_4b5_state',f.id,otherToken),otherBefore);
+  assert.deepEqual((await preparedRequest(returnSession,'list-import-copies')).copies,copiesBefore);
+  assert.deepEqual((await preparedRequest(returnSession,'import-conflicts')).entries,conflictsBefore);
+  assert.deepEqual(await sourceMap(olderA.p),immutableLocalA);assert.deepEqual(await sourceMap(olderB.p),immutableLocalB);
+  pass('RECOVERY-APPLY-03 lost application response, exact replacement and original, concurrent old write and cancel rejected, idempotent result, account isolation');
+
+  // A legitimate later save is not undone by a delayed duplicate apply.
+  const subsequent={...origB,'malix-recovery-2d-after':'{"new":"post restoration"}'};
+  const subsequentSaved=await preparedRequest(secondSession,'save',{expected:exact.result.applied_version,state:subsequent});
+  assert.deepEqual(await preparedRequest(returnSession,'apply-recovery',finalArgs),exact);
+  const lastActive=await row('malix_4b5_state',conflictAccount.id,returnSession);
+  assert.deepEqual(lastActive.state,subsequent);assert.equal(Date.parse(lastActive.updated_at),Date.parse(subsequentSaved.version));
+  assert.deepEqual(await preparedRequest(freshReader,'read-recovery-result',{id:restorePrep.id}),exact);
+  assert.deepEqual(recoveryTestCounts(restorePrep.id),{originals:1,results:1});
+  pass('RECOVERY-APPLY-04 retry after newer ordinary save returns historical receipt without overwriting newer active data');
+
 
  }finally{documents.set('/index.html',target);await olderA.c.close();await olderB.c.close()}
 

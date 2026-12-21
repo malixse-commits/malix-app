@@ -55,6 +55,9 @@ const server=http.createServer(async(req,res)=>{
    else if(c.action==='read-recovery-preparation')out=await gw.readRecoveryPreparation(token,c.id);
    else if(c.action==='cancel-recovery-preparation')out=await gw.cancelRecoveryPreparation(token,c.id);
    else if(c.action==='renew-recovery')out=await gw.renewRecovery(token,c.id,c.selection);
+   else if(c.action==='confirm-recovery-apply')out=await gw.confirmRecoveryApply(token,c.id,c);
+   else if(c.action==='apply-recovery')out=await gw.applyRecovery(token,c.id,c);
+   else if(c.action==='read-recovery-result')out=await gw.readRecoveryResult(token,c.id);
    else throw Error('unknown action');
    if(holdResponse===c.action){holdResponse=null;await new Promise(resolve=>{held={action:c.action,resolve}})}
    res.end(JSON.stringify(out))
@@ -949,7 +952,13 @@ async function runRemainingFood(){
   assert.equal(r.status,0,'local session check');const result=r.stdout.trim();assert.ok(['t','f'].includes(result));return result==='t';
  };
  const revoke=async id=>{const result=await req('/rest/v1/user_plus_entitlements?user_id=eq.'+id,{key:admin,method:'DELETE'});assert.ok(result.ok)};
- await require('./full-food-start-4b7.cjs')({sessionExists,root,origin,documents,api,anon,sdk,browser,expect,newFixture,grant,revoke,call,durable,row,password,autoLogin,migrateWhenIdle,login,holdProfileResponse:action=>{holdResponse=action},waitHeld,release});
+ await require('./full-food-start-4b7.cjs')({sessionExists,root,origin,documents,api,anon,sdk,browser,expect,newFixture,grant,revoke,call,durable,row,password,autoLogin,migrateWhenIdle,login,holdProfileResponse:action=>{holdResponse=action},waitHeld,release,
+ recoveryTestFault:enabled=>{require('node:child_process').execFileSync('psql',[db.toString(),'-XqAt','-v','ON_ERROR_STOP=1','-c',enabled?
+   "create function malix_4b6_private.test_recovery_failure() returns trigger language plpgsql as $test$ begin raise exception 'synthetic result insert failure'; end; $test$; create trigger test_recovery_failure before insert on malix_4b6_private.recovery_results for each row execute function malix_4b6_private.test_recovery_failure(); select to_json(true)":
+   "drop trigger test_recovery_failure on malix_4b6_private.recovery_results; drop function malix_4b6_private.test_recovery_failure(); select to_json(true)"],{stdio:'pipe'});return true},
+ recoveryTestCounts:receiptId=>{assert.match(receiptId,/^[0-9a-f-]{36}$/i);return gw.sql("select jsonb_build_object('originals',(select count(*) from malix_4b6_private.recovery_originals where preparation_id='"+receiptId+"'::uuid),'results',(select count(*) from malix_4b6_private.recovery_results where preparation_id='"+receiptId+"'::uuid))")},
+ recoveryTestExpire:receiptId=>{assert.match(receiptId,/^[0-9a-f-]{36}$/i);return gw.sql("with changed as (update malix_4b6_private.recovery_confirmations set confirmed_at=now()-interval '3 minutes',expires_at=now()-interval '1 minute' where preparation_id='"+receiptId+"'::uuid returning id) select to_json(count(*)) from changed")}
+ });
 }
 
 async function continueFood(){

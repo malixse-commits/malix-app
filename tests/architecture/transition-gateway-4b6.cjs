@@ -94,7 +94,7 @@ function gateway({api,anon,db,merge}){
  function recoveryReceipt(id,r){
   const c=r.receipt;
   must(c&&c.user_id===id.uid&&uuid(c.id)&&uuid(c.prepared_session)&&uuid(c.attempt)&&typeof c.digest==='string'&&/^[0-9a-f]{64}$/.test(c.digest)&&['local','base','remote'].includes(c.choice)&&rawMap(c.raw)&&hash(c.raw)===c.copy_hash&&typeof c.server_version==='string'&&typeof c.created_at==='string'&&typeof r.current==='boolean','invalid-preparation');
-  must((c.predecessor===null||uuid(c.predecessor))&&((c.status==='prepared'&&c.cancelled_at===null&&c.cancelled_session===null)||(c.status==='cancelled'&&typeof c.cancelled_at==='string'&&uuid(c.cancelled_session)&&r.current===false)),'invalid-preparation');
+  must((c.predecessor===null||uuid(c.predecessor))&&((['prepared','applied'].includes(c.status)&&c.cancelled_at===null&&c.cancelled_session===null&&(c.status!=='applied'||r.current===false))||(c.status==='cancelled'&&typeof c.cancelled_at==='string'&&uuid(c.cancelled_session)&&r.current===false)),'invalid-preparation');
   return {ok:true,receipt:c,current:r.current};
  }
  async function prepareRecovery(token,selection,predecessor=null){
@@ -126,6 +126,35 @@ function gateway({api,anon,db,merge}){
   if(r.receipt===null){must(r.current===false,'invalid-preparation');return {ok:true,receipt:null,current:false,version:r.version}}
   return {...recoveryReceipt(id,r),version:r.version};
  }
+ // Separate explicit confirmation, then application. The local gateway
+ // accepts only the prepared identity, hash and version, never client raw.
+ function applyIntent(id,input){
+  const {expected,copyHash,confirm}=input||{};
+  must(uuid(id)&&confirm===true&&typeof expected==='string'&&Number.isFinite(Date.parse(expected))&&typeof copyHash==='string'&&/^[0-9a-f]{64}$/.test(copyHash),'invalid-confirmation');
+  return {id,expected,copyHash,confirm};
+ }
+ async function confirmRecoveryApply(token,receiptId,input){
+  const id=await identity(token),intent=applyIntent(receiptId,input);
+  const r=checked(command(id,{action:'confirm-recovery-apply',...intent})),c=r.confirmation;
+  must(c&&c.user_id===id.uid&&c.session_id===id.sid&&c.preparation_id===receiptId&&uuid(c.id)&&c.copy_hash===intent.copyHash&&Date.parse(c.expected_version)===Date.parse(intent.expected)&&Number.isFinite(Date.parse(c.expires_at)),'invalid-confirmation');
+  return r;
+ }
+ function verifiedRecoveryResult(id,receiptId,r){
+  const result=r.result,backup=r.backup;
+  must(result&&backup&&result.user_id===id.uid&&backup.user_id===id.uid&&result.preparation_id===receiptId&&backup.preparation_id===receiptId&&uuid(result.id)&&uuid(result.confirmation_id)&&uuid(backup.id)&&result.backup_id===backup.id&&rawMap(result.raw)&&rawMap(backup.raw)&&typeof result.applied_version==='string'&&typeof backup.server_version==='string','invalid-result');
+  return r;
+ }
+ async function applyRecovery(token,receiptId,input){
+  const id=await identity(token),intent=applyIntent(receiptId,input),confirmationId=input?.confirmationId;
+  must(uuid(confirmationId),'invalid-confirmation');
+  const r=verifiedRecoveryResult(id,receiptId,checked(command(id,{action:'apply-recovery',...intent,confirmationId})));
+  must(r.result.confirmation_id===confirmationId&&hash(r.result.raw)===intent.copyHash&&Date.parse(r.backup.server_version)===Date.parse(intent.expected),'invalid-result');
+  return r;
+ }
+ async function readRecoveryResult(token,receiptId){
+  const id=await identity(token);must(uuid(receiptId),'invalid-confirmation');
+  return verifiedRecoveryResult(id,receiptId,checked(command(id,{action:'read-recovery-result',id:receiptId})));
+ }
  async function deleteIdentity(token){return checked(command(await identity(token),{action:'delete-identity'}))}
  async function checkpoint(token,bundle,expected){
   const id=await identity(token);must(bundle?.format==='malix-4b4-synthetic-v1'&&bundle.state?.owner==='synthetic-'+id.uid&&bundle.state.session===id.sid&&uuid(bundle.state.epoch)&&Number.isSafeInteger(bundle.state.revision)&&bundle.state.revision>0&&rawMap(bundle.state.raw),'foreign-backup');
@@ -154,6 +183,6 @@ function gateway({api,anon,db,merge}){
   return checked(command(id,{action:'rollback',seq:checkpoint.seq,manifest:checkpoint.manifest,expected:m.expected,verified_raw:readback,rollback_session:legacy.sid}));
  }
  async function erase(token){return checked(command(await identity(token),{action:'erase'}))}
- return {identity,prepare,activate,initialize,status,save,issueImport,importLegacy,importConflicts,recoverImportConflict,saveImportCopy,listImportCopies,prepareRecovery,renewRecovery,cancelRecoveryPreparation,readRecoveryPreparation,latestRecoveryPreparation,deleteIdentity,checkpoint,latest,verifyBackup,rollback,erase,sql};
+ return {identity,prepare,activate,initialize,status,save,issueImport,importLegacy,importConflicts,recoverImportConflict,saveImportCopy,listImportCopies,prepareRecovery,renewRecovery,cancelRecoveryPreparation,readRecoveryPreparation,latestRecoveryPreparation,confirmRecoveryApply,applyRecovery,readRecoveryResult,deleteIdentity,checkpoint,latest,verifyBackup,rollback,erase,sql};
 }
 module.exports={gateway,hash,stable,eq};

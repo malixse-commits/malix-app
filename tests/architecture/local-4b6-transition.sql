@@ -33,8 +33,8 @@ create table malix_4b6_private.import_recoveries (
 );
 alter table malix_4b6_private.import_recoveries enable row level security;
 revoke all on malix_4b6_private.import_recoveries from public, anon, authenticated;
--- Preparation only. Immutable content; cancellation advances status once.
--- The saved import copy remains the source of truth; no apply action exists.
+-- Immutable preparation content; cancellation or application ends the receipt.
+-- All application actions below exist only in the isolated local gateway.
 create table malix_4b6_private.recovery_preparations (
  user_id uuid not null references auth.users(id) on delete cascade,
  id uuid not null default gen_random_uuid(),
@@ -42,11 +42,11 @@ create table malix_4b6_private.recovery_preparations (
  copy_hash text not null check(length(copy_hash)=64), raw jsonb not null,
  server_version timestamptz not null, prepared_session uuid not null,
  created_at timestamptz not null default now(),
- status text not null default 'prepared' check(status in ('prepared','cancelled')),
+ status text not null default 'prepared' check(status in ('prepared','cancelled','applied')),
  cancelled_at timestamptz, cancelled_session uuid, predecessor uuid,
  primary key(user_id,id),
  foreign key(user_id,predecessor) references malix_4b6_private.recovery_preparations(user_id,id) on delete cascade,
- check((status='prepared' and cancelled_at is null and cancelled_session is null) or (status='cancelled' and cancelled_at is not null and cancelled_session is not null)),
+ check((status in ('prepared','applied') and cancelled_at is null and cancelled_session is null) or (status='cancelled' and cancelled_at is not null and cancelled_session is not null)),
  foreign key(user_id,attempt,digest,choice) references malix_4b6_private.import_recoveries(user_id,attempt,digest,choice) on delete cascade
 );
 -- A single initial receipt and a single successor per explicitly cancelled
@@ -56,6 +56,34 @@ create unique index recovery_one_successor on malix_4b6_private.recovery_prepara
 create unique index recovery_one_pending on malix_4b6_private.recovery_preparations(user_id) where status='prepared';
 alter table malix_4b6_private.recovery_preparations enable row level security;
 revoke all on malix_4b6_private.recovery_preparations from public, anon, authenticated;
+-- Exact confirmed intent, bound to one live session and preparation. An
+-- expired intent cannot be refreshed by retries; cancel and prepare anew.
+create table malix_4b6_private.recovery_confirmations (
+ user_id uuid not null, preparation_id uuid not null, id uuid not null default gen_random_uuid(),
+ session_id uuid not null, confirmed_at timestamptz not null, expires_at timestamptz not null,
+ expected_version timestamptz not null, copy_hash text not null,
+ primary key(user_id,preparation_id), unique(user_id,preparation_id,id),
+ foreign key(user_id,preparation_id) references malix_4b6_private.recovery_preparations(user_id,id) on delete cascade,
+ check(expires_at>confirmed_at)
+);
+create table malix_4b6_private.recovery_originals (
+ user_id uuid not null, preparation_id uuid not null, id uuid not null default gen_random_uuid(),
+ server_version timestamptz not null, raw jsonb not null, created_at timestamptz not null default now(),
+ primary key(user_id,preparation_id), unique(user_id,preparation_id,id),
+ foreign key(user_id,preparation_id) references malix_4b6_private.recovery_preparations(user_id,id) on delete cascade
+);
+create table malix_4b6_private.recovery_results (
+ user_id uuid not null, preparation_id uuid not null, id uuid not null default gen_random_uuid(),
+ confirmation_id uuid not null, backup_id uuid not null,
+ applied_version timestamptz not null, raw jsonb not null, applied_at timestamptz not null default now(),
+ primary key(user_id,preparation_id),
+ foreign key(user_id,preparation_id,confirmation_id) references malix_4b6_private.recovery_confirmations(user_id,preparation_id,id) on delete cascade,
+ foreign key(user_id,preparation_id,backup_id) references malix_4b6_private.recovery_originals(user_id,preparation_id,id) on delete cascade
+);
+alter table malix_4b6_private.recovery_confirmations enable row level security;
+alter table malix_4b6_private.recovery_originals enable row level security;
+alter table malix_4b6_private.recovery_results enable row level security;
+revoke all on malix_4b6_private.recovery_confirmations,malix_4b6_private.recovery_originals,malix_4b6_private.recovery_results from public, anon, authenticated;
 -- Secret stays inside this disposable trusted database. Restarting a gateway
 -- process over the SAME database must not invalidate previously sealed data.
 create table malix_4b6_private.gateway_secret (
@@ -109,6 +137,9 @@ language plpgsql security invoker set search_path='' as $$
 declare t malix_4b6_private.transition%rowtype;
  oldrow public.user_app_state%rowtype; newrow public.malix_4b5_state%rowtype;
  cp malix_4b6_private.checkpoints%rowtype; rp malix_4b6_private.recovery_preparations%rowtype; prior jsonb; out jsonb;
+ rc malix_4b6_private.recovery_confirmations%rowtype;
+ ro malix_4b6_private.recovery_originals%rowtype;
+ rr malix_4b6_private.recovery_results%rowtype;
  action text:=c->>'action'; aid uuid; seqno bigint;
 begin
  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(uid::text,41606));
@@ -234,16 +265,74 @@ begin
  elsif action='cancel-recovery-preparation' then
   select * into rp from malix_4b6_private.recovery_preparations where user_id=uid and id=(c->>'id')::uuid;
   if not found then return jsonb_build_object('ok',false,'code','preparation-not-found');end if;
+  if rp.status='applied' then return jsonb_build_object('ok',false,'code','already-applied');end if;
   if rp.status='prepared' then
    update malix_4b6_private.recovery_preparations set status='cancelled',cancelled_at=pg_catalog.clock_timestamp(),cancelled_session=sid where user_id=uid and id=rp.id returning * into rp;
   end if;
   return jsonb_build_object('ok',true,'receipt',to_jsonb(rp),'current',false);
+ elsif action in ('confirm-recovery-apply','apply-recovery','read-recovery-result') then
+  -- The account lock is already held. Recheck the live session and keep its
+  -- row stable through the transaction; no client-supplied owner or raw data.
+  perform 1 from auth.sessions where user_id=uid and id=sid for key share;
+  if not found or expires<=extract(epoch from pg_catalog.clock_timestamp()) or not exists(
+   select 1 from auth.users where id=uid and email_confirmed_at is not null
+  ) then return jsonb_build_object('ok',false,'code','session');end if;
+  select * into rp from malix_4b6_private.recovery_preparations where user_id=uid and id=(c->>'id')::uuid;
+  if not found then return jsonb_build_object('ok',false,'code','preparation-not-found');end if;
+  select * into rr from malix_4b6_private.recovery_results where user_id=uid and preparation_id=rp.id;
+  if action='read-recovery-result' or (action='apply-recovery' and rr.preparation_id is not null) then
+   if rr.preparation_id is null then return jsonb_build_object('ok',false,'code','result-not-found');end if;
+   if action='apply-recovery' then
+    select * into rc from malix_4b6_private.recovery_confirmations where user_id=uid and preparation_id=rp.id;
+    if rc.session_id is distinct from sid or rc.id is distinct from (c->>'confirmationId')::uuid or
+       rc.expected_version is distinct from (c->>'expected')::timestamptz or rc.copy_hash is distinct from c->>'copyHash' or c->'confirm' is distinct from 'true'::jsonb then
+     return jsonb_build_object('ok',false,'code','confirmation-mismatch');end if;
+   end if;
+   select * into ro from malix_4b6_private.recovery_originals where user_id=uid and preparation_id=rp.id and id=rr.backup_id;
+   if not found then raise exception 'missing recovery original';end if;
+   -- This is a historical receipt, not a claim about a newer active version.
+   return jsonb_build_object('ok',true,'result',to_jsonb(rr),'backup',to_jsonb(ro));
+  end if;
+  if rp.status is distinct from 'prepared' then return jsonb_build_object('ok',false,'code','preparation-not-current');end if;
+  if c->'confirm' is distinct from 'true'::jsonb or rp.copy_hash is distinct from c->>'copyHash' or rp.server_version is distinct from (c->>'expected')::timestamptz then
+   return jsonb_build_object('ok',false,'code','confirmation-mismatch');end if;
+  if t.phase is distinct from 'active' or newrow.user_id is null or newrow.updated_at is distinct from rp.server_version then
+   return jsonb_build_object('ok',false,'code','stale');end if;
+  if not exists(select 1 from malix_4b6_private.import_recoveries r where r.user_id=uid and r.attempt=rp.attempt and r.digest=rp.digest and r.choice=rp.choice and r.raw=rp.raw) then
+   return jsonb_build_object('ok',false,'code','archive-not-found');end if;
+  select * into rc from malix_4b6_private.recovery_confirmations where user_id=uid and preparation_id=rp.id;
+  if action='confirm-recovery-apply' then
+   if not found then
+    insert into malix_4b6_private.recovery_confirmations(user_id,preparation_id,session_id,confirmed_at,expires_at,expected_version,copy_hash)
+     values(uid,rp.id,sid,pg_catalog.clock_timestamp(),pg_catalog.clock_timestamp()+interval '2 minutes',rp.server_version,rp.copy_hash) returning * into rc;
+   end if;
+   if rc.session_id is distinct from sid then return jsonb_build_object('ok',false,'code','confirmation-mismatch');end if;
+   if rc.expires_at<=pg_catalog.clock_timestamp() then return jsonb_build_object('ok',false,'code','confirmation-expired');end if;
+   return jsonb_build_object('ok',true,'confirmation',to_jsonb(rc));
+  end if;
+  if not found or rc.session_id is distinct from sid or rc.id is distinct from (c->>'confirmationId')::uuid or rc.expected_version is distinct from rp.server_version or rc.copy_hash is distinct from rp.copy_hash then
+   return jsonb_build_object('ok',false,'code','confirmation-mismatch');end if;
+  if rc.expires_at<=pg_catalog.clock_timestamp() then return jsonb_build_object('ok',false,'code','confirmation-expired');end if;
+  -- Single statement transaction: first preserve the exact previous active
+  -- version, then replace it, mark preparation consumed and record outcome.
+  -- Any exception rolls back every one of these writes.
+  insert into malix_4b6_private.recovery_originals(user_id,preparation_id,server_version,raw)
+   values(uid,rp.id,newrow.updated_at,newrow.state) returning * into ro;
+  update public.malix_4b5_state set state=rp.raw where user_id=uid and updated_at=rp.server_version returning * into newrow;
+  if not found or newrow.state is distinct from rp.raw or newrow.updated_at is not distinct from rp.server_version then raise exception 'recovery readback mismatch';end if;
+  update malix_4b6_private.recovery_preparations set status='applied' where user_id=uid and id=rp.id;
+  insert into malix_4b6_private.recovery_results(user_id,preparation_id,confirmation_id,backup_id,applied_version,raw)
+   values(uid,rp.id,rc.id,ro.id,newrow.updated_at,newrow.state) returning * into rr;
+  return jsonb_build_object('ok',true,'result',to_jsonb(rr),'backup',to_jsonb(ro));
  elsif action='latest-recovery-preparation' then
   -- The leaf, not a client remembered ID, is authoritative for renewal.
   if t.phase is distinct from 'active' or newrow.user_id is null then return jsonb_build_object('ok',false,'code','phase');end if;
   select * into rp from malix_4b6_private.recovery_preparations p where p.user_id=uid and not exists(
    select 1 from malix_4b6_private.recovery_preparations child where child.user_id=uid and child.predecessor=p.id);
   if not found then return jsonb_build_object('ok',true,'receipt',null,'current',false,'version',newrow.updated_at);end if;
+  -- 2C's preparation-only UI has no applied state yet. Fail closed there;
+  -- the owner reads the durable application result via its preparation ID.
+  if rp.status='applied' then return jsonb_build_object('ok',false,'code','already-applied');end if;
   return jsonb_build_object('ok',true,'receipt',to_jsonb(rp),'current',coalesce(rp.status='prepared' and newrow.updated_at=rp.server_version,false),'version',newrow.updated_at);
  elsif action='read-recovery-preparation' then
   select * into rp from malix_4b6_private.recovery_preparations where user_id=uid and id=(c->>'id')::uuid;
