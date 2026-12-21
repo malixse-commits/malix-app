@@ -573,7 +573,7 @@
       const p=accountPanel();
       if(!active()||!profileVerified||!store.ready()){archiveView=null;p.replaceChildren();return}
       if(!p.querySelector('[data-cloud-logout]')){
-        p.innerHTML='<details><summary>Konto &amp; synkning</summary><p data-profile-plan></p><p data-cloud-status role="status"></p><button type="button" data-cloud-push>Synkronisera</button> <button type="button" data-cloud-logout>Logga ut</button><details><summary>Konflikter och återställningskopior</summary><p>Välj en separat kopia. Dina aktiva uppgifter skrivs inte över.</p><button type="button" data-profile-conflicts>Visa sparade kopior</button><div data-profile-archives></div></details><details><summary>Hantera appuppgifter</summary><p>Radering gäller synkade appuppgifter, inte själva inloggningskontot. Äldre original eller återställningsdata i enheten kräver separat beslut.</p><button type="button" data-cloud-delete>Radera mina appuppgifter</button><p>Permanent kontoradering tar även bort inloggningskontot. Kopior på andra enheter kan finnas kvar.</p><button type="button" data-profile-delete-identity>Radera hela kontot permanent</button></details></details>';
+        p.innerHTML='<details><summary>Konto &amp; synkning</summary><p data-profile-plan></p><p data-cloud-status role="status"></p><button type="button" data-cloud-push>Synkronisera</button> <button type="button" data-cloud-logout>Logga ut</button><details><summary>Konflikter och återställningskopior</summary><p>Granska sparade kopior. Aktiva uppgifter ändras först efter en separat bekräftelse.</p><button type="button" data-profile-conflicts>Visa sparade kopior</button><div data-profile-archives></div></details><details><summary>Hantera appuppgifter</summary><p>Radering gäller synkade appuppgifter, inte själva inloggningskontot. Äldre original eller återställningsdata i enheten kräver separat beslut.</p><button type="button" data-cloud-delete>Radera mina appuppgifter</button><p>Permanent kontoradering tar även bort inloggningskontot. Kopior på andra enheter kan finnas kvar.</p><button type="button" data-profile-delete-identity>Radera hela kontot permanent</button></details></details>';
       }
       p.querySelector('[data-profile-plan]').textContent=proof.foodPlan==='plus'?'PLUS – verifierad behörighet':proof.foodPlan==='free'?'FREE – verifierad behörighet':'Behörighet kan inte verifieras';
       p.querySelector('[data-cloud-status]').textContent=profileSync;
@@ -601,7 +601,7 @@
       const elem=(tag,text)=>{const n=document.createElement(tag);n.textContent=text;return n};
       const button=(text,key)=>{const b=elem('button',text);b.type='button';b.dataset[key]='';return b};
       host.append(elem('h3','Tidigare sparade återställningskopior'));
-      host.append(elem('p','Välj en kopia för att granska innehållet. Inget återställs eller skrivs över.'));
+      host.append(elem('p','Välj en kopia för att granska innehållet. Valet i sig ändrar ingenting.'));
       const selected=elem('div','');selected.dataset.recoverySelection='';selected.setAttribute('role','status');
       const status=elem('div','');status.dataset.recoveryPreparationStatus='';status.setAttribute('role','status');
       const controls=elem('div','');controls.dataset.recoveryPreparationControls='';
@@ -626,14 +626,34 @@
           (result.receipt===null||result.receipt?.user_id===owner),'invalid-preparation');
         return result;
       }
-      function display(result){
+      async function display(result,n){
         verified=result;controls.replaceChildren();status.replaceChildren();
         const r=result.receipt;
+        if(r?.status==='applied'){
+          const evidence=await bridge(access,'read-recovery-reception');check(n);
+          require(evidence.result?.user_id===owner&&evidence.result.preparation_id===r.id&&evidence.preparation?.id===r.id&&stableJson(evidence.result.raw)===stableJson(r.raw),'invalid-recovery-result');
+          status.append(elem('p','Serveråterställningen är verifierad.'),elem('p','Resultatkvitto: '+evidence.result.id));
+          if(paused){status.append(elem('p','Lokal mottagning är inte verifierad här. Originalen finns kvar. Öppna en verifierad, migrerad enhet för att slutföra.'));return}
+          const local=await store.syncView();check(n);
+          if(local.receivedRecovery?.id===evidence.result.id&&local.receivedRecovery.preparationId===r.id&&local.receivedRecovery.version===evidence.result.applied_version){
+            status.append(elem('p','Återställningen är genomförd på denna enhet. Serverns resultat och den lokala mottagningen är verifierade. Tidigare uppgifter finns kvar i en separat kopia.'));
+            if(evidence.version!==evidence.result.applied_version)status.append(elem('p','Nyare serveruppgifter finns. Resultatkvittot gäller den tidigare återställningen.'));
+          }else{
+            status.append(elem('p','Återställningen är ofullständig på denna enhet. Lokala uppgifter har bevarats.'));
+            if(evidence.version===evidence.result.applied_version){
+              const resume=button('Slutför lokal mottagning','recoveryReceive');resume.onclick=()=>receive(result);controls.append(resume);
+            }else status.append(elem('p','Serverversionen har ändrats. Ingen äldre kopia tillämpas.'));
+          }
+          return;
+        }
         status.append(elem('p',!r?'Ingen förberedelse finns på servern.':r.status==='cancelled'?'Avbruten förberedelse – '+label(r.choice):result.current?'Förberedd (senast verifierad på servern) – '+label(r.choice):'Inaktuell förberedelse – '+label(r.choice)+'. Serverversionen har ändrats.'));
         if(r)status.append(elem('p','Kvitto: '+r.id),elem('p','Serverversion vid förberedelse: '+r.server_version));
         status.append(elem('p','Ingen faktisk återställning har skett.'));
         if(r?.status==='prepared'){
           const cancel=button('Avbryt förberedelsen','recoveryCancel');cancel.onclick=()=>mutate('cancel',result);controls.append(cancel);
+          if(!paused&&result.current){
+            const review=button('Granska återställning','recoveryReview');review.onclick=()=>reviewApply(result);controls.append(review);
+          }else if(paused&&result.current)status.append(elem('p','Aktiv återställning kräver en verifierad, migrerad enhet.'));
         }else if(selection?.selectionKey.startsWith('import:')&&selection.version===result.version){
           const prepare=button(r?'Förbered den nya kopian':'Förbered vald kopia','recoveryPrepare');prepare.onclick=()=>mutate('prepare',result);controls.append(prepare);
         }else if(selection?.selectionKey.startsWith('import:'))status.append(elem('p','Välj kopian på nytt innan du förbereder den.'));
@@ -641,7 +661,7 @@
       async function update(){
         if(working)return;
         const n=++request;disable('Kontrollerar serverstatus…');
-        try{const head=await fresh(n);check(n);display(head)}
+        try{const head=await fresh(n);check(n);await display(head,n)}
         catch{if(n===request&&g===generation&&host.isConnected)disable('Serverstatus kan inte verifieras. Inga uppgifter återställs. Kontrollera serverstatus igen.')}
       }
       async function mutate(kind,shown){
@@ -665,10 +685,63 @@
             await bridge(access,now.receipt?'renew-recovery':'prepare-recovery',args);
           }
           check(n);selection=null;selected.replaceChildren();
-          const head=await fresh(n);check(n);display(head);
+          const head=await fresh(n);check(n);await display(head,n);
         }catch{
           if(n===request&&g===generation&&host.isConnected){selection=null;selected.replaceChildren();disable('Åtgärden kunde inte verifieras. Kontrollera serverstatus igen. Ingen faktisk återställning har skett.')}
         }finally{working=false;if(host.isConnected)refresh.disabled=false}
+      }
+      // Explicit review and confirmation are separate. No write can be
+      // triggered by selection, panel refresh, reload or a lost apply reply.
+      async function reviewApply(shown){
+        if(working||verified!==shown||paused)return;
+        const n=++request;working=true;disable('Kontrollerar vad som kommer att ersättas…');refresh.disabled=true;
+        try{
+          const now=await fresh(n);check(n);require(now.current&&now.receipt?.status==='prepared'&&stableJson(now)===stableJson(shown),'stale');
+          const remote=await bridge(access,'read');check(n);
+          require(remote.version===now.version&&remote.version===now.receipt.server_version,'stale');
+          const local=await store.syncView();check(n);
+          require(!local.receivedRecovery,'recovery-generation');
+          status.replaceChildren(elem('p','Vald serverkopia – '+label(now.receipt.choice)),elem('pre',JSON.stringify(now.receipt.raw,null,2)),elem('p','Aktiva serveruppgifter som ersätts:'),elem('pre',JSON.stringify(remote.state,null,2)),elem('p','Aktiva lokala uppgifter som ersätts vid mottagning:'),elem('pre',JSON.stringify(local.raw,null,2)),elem('p','Både den tidigare serverversionen och de lokala uppgifterna bevaras separat. Ingen sammanfogning sker. Bekräfta endast om du vill ersätta de aktiva uppgifterna med den valda kopian.'));
+          const apply=button('Bekräfta och återställ','recoveryApply');apply.onclick=()=>applyReviewed(now,local,n);controls.append(apply);
+          const back=button('Avstå','recoveryReviewBack');back.onclick=update;controls.append(back);
+        }catch{if(n===request&&g===generation&&host.isConnected)disable('Förhandsvisningen kunde inte verifieras. Kontrollera serverstatus igen.')}
+        finally{working=false;if(host.isConnected)refresh.disabled=false}
+      }
+      async function applyReviewed(shown,local,reviewRequest){
+        if(working||paused||reviewRequest!==request)return;
+        const n=++request;working=true;disable('Kontrollerar bekräftelsen…');refresh.disabled=true;
+        let locked=false,applyAttempted=false;
+        try{
+          const now=await fresh(n);check(n);require(now.current&&now.receipt?.status==='prepared'&&stableJson(now)===stableJson(shown),'stale');
+          require(!busy,'recovery-state');busy=true;locked=true;
+          const before=await store.syncView();check(n);require(stableJson(before)===stableJson(local),'stale');
+          const r=now.receipt,intent={id:r.id,copyHash:r.copy_hash,expected:r.server_version,confirm:true};
+          const confirmation=await bridge(access,'confirm-recovery-apply',intent);check(n);
+          require(confirmation.confirmation?.user_id===owner&&confirmation.confirmation.session_id===session&&confirmation.confirmation.preparation_id===r.id,'invalid-confirmation');
+          const head=await fresh(n);check(n);require(stableJson(head)===stableJson(now),'stale');
+          const reviewedAgain=await store.syncView();check(n);require(stableJson(reviewedAgain)===stableJson(local),'stale');
+          applyAttempted=true;
+          await bridge(access,'apply-recovery',{...intent,confirmationId:confirmation.confirmation.id});check(n);
+          busy=false;locked=false;
+          const applied=await fresh(n);check(n);require(applied.receipt?.id===r.id&&applied.receipt.status==='applied','invalid-recovery-result');
+          // A local write after server application must not be silently
+          // replaced. A later explicitly chosen reception may preserve it.
+          const currentLocal=await store.syncView();check(n);
+          if(stableJson(currentLocal)!==stableJson(local)){await display(applied,n);return}
+          await receiveRecoveryResult(local);check(n);
+          await display(await fresh(n),n);
+        }catch(e){
+          if(n===request&&g===generation&&host.isConnected)disable(applyAttempted?'Återställningen är ofullständig eller resultatet kunde inte verifieras. Lokala uppgifter har bevarats. Kontrollera serverstatus igen.':'Åtgärden kunde inte verifieras. Ingen återställning startades. Kontrollera serverstatus igen.');
+        }finally{if(locked)busy=false;working=false;if(host.isConnected)refresh.disabled=false}
+      }
+      async function receive(shown){
+        if(working||verified!==shown||paused)return;
+        const n=++request;working=true;disable('Kontrollerar serverresultat och lokal mottagning…');refresh.disabled=true;
+        try{
+          const now=await fresh(n);check(n);require(now.receipt?.id===shown.receipt?.id&&now.receipt.status==='applied','stale');
+          await receiveRecoveryResult();check(n);await display(await fresh(n),n);
+        }catch{if(n===request&&g===generation&&host.isConnected)disable('Återställningen är ofullständig. Lokala uppgifter har bevarats. Kontrollera serverstatus igen.')}
+        finally{working=false;if(host.isConnected)refresh.disabled=false}
       }
       if(!copies.length)host.append(elem('p','Inga sparade återställningskopior för det här kontot.'));
       for(const copy of copies){
@@ -683,7 +756,7 @@
             const head=await fresh(n);check(n);selection={...match,version:head.version};
             selected.append(elem('p','Vald kopia (endast förhandsvisning). Aktiva uppgifter är oförändrade.'),elem('pre',JSON.stringify(match.raw,null,2)));
             if(!match.selectionKey.startsWith('import:'))selected.append(elem('p','Endast lokal kopia – kan inte förberedas på servern.'));
-            display(head);
+            await display(head,n);
           }catch{if(n===request&&g===generation&&host.isConnected){selection=null;selected.textContent='Kopian kunde inte verifieras. Läs in listan igen. Inga uppgifter ändrades.';disable('Serverstatus behöver kontrolleras igen.')}}
         });
         host.append(choose);
@@ -877,13 +950,14 @@
       if(profile)profileStatus('Konflikt – serveråterställningen väntar på säker lokal mottagning. Dina lokala uppgifter finns kvar.');
       return 'conflict';
     }
-    // Explicit isolated test entry only. No button or ordinary startup invokes
-    // this operation. Reading a result does not itself write anything locally.
-    async function receiveRecoveryResult(){
-      require(!busy&&active()&&store.ready()&&profileVerified,'recovery-state');busy=true;const g=generation;
+    // Isolated integration only. The recovery panel invokes this after
+    // explicit confirmation or explicit reception. Reading does not write.
+    async function receiveRecoveryResult(expectedLocal=null){
+      require(!busy&&active()&&store.ready()&&profileVerified&&navigator.onLine,'recovery-state');busy=true;const g=generation;
       let start=null,remote=null;
       try{
         start=await store.syncView();guard(g);
+        require(!expectedLocal||stableJson(start)===stableJson(expectedLocal),'stale');
         const first=await bridge(access,'read-recovery-reception');guard(g);
         const latest=await bridge(access,'read-recovery-reception');guard(g);
         const r=latest.result,b=latest.backup,p=latest.preparation;
@@ -903,6 +977,7 @@
         if(start.receivedRecovery?.id!==r.id&&(checked.version!==r.applied_version||stableJson(checked.state)!==stableJson(r.raw))){
           recoveryFence(start,rawRow(checked));throw fail('recovery-server-advanced')
         }
+        require(navigator.onLine,'recovery-state');
         const receipt=await store.receiveRecovery(start,evidence);guard(g);conflict=null;
         if(profile)profileStatus('Serveråterställningen mottagen. Tidigare lokala uppgifter finns kvar i en separat kopia.');
         return receipt;

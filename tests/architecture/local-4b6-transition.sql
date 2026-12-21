@@ -348,9 +348,8 @@ begin
   select * into rp from malix_4b6_private.recovery_preparations p where p.user_id=uid and not exists(
    select 1 from malix_4b6_private.recovery_preparations child where child.user_id=uid and child.predecessor=p.id);
   if not found then return jsonb_build_object('ok',true,'receipt',null,'current',false,'version',newrow.updated_at);end if;
-  -- 2C's preparation-only UI has no applied state yet. Fail closed there;
-  -- the owner reads the durable application result via its preparation ID.
-  if rp.status='applied' then return jsonb_build_object('ok',false,'code','already-applied');end if;
+  -- The owner may rediscover a completed preparation after a lost response.
+  -- Applied receipts are historical and never current for another apply.
   return jsonb_build_object('ok',true,'receipt',to_jsonb(rp),'current',coalesce(rp.status='prepared' and newrow.updated_at=rp.server_version,false),'version',newrow.updated_at);
  elsif action='read-recovery-preparation' then
   select * into rp from malix_4b6_private.recovery_preparations where user_id=uid and id=(c->>'id')::uuid;

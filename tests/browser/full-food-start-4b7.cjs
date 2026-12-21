@@ -1817,5 +1817,117 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   assert.deepEqual(await row('malix_4b5_state',initialAccount.id,ownerToken),before);
   assert.deepEqual(await sourceMap(initialA.p),originalA);assert.deepEqual(await sourceMap(initialB.p),originalB);
   pass('RECOVERY-UI-03 initial preparation by browser, offline controls disabled, logout and different owner isolated, active and original data retained');
+
+  // 2F: real account-panel controls in the already migrated first profile.
+  // The paused source profile may prepare but cannot apply.
+  async function recoveryPanel(page){
+   await page.locator('#homeButton').click();await page.locator('#home [data-calm-open=settingsHub]').click();
+   const panel=page.locator('#malixCloudPanel'),details=panel.locator(':scope > details');
+   if(!await details.evaluate(x=>x.open))await details.locator(':scope > summary').click();
+   const archive=panel.locator('summary').filter({hasText:'Konflikter och återställningskopior'});
+   if(!await archive.evaluate(x=>x.parentElement.open))await archive.click();
+   await panel.locator('[data-profile-conflicts]').click();
+   return panel.locator('[data-saved-recovery-copies]');
+  }
+  const action=async (page,selector)=>page.locator('[data-saved-recovery-copies] '+selector).click();
+  const status=page=>page.locator('[data-recovery-preparation-status]');
+  const ownerPage=initialA.p;
+  let activeUI=await recoveryPanel(ownerPage);
+  await expect(status(ownerPage)).toContainText('Förberedd (senast verifierad');
+  const preparedId=(await status(ownerPage).textContent()).match(/Kvitto: ([0-9a-f-]{36})/)?.[1];assert.ok(preparedId);
+  const localOriginal=await durable(ownerPage),beforeApply=await row('malix_4b5_state',initialAccount.id,ownerToken);
+  await action(ownerPage,'[data-recovery-review]');await expect(status(ownerPage)).toContainText('UI original B');
+  await expect(status(ownerPage)).toContainText('Aktiva serveruppgifter som ersätts:');
+  await expect(status(ownerPage)).toContainText('Aktiva lokala uppgifter som ersätts');
+  assert.deepEqual(JSON.parse(await status(ownerPage).locator('pre').nth(0).textContent()),originalB);
+  assert.deepEqual(JSON.parse(await status(ownerPage).locator('pre').nth(1).textContent()),beforeApply.state);
+  assert.deepEqual(JSON.parse(await status(ownerPage).locator('pre').nth(2).textContent()),localOriginal.raw);
+  await action(ownerPage,'[data-recovery-review-back]');await expect(status(ownerPage)).toContainText('Ingen faktisk återställning har skett.');
+  assert.deepEqual(await row('malix_4b5_state',initialAccount.id,ownerToken),beforeApply);
+  await action(ownerPage,'[data-recovery-review]');await expect(activeUI.locator('[data-recovery-apply]')).toBeVisible();
+  await initialA.c.setOffline(true);await expect(activeUI.locator('[data-recovery-apply]')).toHaveCount(0);
+  assert.deepEqual((await durable(ownerPage)).raw,localOriginal.raw);
+  assert.deepEqual((await durable(ownerPage)).recoveries,localOriginal.recoveries);
+  await initialA.c.setOffline(false);await action(ownerPage,'[data-recovery-preparation-refresh]');
+  await expect(status(ownerPage)).toContainText('Förberedd (senast verifierad');
+  await expect(activeUI.locator('[data-recovery-apply]')).toHaveCount(0);
+  await expect(ownerPage.locator('[data-cloud-status]')).not.toContainText('Synkroniserar');
+  pass('RECOVERY-FLOW-01 real review shows exact copy and replaced versions, separate confirmation and offline invalidation, no writes before confirmation');
+
+  // Lose the apply response after the real server transaction. No new
+  // application is invoked after reload. The durable server receipt is found.
+  await action(ownerPage,'[data-recovery-review]');await expect(activeUI.locator('[data-recovery-apply]')).toBeVisible();
+  holdProfileResponse('apply-recovery');
+  await action(ownerPage,'[data-recovery-apply]');await waitHeld();
+  assert.deepEqual((await row('malix_4b5_state',initialAccount.id,ownerToken)).state,originalB);
+  assert.deepEqual(recoveryTestCounts(preparedId),{originals:1,results:1});
+  await expect(status(ownerPage)).not.toContainText('Återställningen är genomförd');
+  assert.deepEqual((await durable(ownerPage)).raw,localOriginal.raw);
+  await ownerPage.goto('about:blank');release();
+  await ownerPage.goto(origin+'/index.html');await loaded(ownerPage);
+  activeUI=await recoveryPanel(ownerPage);
+  await expect(status(ownerPage)).toContainText('Återställningen är ofullständig');
+  await expect(activeUI.locator('[data-recovery-apply]')).toHaveCount(0);
+  await expect(activeUI.locator('[data-recovery-receive]')).toBeVisible();
+  const historical=await row('malix_4b5_state',initialAccount.id,ownerToken);
+  assert.equal((await durable(ownerPage)).receivedRecovery,undefined);
+  pass('RECOVERY-FLOW-02 actual confirmation, lost application response, reload finds one durable server result and no false completion');
+
+  // Independent local tab writes while the user attempts reception. The
+  // established atomic IDB path must refuse and keep the new local draft.
+  const second=await initialA.c.newPage();
+  const authStorage=await ownerPage.evaluate(()=>Object.fromEntries(Object.entries(sessionStorage).filter(([k])=>/^sb-.*-auth-token$/.test(k))));
+  await second.addInitScript(values=>{for(const [k,v] of Object.entries(values))sessionStorage.setItem(k,v)},authStorage);
+  await second.goto(origin+'/index.html');await loaded(second);
+  try{
+   assert.deepEqual(await call(second,'identity'),await call(ownerPage,'identity'));
+   await ownerPage.bringToFront();
+   await action(ownerPage,'[data-recovery-preparation-refresh]');
+   await expect(activeUI.locator('[data-recovery-receive]')).toBeVisible();
+   holdProfileResponse('read-recovery-reception');
+   await action(ownerPage,'[data-recovery-receive]');await waitHeld();
+   await second.evaluate(async date=>{await malixActiveStorage.adjustWater(date,200)},today);
+   const changed=await durable(second);release();
+   await expect(status(ownerPage)).toContainText('Återställningen är ofullständig');
+   assert.deepEqual(await durable(ownerPage),changed);
+   assert.deepEqual(await row('malix_4b5_state',initialAccount.id,ownerToken),historical);
+   await expect(status(ownerPage)).not.toContainText('Återställningen är genomförd');
+   pass('RECOVERY-FLOW-03 actual reception control rejects concurrent local tab write, preserves local data and shows incomplete status');
+
+   await action(ownerPage,'[data-recovery-preparation-refresh]');
+   await expect(activeUI.locator('[data-recovery-receive]')).toBeVisible();
+   await action(ownerPage,'[data-recovery-receive]');
+   await expect(status(ownerPage)).toContainText('Återställningen är genomförd på denna enhet',{timeout:20000});
+   const received=await durable(ownerPage);
+   assert.deepEqual(received.raw,originalB);
+   assert.deepEqual(received.conflicts,changed.conflicts);
+   assert.deepEqual(received.recoveries.slice(0,-1),changed.recoveries||[]);
+   assert.deepEqual(received.recoveries.at(-1).raw,changed.raw);
+   assert.equal(received.recoveries.at(-1).dirty,true);
+   assert.deepEqual(recoveryTestCounts(preparedId),{originals:1,results:1});
+   await ownerPage.reload();await loaded(ownerPage);activeUI=await recoveryPanel(ownerPage);
+   await expect(status(ownerPage)).toContainText('Återställningen är genomförd på denna enhet');
+   await expect(activeUI.locator('[data-recovery-apply],[data-recovery-receive]')).toHaveCount(0);
+   const afterReload=await durable(ownerPage);
+   for(const key of ['raw','receivedRecovery','recoveries','conflicts'])assert.deepEqual(afterReload[key],received[key]);
+   assert.deepEqual(await sourceMap(initialA.p),originalA);assert.deepEqual(await sourceMap(initialB.p),originalB);
+   pass('RECOVERY-FLOW-04 successful explicit reception, exact active content, unsynced backup, original archives and durable completion after reload');
+  }finally{await second.close()}
+  // Other account must not get an applied receipt or any action for this copy.
+  const foreign=await boot(false,true,profileTarget);
+  try{
+   const token=await login(f.email),otherBefore=await row('malix_4b5_state',f.id,token);
+   await loginForm(foreign.p,f);await loaded(foreign.p);
+   const foreignUI=await recoveryPanel(foreign.p);
+   await expect(status(foreign.p)).toContainText('Ingen förberedelse finns på servern');
+   await expect(foreignUI.locator('[data-recovery-review],[data-recovery-apply],[data-recovery-receive]')).toHaveCount(0);
+   await expect(foreignUI).not.toContainText('UI original B');
+   assert.deepEqual(await row('malix_4b5_state',f.id,token),otherBefore);
+   const beforeLock=await durable(ownerPage);await call(ownerPage,'suspend');
+   await expect(ownerPage.locator('#malixCloudPanel [data-saved-recovery-copies]')).toHaveCount(0);
+   assert.deepEqual(await durable(ownerPage),beforeLock);
+   pass('RECOVERY-FLOW-05 other account cannot access applied receipt, owner lock clears controls and preserves local backups');
+  }finally{await foreign.c.close()}
+
  }finally{documents.set('/index.html',target);await initialA.c.close();await initialB.c.close()}
 };
