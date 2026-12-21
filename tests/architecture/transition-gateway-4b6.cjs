@@ -94,17 +94,27 @@ function gateway({api,anon,db,merge}){
  function recoveryReceipt(id,r){
   const c=r.receipt;
   must(c&&c.user_id===id.uid&&uuid(c.id)&&uuid(c.prepared_session)&&uuid(c.attempt)&&typeof c.digest==='string'&&/^[0-9a-f]{64}$/.test(c.digest)&&['local','base','remote'].includes(c.choice)&&rawMap(c.raw)&&hash(c.raw)===c.copy_hash&&typeof c.server_version==='string'&&typeof c.created_at==='string'&&typeof r.current==='boolean','invalid-preparation');
+  must((c.predecessor===null||uuid(c.predecessor))&&((c.status==='prepared'&&c.cancelled_at===null&&c.cancelled_session===null)||(c.status==='cancelled'&&typeof c.cancelled_at==='string'&&uuid(c.cancelled_session)&&r.current===false)),'invalid-preparation');
   return {ok:true,receipt:c,current:r.current};
  }
- async function prepareRecovery(token,selection){
+ async function prepareRecovery(token,selection,predecessor=null){
   const id=await identity(token);
+  must(predecessor===null||uuid(predecessor),'invalid-preparation');
   const {attempt,digest,choice,copyHash,expected}=selection||{};
   must(uuid(attempt)&&typeof digest==='string'&&/^[0-9a-f]{64}$/.test(digest)&&['local','base','remote'].includes(choice)&&typeof copyHash==='string'&&/^[0-9a-f]{64}$/.test(copyHash)&&typeof expected==='string'&&Number.isFinite(Date.parse(expected)),'invalid-preparation');
   const copies=await listImportCopies(token),saved=copies.find(c=>c.attempt===attempt&&c.digest===digest&&c.choice===choice);
   must(saved&&saved.owner===id.uid,'archive-not-found');
   const original=await recoverImportConflict(token,attempt,digest,choice);
   must(eq(saved.raw,original.raw)&&hash(saved.raw)===copyHash,'copy-mismatch');
-  return recoveryReceipt(id,checked(command(id,{action:'prepare-recovery',attempt,digest,choice,copyHash,expected,raw:saved.raw})));
+  return recoveryReceipt(id,checked(command(id,{action:predecessor===null?'prepare-recovery':'renew-recovery',predecessor,attempt,digest,choice,copyHash,expected,raw:saved.raw})));
+ }
+ async function renewRecovery(token,receiptId,selection){
+  must(uuid(receiptId),'invalid-preparation');
+  return prepareRecovery(token,selection,receiptId);
+ }
+ async function cancelRecoveryPreparation(token,receiptId){
+  const id=await identity(token);must(uuid(receiptId),'invalid-preparation');
+  return recoveryReceipt(id,checked(command(id,{action:'cancel-recovery-preparation',id:receiptId})));
  }
  async function readRecoveryPreparation(token,receiptId){
   const id=await identity(token);must(uuid(receiptId),'invalid-preparation');
@@ -138,6 +148,6 @@ function gateway({api,anon,db,merge}){
   return checked(command(id,{action:'rollback',seq:checkpoint.seq,manifest:checkpoint.manifest,expected:m.expected,verified_raw:readback,rollback_session:legacy.sid}));
  }
  async function erase(token){return checked(command(await identity(token),{action:'erase'}))}
- return {identity,prepare,activate,initialize,status,save,issueImport,importLegacy,importConflicts,recoverImportConflict,saveImportCopy,listImportCopies,prepareRecovery,readRecoveryPreparation,deleteIdentity,checkpoint,latest,verifyBackup,rollback,erase,sql};
+ return {identity,prepare,activate,initialize,status,save,issueImport,importLegacy,importConflicts,recoverImportConflict,saveImportCopy,listImportCopies,prepareRecovery,renewRecovery,cancelRecoveryPreparation,readRecoveryPreparation,deleteIdentity,checkpoint,latest,verifyBackup,rollback,erase,sql};
 }
 module.exports={gateway,hash,stable,eq};

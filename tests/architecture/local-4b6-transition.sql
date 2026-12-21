@@ -33,7 +33,7 @@ create table malix_4b6_private.import_recoveries (
 );
 alter table malix_4b6_private.import_recoveries enable row level security;
 revoke all on malix_4b6_private.import_recoveries from public, anon, authenticated;
--- Immutable preparation only. One choice per account and server revision.
+-- Preparation only. Immutable content; cancellation advances status once.
 -- The saved import copy remains the source of truth; no apply action exists.
 create table malix_4b6_private.recovery_preparations (
  user_id uuid not null references auth.users(id) on delete cascade,
@@ -42,9 +42,18 @@ create table malix_4b6_private.recovery_preparations (
  copy_hash text not null check(length(copy_hash)=64), raw jsonb not null,
  server_version timestamptz not null, prepared_session uuid not null,
  created_at timestamptz not null default now(),
- primary key(user_id,id), unique(user_id,server_version),
+ status text not null default 'prepared' check(status in ('prepared','cancelled')),
+ cancelled_at timestamptz, cancelled_session uuid, predecessor uuid,
+ primary key(user_id,id),
+ foreign key(user_id,predecessor) references malix_4b6_private.recovery_preparations(user_id,id) on delete cascade,
+ check((status='prepared' and cancelled_at is null and cancelled_session is null) or (status='cancelled' and cancelled_at is not null and cancelled_session is not null)),
  foreign key(user_id,attempt,digest,choice) references malix_4b6_private.import_recoveries(user_id,attempt,digest,choice) on delete cascade
 );
+-- A single initial receipt and a single successor per explicitly cancelled
+-- receipt. Retried requests cannot silently create a new generation.
+create unique index recovery_one_root on malix_4b6_private.recovery_preparations(user_id) where predecessor is null;
+create unique index recovery_one_successor on malix_4b6_private.recovery_preparations(user_id,predecessor) where predecessor is not null;
+create unique index recovery_one_pending on malix_4b6_private.recovery_preparations(user_id) where status='prepared';
 alter table malix_4b6_private.recovery_preparations enable row level security;
 revoke all on malix_4b6_private.recovery_preparations from public, anon, authenticated;
 -- Secret stays inside this disposable trusted database. Restarting a gateway
@@ -194,28 +203,45 @@ begin
   if not exists(select 1 from malix_4b6_private.import_recoveries r where r.user_id=uid and r.attempt=(c->>'attempt')::uuid and r.digest=c->>'digest' and r.choice=c->>'choice' and r.raw=c->'raw') then
    return jsonb_build_object('ok',false,'code','copy-mismatch');end if;
   return jsonb_build_object('ok',true,'saved',true);
- elsif action='prepare-recovery' then
-  -- Same account lock and live session check as the ordinary save.
+ elsif action in ('prepare-recovery','renew-recovery') then
+  -- Same account lock and live session check as ordinary saves.
   if t.phase is distinct from 'active' or newrow.user_id is null or newrow.updated_at is distinct from (c->>'expected')::timestamptz then
    return jsonb_build_object('ok',false,'code','stale');
   end if;
   if not exists(select 1 from malix_4b6_private.import_recoveries r where r.user_id=uid and r.attempt=(c->>'attempt')::uuid and r.digest=c->>'digest' and r.choice=c->>'choice' and r.raw=c->'raw') then
    return jsonb_build_object('ok',false,'code','archive-not-found');
   end if;
-  select * into rp from malix_4b6_private.recovery_preparations where user_id=uid and server_version=newrow.updated_at;
+  if action='renew-recovery' then
+   select * into rp from malix_4b6_private.recovery_preparations where user_id=uid and id=(c->>'predecessor')::uuid;
+   if not found then return jsonb_build_object('ok',false,'code','preparation-not-found');end if;
+   if rp.status<>'cancelled' then return jsonb_build_object('ok',false,'code','preparation-not-cancelled');end if;
+   select * into rp from malix_4b6_private.recovery_preparations where user_id=uid and predecessor=(c->>'predecessor')::uuid;
+  else
+   select * into rp from malix_4b6_private.recovery_preparations where user_id=uid and predecessor is null;
+  end if;
   if found then
-   if rp.attempt is distinct from (c->>'attempt')::uuid or rp.digest is distinct from c->>'digest' or rp.choice is distinct from c->>'choice' or rp.copy_hash is distinct from c->>'copyHash' or rp.raw is distinct from c->'raw' then
+   if rp.server_version is distinct from newrow.updated_at or rp.attempt is distinct from (c->>'attempt')::uuid or rp.digest is distinct from c->>'digest' or rp.choice is distinct from c->>'choice' or rp.copy_hash is distinct from c->>'copyHash' or rp.raw is distinct from c->'raw' then
     return jsonb_build_object('ok',false,'code','preparation-conflict');
    end if;
   else
-   insert into malix_4b6_private.recovery_preparations(user_id,attempt,digest,choice,copy_hash,raw,server_version,prepared_session)
-    values(uid,(c->>'attempt')::uuid,c->>'digest',c->>'choice',c->>'copyHash',c->'raw',newrow.updated_at,sid) returning * into rp;
+   if exists(select 1 from malix_4b6_private.recovery_preparations where user_id=uid and status='prepared') then
+    return jsonb_build_object('ok',false,'code','preparation-conflict');
+   end if;
+   insert into malix_4b6_private.recovery_preparations(user_id,attempt,digest,choice,copy_hash,raw,server_version,prepared_session,predecessor)
+    values(uid,(c->>'attempt')::uuid,c->>'digest',c->>'choice',c->>'copyHash',c->'raw',newrow.updated_at,sid,case when action='renew-recovery' then (c->>'predecessor')::uuid else null end) returning * into rp;
   end if;
-  return jsonb_build_object('ok',true,'receipt',to_jsonb(rp),'current',true);
+  return jsonb_build_object('ok',true,'receipt',to_jsonb(rp),'current',rp.status='prepared');
+ elsif action='cancel-recovery-preparation' then
+  select * into rp from malix_4b6_private.recovery_preparations where user_id=uid and id=(c->>'id')::uuid;
+  if not found then return jsonb_build_object('ok',false,'code','preparation-not-found');end if;
+  if rp.status='prepared' then
+   update malix_4b6_private.recovery_preparations set status='cancelled',cancelled_at=pg_catalog.clock_timestamp(),cancelled_session=sid where user_id=uid and id=rp.id returning * into rp;
+  end if;
+  return jsonb_build_object('ok',true,'receipt',to_jsonb(rp),'current',false);
  elsif action='read-recovery-preparation' then
   select * into rp from malix_4b6_private.recovery_preparations where user_id=uid and id=(c->>'id')::uuid;
   if not found then return jsonb_build_object('ok',false,'code','preparation-not-found');end if;
-  return jsonb_build_object('ok',true,'receipt',to_jsonb(rp),'current',coalesce(t.phase='active' and newrow.updated_at=rp.server_version,false));
+  return jsonb_build_object('ok',true,'receipt',to_jsonb(rp),'current',coalesce(rp.status='prepared' and t.phase='active' and newrow.updated_at=rp.server_version,false));
  elsif action='list-import-copies' then
   return jsonb_build_object('ok',true,'copies',coalesce((select jsonb_agg(jsonb_build_object('owner',r.user_id,'attempt',r.attempt,'digest',r.digest,'choice',r.choice,'raw',r.raw) order by r.attempt,r.digest,r.choice) from malix_4b6_private.import_recoveries r where r.user_id=uid),'[]'::jsonb));
  elsif action='list-import-conflicts' then

@@ -52,6 +52,8 @@ const server=http.createServer(async(req,res)=>{
    else if(c.action==='list-import-copies')out={ok:true,copies:await gw.listImportCopies(token)};
    else if(c.action==='prepare-recovery')out=await gw.prepareRecovery(token,c.selection);
    else if(c.action==='read-recovery-preparation')out=await gw.readRecoveryPreparation(token,c.id);
+   else if(c.action==='cancel-recovery-preparation')out=await gw.cancelRecoveryPreparation(token,c.id);
+   else if(c.action==='renew-recovery')out=await gw.renewRecovery(token,c.id,c.selection);
    else throw Error('unknown action');
    if(holdResponse===c.action){holdResponse=null;await new Promise(resolve=>{held={action:c.action,resolve}})}
    res.end(JSON.stringify(out))

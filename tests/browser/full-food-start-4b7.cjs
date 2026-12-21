@@ -36,6 +36,7 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
  const a=await newFixture('whole-plus',source),b=await newFixture('whole-free',{[mk]:'[]',[sk]:'[]',[kk]:JSON.stringify({stock:[{id:'held',item:'Bevarad vara',amount:'1 kg',kind:'raw',place:'Kyl'}],shopping:[]})});
 
  const pass=label=>console.log('4B7 FULL PASS '+label);
+ let localOnlyRecovery=null;
  const errors=[],network=[],reads=new Set(),writes=[];
  async function boot(idb,profile=false,profileDocument=null){
   documents.set('/index.html',profileDocument||(idb?target:index));
@@ -1114,6 +1115,7 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   const savedCopies=recoveryPanel.locator('[data-saved-recovery-copies]');
   await expect(savedCopies.locator('[data-recovery-select]')).toHaveCount(reloaded.recoveries.length);
   assert.ok(reloaded.recoveries.every(x=>x.owner===f.id));
+  localOnlyRecovery=structuredClone(reloaded.recoveries.at(-1));
   await savedCopies.locator('[data-recovery-select]').last().click();
   const preview=savedCopies.locator('[data-recovery-selection]');
   await expect(preview).toContainText('Vald kopia (endast förhandsvisning)');
@@ -1420,5 +1422,92 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   assert.deepEqual(await row('malix_4b5_state',f.id,otherToken),otherBefore);
   assert.deepEqual(await sourceMap(olderA.p),origA);assert.deepEqual(await sourceMap(olderB.p),origB);
   pass('RECOVERY-PREP-03 both active accounts, source profiles, existing copies and conflict originals unchanged by preparation');
+
+  const rootId=receiptA.receipt.id,otherSelection={...selection,choice:'remote',copyHash:hash(remoteChoice.raw)};
+  const secondSession=await login(conflictAccount.email);
+  await refusedPreparation(otherToken,'cancel-recovery-preparation',{id:rootId},'preparation-not-found');
+  await refusedPreparation(otherToken,'renew-recovery',{id:rootId,selection},'archive-not-found');
+  await refusedPreparation(renewed,'renew-recovery',{id:rootId,selection:otherSelection},'preparation-not-cancelled');
+  // Delay a previously successful response across cancellation. The old
+  // response can describe history, but cannot change the durable state.
+  holdProfileResponse('prepare-recovery');
+  const lateRoot=preparedRequest(renewed,'prepare-recovery',{selection});
+  await waitHeld();
+  const stopped=await preparedRequest(secondSession,'cancel-recovery-preparation',{id:rootId});
+  assert.equal(stopped.receipt.status,'cancelled');assert.equal(stopped.current,false);assert.ok(stopped.receipt.cancelled_at);
+  release();assert.deepEqual(await lateRoot,receiptA);
+  assert.deepEqual(await preparedRequest(renewed,'read-recovery-preparation',{id:rootId}),stopped);
+  assert.deepEqual(await preparedRequest(renewed,'prepare-recovery',{selection}),stopped);
+  assert.deepEqual(await preparedRequest(renewed,'cancel-recovery-preparation',{id:rootId}),stopped);
+  assert.deepEqual(stopped.receipt.raw,origB);
+  pass('RECOVERY-CANCEL-01 delayed preparation response and repeated cancel cannot reactivate cancelled receipt; exact copy retained');
+
+  const returnSession=await login(conflictAccount.email);
+  assert.deepEqual(await preparedRequest(returnSession,'read-recovery-preparation',{id:rootId}),stopped);
+  await refusedPreparation(returnSession,'renew-recovery',{id:rootId,selection:{...otherSelection,copyHash:'0'.repeat(64)}},'copy-mismatch');
+  await refusedPreparation(returnSession,'renew-recovery',{id:rootId,selection:{...otherSelection,expected:new Date(Date.parse(selection.expected)-60000).toISOString()}},'stale');
+  // Lose the renewal response after commit. Independent owner sessions
+  // retry the same selection; a competing selection cannot create a child.
+  const lostRenewController=new AbortController();
+  holdProfileResponse('renew-recovery');
+  const lostRenew=preparationRequest(returnSession,'renew-recovery',{id:rootId,selection:otherSelection},lostRenewController.signal).then(()=>false,()=>true);
+  await waitHeld();lostRenewController.abort();release();assert.equal(await lostRenew,true);
+  const [child,childAgain]=await Promise.all([preparedRequest(returnSession,'renew-recovery',{id:rootId,selection:otherSelection}),preparedRequest(secondSession,'renew-recovery',{id:rootId,selection:otherSelection})]);
+  assert.deepEqual(child,childAgain);assert.equal(child.receipt.status,'prepared');assert.equal(child.current,true);assert.equal(child.receipt.predecessor,rootId);assert.notEqual(child.receipt.id,rootId);
+  assert.deepEqual(child.receipt.raw,origA);
+  await refusedPreparation(returnSession,'renew-recovery',{id:rootId,selection},'preparation-conflict');
+  assert.deepEqual(await preparedRequest(returnSession,'read-recovery-preparation',{id:rootId}),stopped);
+  await refusedPreparation(otherToken,'read-recovery-preparation',{id:child.receipt.id},'preparation-not-found');
+  assert.ok(localOnlyRecovery&&localOnlyRecovery.owner===f.id);
+  // A real locally saved copy has no authenticated server import identity.
+  await refusedPreparation(otherToken,'prepare-recovery',{selection:localOnlyRecovery},'invalid-preparation');
+  await refusedPreparation(otherToken,'prepare-recovery',{selection:{attempt:localOnlyRecovery.id,digest:hash(localOnlyRecovery.raw),choice:'local',copyHash:hash(localOnlyRecovery.raw),expected:otherBefore.updated_at}},'archive-not-found');
+  pass('RECOVERY-CANCEL-02 fresh owner session, lost renewal response, concurrent retries and foreign/local-only copies checked; predecessor stays cancelled');
+
+  // Lose cancellation acknowledgment while another verified session starts
+  // the next generation. A fresh read must retain the actual cancellation.
+  const childId=child.receipt.id,cancelController=new AbortController();
+  holdProfileResponse('cancel-recovery-preparation');
+  const lostCancel=preparationRequest(returnSession,'cancel-recovery-preparation',{id:childId},cancelController.signal).then(()=>false,()=>true);
+  await waitHeld();
+  const [stoppedChild,grandchild]=await Promise.all([
+   preparedRequest(secondSession,'cancel-recovery-preparation',{id:childId}),
+   preparedRequest(secondSession,'renew-recovery',{id:childId,selection})
+  ]);
+  cancelController.abort();release();assert.equal(await lostCancel,true);
+  assert.equal(stoppedChild.receipt.status,'cancelled');assert.equal(grandchild.receipt.predecessor,childId);assert.equal(grandchild.current,true);
+  assert.deepEqual(await preparedRequest(returnSession,'renew-recovery',{id:rootId,selection:otherSelection}),stoppedChild);
+  assert.deepEqual(await preparedRequest(returnSession,'read-recovery-preparation',{id:childId}),stoppedChild);
+  assert.deepEqual(await row('malix_4b5_state',conflictAccount.id,returnSession),serverBefore);
+  assert.deepEqual((await preparedRequest(returnSession,'list-import-copies')).copies,copiesBefore);
+  assert.deepEqual((await preparedRequest(returnSession,'import-conflicts')).entries,conflictsBefore);
+  // Synthetic independent ordinary write, NOT a restoration, to exercise
+  // the real server-version race. Either the renewal wins first and becomes
+  // stale, or it loses and is refused. No preparation may overwrite the write.
+  await preparedRequest(returnSession,'cancel-recovery-preparation',{id:grandchild.receipt.id});
+  const ordinary={...serverBefore.state,'malix-recovery-2b-test':'{"ordinary":"newer synthetic data"}'};
+  const [saveResult,race]=await Promise.all([
+   preparedRequest(secondSession,'save',{expected:selection.expected,state:ordinary}),
+   preparationRequest(returnSession,'renew-recovery',{id:grandchild.receipt.id,selection:otherSelection})
+  ]);
+  assert.deepEqual(saveResult.state,ordinary);
+  let renewalBaseId=grandchild.receipt.id;
+  if(race.status===200){
+   assert.equal(race.body.receipt.predecessor,grandchild.receipt.id);
+   renewalBaseId=race.body.receipt.id;
+   const staleRead=await preparedRequest(returnSession,'read-recovery-preparation',{id:race.body.receipt.id});
+   assert.equal(staleRead.current,false);
+   await preparedRequest(returnSession,'cancel-recovery-preparation',{id:race.body.receipt.id});
+  }else{assert.equal(race.status,409);assert.equal(race.body.code,'stale')}
+  await refusedPreparation(returnSession,'renew-recovery',{id:grandchild.receipt.id,selection:otherSelection},'stale');
+  const freshVersion=await preparedRequest(returnSession,'renew-recovery',{id:renewalBaseId,selection:{...otherSelection,expected:saveResult.version}});
+  assert.equal(freshVersion.current,true);assert.equal(freshVersion.receipt.status,'prepared');assert.equal(freshVersion.receipt.predecessor,renewalBaseId);assert.deepEqual(freshVersion.receipt.raw,origA);
+  assert.deepEqual((await row('malix_4b5_state',conflictAccount.id,returnSession)).state,ordinary);
+  assert.deepEqual(await row('user_app_state',conflictAccount.id,returnSession),legacyBefore);
+  assert.deepEqual(await row('malix_4b5_state',f.id,otherToken),otherBefore);
+  assert.deepEqual((await preparedRequest(returnSession,'list-import-copies')).copies,copiesBefore);
+  assert.deepEqual((await preparedRequest(returnSession,'import-conflicts')).entries,conflictsBefore);
+  assert.deepEqual(await sourceMap(olderA.p),origA);assert.deepEqual(await sourceMap(olderB.p),origB);
+  pass('RECOVERY-CANCEL-03 lost cancellation reply, concurrent cancellation and renewal, ordinary server-version race, original copies and other account unchanged');
  }finally{documents.set('/index.html',target);await olderA.c.close();await olderB.c.close()}
 };
