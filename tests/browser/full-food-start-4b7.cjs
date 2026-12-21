@@ -1558,6 +1558,13 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   // a recovery and participating original profiles stay offline.
   await olderA.c.setOffline(true);await olderB.c.setOffline(true);
   const immutableLocalA=await sourceMap(olderA.p),immutableLocalB=await sourceMap(olderB.p);
+  // Real IDB dirty state and an existing archive, created without server writes.
+  await olderA.p.evaluate(async({d,remote})=>{
+   await malixActiveStorage.adjustWater(d,125);
+   const start=await malixActiveStorage.syncView();
+   await malixActiveStorage.recordConflict(start,remote);
+  },{d:today,remote:{version:normalSaved.version,raw:normalNext}});
+  const localBeforeServerApply=await durable(olderA.p);assert.equal(localBeforeServerApply.dirty,true);assert.ok(localBeforeServerApply.conflicts.length);
   const intent=r=>({id:r.id,copyHash:r.copy_hash,expected:r.server_version,confirm:true});
   async function nextPrep(priorId,version,token=returnSession){
    return (await preparedRequest(token,'renew-recovery',{id:priorId,selection:{...selection,expected:version}})).receipt;
@@ -1658,15 +1665,110 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   assert.deepEqual(await sourceMap(olderA.p),immutableLocalA);assert.deepEqual(await sourceMap(olderB.p),immutableLocalB);
   pass('RECOVERY-APPLY-03 lost application response, exact replacement and original, concurrent old write and cancel rejected, idempotent result, account isolation');
 
+  // 2E: the preparation-only UI has no apply/receive button. Exercise the
+  // explicit isolated coordinator entry while ordinary auto-sync is active.
+  await refusedPreparation(secondSession,'save',{expected:exact.result.applied_version,state:normalNext},'recovery-reception-required');
+  await olderA.c.setOffline(false);
+  async function localAction(page,fn){
+   for(let i=0;i<60;i++){
+    const r=await page.evaluate(async fn=>{try{return {ok:true,value:await malixTransactionalCloud[fn]()}}catch(e){return {ok:false,code:e.code||e.message}}},fn);
+    if(!['sync-state','recovery-state'].includes(r.code))return r;
+    await new Promise(resolve=>setTimeout(resolve,100));
+   }throw Error('recovery operation did not become idle');
+  }
+  assert.deepEqual(await localAction(olderA.p,'synchronize'),{ok:true,value:'conflict'});
+  assert.deepEqual((await durable(olderA.p)).raw,localBeforeServerApply.raw);
+  assert.deepEqual(await row('malix_4b5_state',conflictAccount.id,returnSession),afterApply);
+  const localTab=await olderA.c.newPage();
+  const authStorage=await olderA.p.evaluate(()=>Object.fromEntries(Object.entries(sessionStorage).filter(([k])=>/^sb-.*-auth-token$/.test(k))));
+  await localTab.addInitScript(values=>{for(const [k,v] of Object.entries(values))sessionStorage.setItem(k,v)},authStorage);
+  await localTab.goto(origin+'/index.html');await loaded(localTab);
+  try{
+   assert.deepEqual(await call(localTab,'identity'),await call(olderA.p,'identity'));
+   holdProfileResponse('read-recovery-reception');
+   const underway=localAction(olderA.p,'receiveRecoveryResult');await waitHeld();
+   await localTab.evaluate(async d=>{await malixActiveStorage.adjustWater(d,200)},today);
+   const changedLocal=await durable(localTab);release();
+   assert.deepEqual(await underway,{ok:false,code:'recovery-local-conflict'});
+   assert.deepEqual(await durable(olderA.p),changedLocal);
+   assert.ok(await call(olderA.p,'conflict'));
+   assert.deepEqual(await row('malix_4b5_state',conflictAccount.id,returnSession),afterApply);
+   pass('RECOVERY-RECEIVE-01 automatic sync fenced, independent local tab change stops reception and preserves unsynced data');
+
+   // Lost read reply and reload: never settle a stale receipt in the old page.
+   holdProfileResponse('read-recovery-reception');
+   const lostRead=localAction(olderA.p,'receiveRecoveryResult').catch(()=>null);
+   await waitHeld();await olderA.p.goto('about:blank');release();await lostRead;
+   await olderA.p.goto(origin+'/index.html');await loaded(olderA.p);
+   assert.deepEqual((await durable(olderA.p)).raw,changedLocal.raw);
+   assert.equal((await durable(olderA.p)).receivedRecovery,undefined);
+   // Abort the actual IDB write after its put was queued. The original,
+   // marker, base and active state must all roll back.
+   await olderA.p.evaluate(()=>{
+    const put=IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put=function(value,key){
+     const result=put.apply(this,arguments);
+     if(this.name==='records'&&key==='active'&&value.receivedRecovery){IDBObjectStore.prototype.put=put;this.transaction.abort()}
+     return result;
+    };
+   });
+   const beforeAbort=await durable(olderA.p),aborted=await localAction(olderA.p,'receiveRecoveryResult');
+   assert.equal(aborted.ok,false);assert.ok(['abort','transaction-error'].includes(aborted.code),aborted.code);
+   assert.deepEqual(await durable(olderA.p),beforeAbort);
+   pass('RECOVERY-RECEIVE-02 lost response and reload, injected IDB transaction abort retains complete original record');
+
+   const delivered=await localAction(olderA.p,'receiveRecoveryResult');assert.equal(delivered.ok,true);assert.equal(delivered.value.status,'received');
+   const received=await durable(olderA.p);
+   assert.deepEqual(received.raw,origB);assert.equal(received.dirty,false);
+   assert.deepEqual(received.base,{version:exact.result.applied_version,raw:origB});
+   assert.deepEqual(received.conflicts,beforeAbort.conflicts);
+   assert.deepEqual(received.recoveries.slice(0,-1),beforeAbort.recoveries||[]);
+   const localBackup=received.recoveries.at(-1);assert.equal(localBackup.kind,'before-server-recovery');
+   assert.deepEqual(localBackup.raw,beforeAbort.raw);assert.deepEqual(localBackup.base,beforeAbort.base);assert.equal(localBackup.dirty,true);
+   assert.equal(received.receivedRecovery.id,exact.result.id);assert.equal(received.receivedRecovery.backupId,localBackup.id);
+   assert.equal((await localAction(olderA.p,'receiveRecoveryResult')).value.status,'already-received');
+   assert.deepEqual(await durable(olderA.p),received);
+   await olderA.p.reload();await loaded(olderA.p);
+   assert.deepEqual(await durable(olderA.p),received);
+   assert.equal((await localAction(olderA.p,'receiveRecoveryResult')).value.status,'already-received');
+   assert.deepEqual(await durable(olderA.p),received);
+   assert.deepEqual(await row('malix_4b5_state',conflictAccount.id,returnSession),afterApply);
+   pass('RECOVERY-RECEIVE-03 exact atomic local receipt, original unsynced data and old conflicts preserved, retry and reload do not duplicate backups');
+  }finally{await localTab.close()}
+
+
   // A legitimate later save is not undone by a delayed duplicate apply.
   const subsequent={...origB,'malix-recovery-2d-after':'{"new":"post restoration"}'};
-  const subsequentSaved=await preparedRequest(secondSession,'save',{expected:exact.result.applied_version,state:subsequent});
+  const subsequentSaved=await preparedRequest(secondSession,'save',{expected:exact.result.applied_version,state:subsequent,receivedRecovery:exact.result.id}); // explicit server-only receipt evidence for previous 2D regression
   assert.deepEqual(await preparedRequest(returnSession,'apply-recovery',finalArgs),exact);
   const lastActive=await row('malix_4b5_state',conflictAccount.id,returnSession);
   assert.deepEqual(lastActive.state,subsequent);assert.equal(Date.parse(lastActive.updated_at),Date.parse(subsequentSaved.version));
   assert.deepEqual(await preparedRequest(freshReader,'read-recovery-result',{id:restorePrep.id}),exact);
   assert.deepEqual(recoveryTestCounts(restorePrep.id),{originals:1,results:1});
   pass('RECOVERY-APPLY-04 retry after newer ordinary save returns historical receipt without overwriting newer active data');
+  // A subsequent ordinary server version must not be undone by reception
+  // retries. An independent profile that never received the result is blocked.
+  assert.equal((await localAction(olderA.p,'receiveRecoveryResult')).value.status,'already-received');
+  assert.deepEqual((await row('malix_4b5_state',conflictAccount.id,returnSession)).state,subsequent);
+  const independent=await boot(false,true,profileTarget);
+  try{
+   await loginForm(independent.p,conflictAccount);await loaded(independent.p);
+   const beforeHistorical=await durable(independent.p);
+   assert.deepEqual(await localAction(independent.p,'receiveRecoveryResult'),{ok:false,code:'recovery-server-advanced'});
+   assert.deepEqual(await durable(independent.p),beforeHistorical);
+  }finally{await independent.c.close()}
+  // Lock, do not erase, the received owner's local backup. Another account
+  // must not adopt the same profile or see that archived state.
+  const ownerLocal=await durable(olderA.p);
+  await call(olderA.p,'suspend');
+  const foreign=await olderA.p.evaluate(async({email,password})=>{try{await malixTransactionalCloud.signIn(email,password);return 'incorrect-success'}catch(e){return e.code}}, {email:f.email,password});
+  assert.ok(['foreign-local-state','profile-owner-or-journal'].includes(foreign),foreign);
+  assert.equal(await call(olderA.p,'identity'),null);
+  assert.equal(await olderA.p.evaluate(()=>malixActiveStorage.ready()),false);
+  assert.deepEqual(await durable(olderA.p),ownerLocal);
+  assert.deepEqual(await row('malix_4b5_state',f.id,otherToken),otherBefore);
+  pass('RECOVERY-RECEIVE-04 historical server result refused in unreceived profile, delayed retry harmless, account switch locked with local backups retained');
+
 
 
  }finally{documents.set('/index.html',target);await olderA.c.close();await olderB.c.close()}

@@ -41,10 +41,9 @@ const server=http.createServer(async(req,res)=>{
     // Reuse the local gateway's authenticated import and verified base.
     const envelope=await gw.issueImport(token,c.exported,c.attempt);
     out=await gw.importLegacy(token,envelope);
-   }else if(c.action==='read'){
-    const state=await gw.status(token);if(state.phase!=='active')throw Object.assign(Error('phase'),{code:state.phase==='deleted'?'deleted':'phase'});
-    const r=await row('malix_4b5_state',id.uid,token);if(!r)throw Error('missing active row');out={ok:true,state:r.state,version:r.updated_at}
-   }else if(c.action==='save')out=await gw.save(token,c.expected,c.state);
+   }else if(c.action==='read')out=await gw.syncRead(token);
+   else if(c.action==='read-recovery-reception')out=await gw.readRecoveryReception(token);
+   else if(c.action==='save')out=await gw.save(token,c.expected,c.state,c.receivedRecovery);
    else if(c.action==='erase')out=await gw.erase(token);
    else if(c.action==='delete-identity')out=await gw.deleteIdentity(token);
    else if(c.action==='import-conflicts')out={ok:true,entries:await gw.importConflicts(token)};

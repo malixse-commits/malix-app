@@ -514,7 +514,7 @@
         status=await confirmActive(g);
       }
       require(status.phase==='active','phase');
-      let remote=rawRow(await bridge(access,'read'));guard(g);
+      let remoteResponse=await bridge(access,'read');guard(g);let remote=rawRow(remoteResponse);
       await sameSource(source,g);
       if(source.receipt?.state!=='verified'||source.receipt.digest!==source.digest){
         if(stableJson(remote.raw)!==stableJson(source.exported.raw)){
@@ -526,7 +526,7 @@
             importPause={generation:g,owner:proof.owner};throw fail('profile-import-conflict');
           }
           require(imported.status==='merged','profile-import-conflict');
-          remote=rawRow(await bridge(access,'read'));guard(g);
+          remoteResponse=await bridge(access,'read');guard(g);remote=rawRow(remoteResponse);
         }
       }
       await sameSource(source,g);
@@ -534,7 +534,7 @@
       // receipt. If either fails the original profile remains recoverable.
       await store.resumeVerified(remote);guard(g);
       const start=await store.syncView();guard(g);
-      if(!start.dirty&&start.base.version!==remote.version){
+      if(!start.dirty&&start.base.version!==remote.version&&(!remoteResponse.recovery||start.receivedRecovery?.id===remoteResponse.recovery.id)){
         const result=await store.settleSync(start,remote);guard(g);
         require(result.status==='synced','profile-local-conflict');
       }
@@ -872,19 +872,62 @@
         await confirmActive(g);await store.resumeVerified(rawRow(result));guard(g);notify();return 'active'
       }catch(e){if(g===generation&&e.code==='deleted'){await store.clearDeleted({phase:'deleted',owner:proof.owner});invalidate()}throw e}finally{busy=false;scheduleSync()}
     }
+    function recoveryFence(start,remote){
+      conflict={owner:proof.owner,session:proof.session,local:start.raw,remote:remote.raw,base:start.base?.raw||{}};
+      if(profile)profileStatus('Konflikt – serveråterställningen väntar på säker lokal mottagning. Dina lokala uppgifter finns kvar.');
+      return 'conflict';
+    }
+    // Explicit isolated test entry only. No button or ordinary startup invokes
+    // this operation. Reading a result does not itself write anything locally.
+    async function receiveRecoveryResult(){
+      require(!busy&&active()&&store.ready()&&profileVerified,'recovery-state');busy=true;const g=generation;
+      let start=null,remote=null;
+      try{
+        start=await store.syncView();guard(g);
+        const first=await bridge(access,'read-recovery-reception');guard(g);
+        const latest=await bridge(access,'read-recovery-reception');guard(g);
+        const r=latest.result,b=latest.backup,p=latest.preparation;
+        require(r&&b&&p&&r.user_id===proof.owner&&b.user_id===proof.owner&&p.user_id===proof.owner&&r.preparation_id===p.id&&b.preparation_id===p.id&&r.backup_id===b.id&&p.status==='applied'&&first.result?.id===r.id&&stableJson(first.result)===stableJson(r)&&stableJson(r.raw)===stableJson(p.raw),'invalid-recovery-result');
+        const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(stableJson(r.raw)))),x=>x.toString(16).padStart(2,'0')).join('');guard(g);
+        require(hash===p.copy_hash&&b.server_version===p.server_version,'invalid-recovery-result');
+        const evidence={id:r.id,owner:proof.owner,preparationId:p.id,version:r.applied_version,raw:r.raw};
+        remote={version:latest.version,raw:latest.state};
+        if(start.receivedRecovery?.id!==r.id&&(latest.version!==r.applied_version||stableJson(latest.state)!==stableJson(r.raw))){
+          recoveryFence(start,remote);throw fail('recovery-server-advanced')
+        }
+        // Check the authority again after hashing. A newer server write is
+        // never treated as the historical restoration. A local CAS rejects
+        // a competing tab/session change, even after the response arrived.
+        const checked=await bridge(access,'read');guard(g);
+        require(checked.recovery?.id===r.id,'invalid-recovery-result');
+        if(start.receivedRecovery?.id!==r.id&&(checked.version!==r.applied_version||stableJson(checked.state)!==stableJson(r.raw))){
+          recoveryFence(start,rawRow(checked));throw fail('recovery-server-advanced')
+        }
+        const receipt=await store.receiveRecovery(start,evidence);guard(g);conflict=null;
+        if(profile)profileStatus('Serveråterställningen mottagen. Tidigare lokala uppgifter finns kvar i en separat kopia.');
+        return receipt;
+      }catch(e){
+        if(g===generation&&active()&&e.code==='recovery-local-conflict'){
+          const current=await store.syncView();guard(g);recoveryFence(current,remote);
+        }else if(g===generation&&['authentication','session','deleted'].includes(e.code))invalidate(e.code);
+        throw e;
+      }finally{busy=false}
+    }
     async function synchronize(){
       require(!busy&&active()&&store.ready()&&profileVerified,'sync-state');busy=true;const g=generation;if(profile)profileStatus('Synkroniserar…');
       try{
-        const start=await store.syncView();guard(g);const remote=rawRow(await bridge(access,'read'));guard(g);
+        const start=await store.syncView();guard(g);const read=await bridge(access,'read');guard(g);const remote=rawRow(read);
+        if(read.recovery&&start.receivedRecovery?.id!==read.recovery.id)return recoveryFence(start,remote);
         require(start.base,'missing-base');
         const result=mergeSnapshotsV1(start.base.raw,start.raw,remote.raw);
         if(result.status!=='merged'){await store.recordConflict(start,remote);guard(g);conflict={owner:proof.owner,session:proof.session,local:start.raw,remote:remote.raw,base:start.base.raw};if(profile)profileStatus('Konflikt – båda versionerna finns kvar.');return 'conflict'}
         const same=stableJson(result.state)===stableJson(remote.raw);
-        const accepted=same?remote:rawRow(await bridge(access,'save',{expected:remote.version,state:result.state}));
+        const accepted=same?remote:rawRow(await bridge(access,'save',{expected:remote.version,state:result.state,...(start.receivedRecovery?{receivedRecovery:start.receivedRecovery.id}:{})}));
         // Do not settle a delayed successful server reply after an account
         // tombstone. The server remains the authority for deletion, while
         // the local transaction still compares owner/session/epoch/base.
-        await confirmActive(g);
+        const authority=await confirmActive(g);
+        if(authority.recovery_result_id&&authority.recovery_result_id!==start.receivedRecovery?.id){const latest=rawRow(await bridge(access,'read'));guard(g);return recoveryFence(start,latest)}
         if(same&&!start.dirty&&start.base.version===remote.version){
           if(profile){const latest=await store.syncView();guard(g);if(latest.dirty||latest.base.version!==remote.version){profileStatus('Lokala ändringar väntar på synk.');return 'local-pending'}profileStatus('Synkad')}
           return 'synced'
@@ -1038,7 +1081,7 @@
     // activation of any remaining legacy writer. The test boot owns this path.
     window.malixAccountDataReady=()=>!!active()&&store.ready()&&profileVerified;
     window.malixCommitFoodChanges=()=>{throw fail('unsupported-writer')};
-    window.malixTransactionalCloud=Object.freeze({signIn:transactionSignIn,restart,refreshSession,refreshKitchenPlan:config.foodKitchen===true?refreshKitchenPlan:undefined,migrate,synchronize,signOut:transactionSignOut,suspend,erase,conflicts:()=>store.listConflicts(),restoreConflictCopy,recoveryCopies:()=>store.recoveryCopies(),identity:()=>active()?{owner:proof.owner,session:proof.session}:null,conflict:()=>active()&&conflict?.owner===proof.owner&&conflict.session===proof.session?structuredClone(conflict):null});
+    window.malixTransactionalCloud=Object.freeze({signIn:transactionSignIn,restart,refreshSession,refreshKitchenPlan:config.foodKitchen===true?refreshKitchenPlan:undefined,migrate,synchronize,receiveRecoveryResult,signOut:transactionSignOut,suspend,erase,conflicts:()=>store.listConflicts(),restoreConflictCopy,recoveryCopies:()=>store.recoveryCopies(),identity:()=>active()?{owner:proof.owner,session:proof.session}:null,conflict:()=>active()&&conflict?.owner===proof.owner&&conflict.session===proof.session?structuredClone(conflict):null});
   }
   if(window.MALIX_TRANSACTIONAL_TEST){startTransactionalIntegration(window.MALIX_TRANSACTIONAL_TEST);return;}
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();

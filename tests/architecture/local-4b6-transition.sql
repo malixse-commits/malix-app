@@ -150,7 +150,8 @@ begin
  select * into oldrow from public.user_app_state where user_id=uid;
  select * into newrow from public.malix_4b5_state where user_id=uid;
  if action='status' then
-  return jsonb_build_object('ok',true,'phase',coalesce(t.phase,'legacy'),'attempt',t.attempt,'legacy_version',oldrow.updated_at,'new_version',newrow.updated_at);
+  select * into rr from malix_4b6_private.recovery_results where user_id=uid;
+  return jsonb_build_object('ok',true,'phase',coalesce(t.phase,'legacy'),'attempt',t.attempt,'legacy_version',oldrow.updated_at,'new_version',newrow.updated_at)||case when rr.id is null then '{}'::jsonb else jsonb_build_object('recovery_result_id',rr.id) end;
  end if;
  -- Final identity removal is permitted only after the app-data tombstone.
  -- The private local gateway has already verified the live owner session.
@@ -207,14 +208,31 @@ begin
    on conflict(user_id) do update set state=excluded.state returning * into newrow;
   update malix_4b6_private.transition set phase='active',activated_version=newrow.updated_at where user_id=uid;
   return jsonb_build_object('ok',true,'phase','active','state',newrow.state,'version',newrow.updated_at);
+ elsif action in ('sync-read','read-recovery-reception') then
+  if t.phase is distinct from 'active' or newrow.user_id is null then return jsonb_build_object('ok',false,'code','phase');end if;
+  select * into rr from malix_4b6_private.recovery_results where user_id=uid;
+  if action='sync-read' then
+   return jsonb_build_object('ok',true,'state',newrow.state,'version',newrow.updated_at,'recovery',case when rr.id is null then null else jsonb_build_object('id',rr.id,'version',rr.applied_version) end);
+  end if;
+  if rr.id is null then return jsonb_build_object('ok',false,'code','result-not-found');end if;
+  select * into rp from malix_4b6_private.recovery_preparations where user_id=uid and id=rr.preparation_id;
+  select * into ro from malix_4b6_private.recovery_originals where user_id=uid and preparation_id=rr.preparation_id and id=rr.backup_id;
+  if rp.status is distinct from 'applied' or ro.id is null or rr.raw is distinct from rp.raw then raise exception 'invalid recovery result';end if;
+  return jsonb_build_object('ok',true,'result',to_jsonb(rr),'backup',to_jsonb(ro),'preparation',to_jsonb(rp),'version',newrow.updated_at,'state',newrow.state);
  elsif action='save' then
   if t.phase is distinct from 'active' or newrow.updated_at is distinct from (c->>'expected')::timestamptz then return jsonb_build_object('ok',false,'code','stale');end if;
+  -- Old clients cannot merge into a restored version merely by re-reading
+  -- its new version number. Only a client that received the durable result
+  -- can proceed; expected version still controls every subsequent write.
+  select * into rr from malix_4b6_private.recovery_results where user_id=uid;
+  if rr.id is not null and rr.id::text is distinct from c->>'receivedRecovery' then return jsonb_build_object('ok',false,'code','recovery-reception-required');end if;
   update public.malix_4b5_state set state=c->'state' where user_id=uid returning * into newrow;
   return jsonb_build_object('ok',true,'state',newrow.state,'version',newrow.updated_at);
  elsif action='import' then
   if t.phase is distinct from 'active' or t.attempt is distinct from (c->>'attempt')::uuid then return jsonb_build_object('ok',false,'code','phase');end if;
   select outcome into prior from malix_4b6_private.imports where user_id=uid and attempt=t.attempt and digest=c->>'digest';
   if found then return prior||jsonb_build_object('already',true);end if;
+  if exists(select 1 from malix_4b6_private.recovery_results where user_id=uid) then return jsonb_build_object('ok',false,'code','recovery-reception-required');end if;
   if t.legacy_base is distinct from c->'base' or newrow.updated_at is distinct from (c->>'expected')::timestamptz then return jsonb_build_object('ok',false,'code','stale');end if;
   if c->>'decision'='merged' then
    update public.malix_4b5_state set state=c->'merged' where user_id=uid returning * into newrow;
@@ -357,6 +375,7 @@ begin
   if not found then return jsonb_build_object('ok',false,'code','no-checkpoint');end if;
   return jsonb_build_object('ok',true,'seq',cp.seq,'manifest',cp.manifest,'bundle',cp.bundle);
  elsif action='rollback' then
+  if exists(select 1 from malix_4b6_private.recovery_results where user_id=uid) then return jsonb_build_object('ok',false,'code','recovery-reception-required');end if;
   select * into cp from malix_4b6_private.checkpoints where user_id=uid order by seq desc limit 1;
   if t.phase is distinct from 'active' or cp.seq is distinct from (c->>'seq')::bigint or cp.manifest is distinct from c->'manifest' or newrow.updated_at is distinct from (c->>'expected')::timestamptz or cp.bundle->'state'->'raw' is distinct from c->'verified_raw' then
    return jsonb_build_object('ok',false,'code','rollback-stale');

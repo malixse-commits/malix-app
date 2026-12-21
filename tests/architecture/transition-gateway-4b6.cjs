@@ -52,7 +52,9 @@ function gateway({api,anon,db,merge}){
  }
  async function initialize(token){return checked(command(await identity(token),{action:'initialize'}))}
  async function status(token){return checked(command(await identity(token),{action:'status'}))}
- async function save(token,expected,state){const id=await identity(token);must(rawMap(state),'invalid-state');return checked(command(id,{action:'save',expected,state}))}
+ async function save(token,expected,state,receivedRecovery){const id=await identity(token);must(rawMap(state)&&(receivedRecovery===undefined||uuid(receivedRecovery)),'invalid-state');return checked(command(id,{action:'save',expected,state,receivedRecovery}))}
+ async function syncRead(token){const id=await identity(token),r=checked(command(id,{action:'sync-read'}));must(rawMap(r.state)&&typeof r.version==='string'&&(r.recovery===null||uuid(r.recovery?.id)&&typeof r.recovery.version==='string'),'invalid-state');return r}
+ async function readRecoveryReception(token){const id=await identity(token),r=checked(command(id,{action:'read-recovery-reception'}));verifiedRecoveryResult(id,r.result?.preparation_id,r);const prep=recoveryReceipt(id,{receipt:r.preparation,current:false}).receipt;must(prep.status==='applied'&&prep.id===r.result.preparation_id&&hash(r.result.raw)===prep.copy_hash&&eq(prep.raw,r.result.raw)&&rawMap(r.state)&&typeof r.version==='string','invalid-result');return r}
  async function issueImport(token,e,attempt){
   const id=await identity(token);validateExport(id,e);must(uuid(attempt),'attempt');
   // Verify independent old server base; never trust a base embedded by a client.
@@ -183,6 +185,6 @@ function gateway({api,anon,db,merge}){
   return checked(command(id,{action:'rollback',seq:checkpoint.seq,manifest:checkpoint.manifest,expected:m.expected,verified_raw:readback,rollback_session:legacy.sid}));
  }
  async function erase(token){return checked(command(await identity(token),{action:'erase'}))}
- return {identity,prepare,activate,initialize,status,save,issueImport,importLegacy,importConflicts,recoverImportConflict,saveImportCopy,listImportCopies,prepareRecovery,renewRecovery,cancelRecoveryPreparation,readRecoveryPreparation,latestRecoveryPreparation,confirmRecoveryApply,applyRecovery,readRecoveryResult,deleteIdentity,checkpoint,latest,verifyBackup,rollback,erase,sql};
+ return {identity,prepare,activate,initialize,status,save,syncRead,readRecoveryReception,issueImport,importLegacy,importConflicts,recoverImportConflict,saveImportCopy,listImportCopies,prepareRecovery,renewRecovery,cancelRecoveryPreparation,readRecoveryPreparation,latestRecoveryPreparation,confirmRecoveryApply,applyRecovery,readRecoveryResult,deleteIdentity,checkpoint,latest,verifyBackup,rollback,erase,sql};
 }
 module.exports={gateway,hash,stable,eq};

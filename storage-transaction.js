@@ -173,7 +173,7 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null,refreshFo
   check(rawOK(start?.raw)&&rawOK(start?.base?.raw)&&rawOK(remote?.raw)&&typeof remote.version==='string','invalid-conflict');
   const a=copy(start),b=copy(remote);
   return run('readwrite',(r,s)=>{
-   authorized(r,s);check(a.token.owner===r.owner&&a.token.session===r.session&&a.token.epoch===r.epoch,'stale-receipt');
+   authorized(r,s);check(a.token.owner===r.owner&&a.token.session===r.session&&a.token.epoch===r.epoch&&a.receivedRecovery?.id===r.receivedRecovery?.id,'stale-receipt');
    const entries=r.conflicts||[],same=entries.find(x=>exact(x.local,a.raw)&&exact(x.remote,b.raw)&&exact(x.base,a.base.raw)&&x.remoteVersion===b.version);
    if(same)return{record:r,result:{id:same.id},write:false};
    const entry={id:crypto.randomUUID(),owner:r.owner,local:a.raw,remote:b.raw,base:a.base.raw,remoteVersion:b.version,createdAt:new Date().toISOString()};
@@ -212,17 +212,36 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null,refreshFo
   return run('readwrite',(r,s)=>{
    check(r?.owner===s.owner&&['active','prepared'].includes(r.mode)&&r.session===s.session,'account-or-session');
    if(r.lifecycle){check(r.lifecycle.kind===kind,'lifecycle-pending');return{record:r,result:r.lifecycle,write:false}}
-   if(kind==='logout')check(r.mode==='active'&&!r.dirty&&r.base&&exact(r.raw,r.base.raw)&&!(r.conflicts||[]).length,'unsynced-or-conflict');
+   if(kind==='logout')check(r.mode==='active'&&!r.dirty&&r.base&&exact(r.raw,r.base.raw)&&!(r.conflicts||[]).length&&!(r.receivedRecovery&&(r.recoveries||[]).length),'unsynced-or-conflict');
    const next={...r,revision:r.revision+1,lifecycle:{kind,id:crypto.randomUUID()}};
    return{record:next,result:next.lifecycle,write:true}
   })
  }
- function syncView(){return run('readonly',(r,s)=>{authorized(r,s);return{record:r,result:{token:token(r),raw:copy(r.raw),base:copy(r.base),dirty:r.dirty}}})}
+ function syncView(){return run('readonly',(r,s)=>{authorized(r,s);return{record:r,result:{token:token(r),raw:copy(r.raw),base:copy(r.base),dirty:r.dirty,...(r.receivedRecovery?{receivedRecovery:copy(r.receivedRecovery)}:{})}}})}
+ // Exact local reception, only via the authenticated isolated coordinator.
+ // Both the backup and new authoritative data live in the same IDB record.
+ function receiveRecovery(start,evidence){
+  check(rawOK(start?.raw)&&rawOK(evidence?.raw)&&typeof evidence.id==='string'&&typeof evidence.preparationId==='string'&&typeof evidence.version==='string'&&evidence.owner===session()?.owner,'invalid-recovery-result');
+  const a=copy(start),b=copy(evidence);
+  return run('readwrite',(r,s)=>{
+   authorized(r,s);check(b.owner===s.owner&&a.token?.owner===r.owner&&a.token?.session===r.session&&a.token?.epoch===r.epoch,'account-or-session');
+   if(r.receivedRecovery?.id===b.id){
+    check(r.receivedRecovery.version===b.version&&r.receivedRecovery.preparationId===b.preparationId,'invalid-recovery-result');
+    return{record:r,result:{status:'already-received',token:token(r)},write:false}
+   }
+   check(!r.receivedRecovery,'recovery-generation'); // a second recovery generation needs its own review
+   check(sameToken(a.token,token(r))&&exact(a.raw,r.raw)&&JSON.stringify(a.base)===JSON.stringify(r.base),'recovery-local-conflict','Lokala uppgifter ändrades. Återställningen väntar; alla uppgifter finns kvar.');
+   const backup={id:crypto.randomUUID(),sourceId:b.id,choice:'local',owner:r.owner,raw:copy(r.raw),base:copy(r.base),dirty:r.dirty,createdAt:new Date().toISOString(),kind:'before-server-recovery'};
+   const marker={id:b.id,preparationId:b.preparationId,version:b.version,backupId:backup.id};
+   const next={...r,revision:r.revision+1,raw:copy(b.raw),base:{version:b.version,raw:copy(b.raw)},dirty:false,receivedRecovery:marker,recoveries:[...(r.recoveries||[]),backup]};
+   return{record:next,result:{status:'received',token:token(next),receipt:copy(marker)},write:true};
+  })
+ }
  function settleSync(start,remote){
   check(typeof cloudMerge==='function'&&rawOK(start?.raw)&&rawOK(remote?.raw)&&typeof remote.version==='string','invalid-sync');
   const a=copy(start),b=copy(remote);
   return run('readwrite',(r,s)=>{
-   authorized(r,s);check(a.token.owner===r.owner&&a.token.session===r.session&&a.token.epoch===r.epoch,'stale-receipt');
+   authorized(r,s);check(a.token.owner===r.owner&&a.token.session===r.session&&a.token.epoch===r.epoch&&a.receivedRecovery?.id===r.receivedRecovery?.id,'stale-receipt');
    check(JSON.stringify(r.base)===JSON.stringify(a.base),'stale-receipt');
    if(r.base&&b.version===r.base.version)check(exact(b.raw,r.base.raw),'stale-receipt');
    // The remote result corresponds to the captured snapshot. Any new local
@@ -241,7 +260,7 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null,refreshFo
  function releaseClean(){
   return run('readwrite',(r,s)=>{
    check(r?.owner===s.owner&&r.session===s.session&&['active','empty'].includes(r.mode)&&(!r.lifecycle||r.lifecycle.kind==='logout'),'account-or-session');
-   if(r.mode==='empty')return{record:r,result:{released:true},write:false};check(!r.dirty&&r.base&&exact(r.raw,r.base.raw)&&!(r.conflicts||[]).length,'unsynced');
+   if(r.mode==='empty')return{record:r,result:{released:true},write:false};check(!r.dirty&&r.base&&exact(r.raw,r.base.raw)&&!(r.conflicts||[]).length&&!(r.receivedRecovery&&(r.recoveries||[]).length),'unsynced');
    // An owner-free tombstone has no app data. It is not a second store.
    const next={mode:'empty',owner:s.owner,session:s.session,epoch:r.epoch,revision:r.revision+1,raw:{},base:null,dirty:false,lifecycle:r.lifecycle||null};
    return{record:next,result:{released:true},write:true}
@@ -854,7 +873,7 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null,refreshFo
   for(const d of dependencies)requireCurrent(d);
   return commit({version:t.version,expected:[t,...dependencies.filter(d=>d.key!==k)].map(d=>[d.key,d.raw]),changes:[[k,JSON.stringify(v)]],date,lockPolicy});
  }
- const api=Object.freeze({bootstrap,refresh,resumeVerified,prepareVerified,syncView,settleSync,recordConflict,listConflicts,restoreConflictCopy,recoveryCopies,lifecycleView,beginLifecycle,releaseClean,clearDeleted,invalidate(){projection=null},get,capture,captureMany,current,requireCurrent,read,token:v=>versions.get(v),commit,writeDay,adjustWater,mutateCompass,mutatePresence,mutateCare,mutateSleep,saveCleaning,saveMonthDirection,saveReflectionSnapshot,toggleRecipeFavorite,mutateMeal,registerFoodOperation,saveFoodReflection,saveManualKitchen,mutateWeekPlan,mutateUserRecipe,mutateFreeShopping,mutateLegacyInventory,logRecipeMeal,setFoodDayLock,foodOwnDateLocked,normalizeLegacyKitchenNames,setFoodPreferences,foodPlan,foodDateLocked,report,owner:()=>{const s=session();return ownerOK(s)?s.owner:null},sessionIdentity:()=>{const s=session();return ownerOK(s)?s.owner+':'+s.session:null},ready:()=>{try{ensure();return true}catch{return false}},snapshot:()=>copy(ensure().raw),version:()=>token(ensure()),close(){closed=true;projection=null;channel?.close();db?.close();db=null}});
+ const api=Object.freeze({bootstrap,refresh,resumeVerified,prepareVerified,syncView,receiveRecovery,settleSync,recordConflict,listConflicts,restoreConflictCopy,recoveryCopies,lifecycleView,beginLifecycle,releaseClean,clearDeleted,invalidate(){projection=null},get,capture,captureMany,current,requireCurrent,read,token:v=>versions.get(v),commit,writeDay,adjustWater,mutateCompass,mutatePresence,mutateCare,mutateSleep,saveCleaning,saveMonthDirection,saveReflectionSnapshot,toggleRecipeFavorite,mutateMeal,registerFoodOperation,saveFoodReflection,saveManualKitchen,mutateWeekPlan,mutateUserRecipe,mutateFreeShopping,mutateLegacyInventory,logRecipeMeal,setFoodDayLock,foodOwnDateLocked,normalizeLegacyKitchenNames,setFoodPreferences,foodPlan,foodDateLocked,report,owner:()=>{const s=session();return ownerOK(s)?s.owner:null},sessionIdentity:()=>{const s=session();return ownerOK(s)?s.owner+':'+s.session:null},ready:()=>{try{ensure();return true}catch{return false}},snapshot:()=>copy(ensure().raw),version:()=>token(ensure()),close(){closed=true;projection=null;channel?.close();db?.close();db=null}});
  let readGeneration=0;
  const refreshVisible=()=>{if(closed||!ownerOK(session()))return;const generation=++readGeneration;refresh().then(()=>{if(generation===readGeneration)document.dispatchEvent(new CustomEvent('malix-transactional-updated'))}).catch(()=>{if(generation===readGeneration){projection=null;document.dispatchEvent(new CustomEvent('malix-transactional-updated'))}})};
  if(channel)channel.onmessage=refreshVisible;
