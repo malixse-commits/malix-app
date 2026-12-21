@@ -401,7 +401,7 @@
     const active=()=>proof&&Date.now()<proof.expires;
     const notify=()=>{if(profile)renderProfileAccount();document.dispatchEvent(new CustomEvent('malix-transactional-updated'));if(automatic){const open=!active()||!store.ready()||!profileVerified||!profileModulesReady;if(open!==gateOpen){gateOpen=open;if(open)showGate();else hideGate()}}};
     const traceAvailability=(event,detail)=>{if(config.traceAvailability===true)console.info('4B7 availability',event,detail??'',navigator.onLine)};
-    function invalidate(reason='lifecycle'){profileVerified=!profile;challenge=null;archiveView=null;importPause=null;profileSync='Kontot verifieras.';traceAvailability('invalidate',reason);offlineInterval=false;generation++;clearTimeout(expiryTimer);clearTimeout(syncTimer);expiryTimer=null;syncTimer=null;proof=null;access=null;conflict=null;store.invalidate();renderProfileAccount();notify()}
+    function invalidate(reason='lifecycle'){const clearPausedGate=profile&&(!!importPause||!!document.querySelector('[data-profile-finish-identity]'));profileVerified=!profile;challenge=null;archiveView=null;importPause=null;profileSync='Kontot verifieras.';traceAvailability('invalidate',reason);offlineInterval=false;generation++;clearTimeout(expiryTimer);clearTimeout(syncTimer);expiryTimer=null;syncTimer=null;proof=null;access=null;conflict=null;store.invalidate();renderProfileAccount();notify();if(clearPausedGate&&automatic){showGate();gateOpen=true}}
     function claims(session){const x=session.access_token.split('.')[1];return JSON.parse(atob(x.replace(/-/g,'+').replace(/_/g,'/')))}
     function guard(g){require(g===generation&&active(),'account-or-session')}
     async function bridge(token,action,args={}){
