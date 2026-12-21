@@ -50,6 +50,7 @@ function gateway({api,anon,db,merge}){
   const id=await identity(token);must(p.owner===id.uid&&uuid(p.attempt)&&readback?.token?.owner==='synthetic-'+id.uid&&readback.token.session===id.sid&&eq(readback.raw,p.candidate),'unverified-migration');
   return checked(command(id,{action:'activate',attempt:p.attempt,verified_raw:readback.raw}));
  }
+ async function initialize(token){return checked(command(await identity(token),{action:'initialize'}))}
  async function status(token){return checked(command(await identity(token),{action:'status'}))}
  async function save(token,expected,state){const id=await identity(token);must(rawMap(state),'invalid-state');return checked(command(id,{action:'save',expected,state}))}
  async function issueImport(token,e,attempt){
@@ -106,6 +107,6 @@ function gateway({api,anon,db,merge}){
   return checked(command(id,{action:'rollback',seq:checkpoint.seq,manifest:checkpoint.manifest,expected:m.expected,verified_raw:readback,rollback_session:legacy.sid}));
  }
  async function erase(token){return checked(command(await identity(token),{action:'erase'}))}
- return {identity,prepare,activate,status,save,issueImport,importLegacy,importConflicts,recoverImportConflict,checkpoint,latest,verifyBackup,rollback,erase,sql};
+ return {identity,prepare,activate,initialize,status,save,issueImport,importLegacy,importConflicts,recoverImportConflict,checkpoint,latest,verifyBackup,rollback,erase,sql};
 }
 module.exports={gateway,hash,stable,eq};

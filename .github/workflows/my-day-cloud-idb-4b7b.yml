@@ -88,6 +88,23 @@ jobs:
           # Constrain only this disposable auth server's JWT lifetime.
           sed -i -E 's/^jwt_expiry = [0-9]+/jwt_expiry = 120/' supabase/config.toml
           grep '^jwt_expiry = 120$' supabase/config.toml
+          if [ "${{ matrix.suite }}" = remaining ]; then
+            # Only disposable local mail; no production redirect or credentials.
+            sed -i '/^\[auth.email\]/,/^\[/{s/^enable_confirmations = .*/enable_confirmations = true/;}' supabase/config.toml
+            grep '^enable_confirmations = true$' supabase/config.toml
+            mkdir -p supabase/templates
+            printf '<p>Malix testkod: {{ .Token }}</p>\n' > supabase/templates/account-code.html
+            cat >> supabase/config.toml <<'EOF'
+
+          [auth.email.template.confirmation]
+          subject = "Malix bekräftelse"
+          content_path = "./supabase/templates/account-code.html"
+
+          [auth.email.template.recovery]
+          subject = "Malix återställning"
+          content_path = "./supabase/templates/account-code.html"
+          EOF
+          fi
           supabase migration new --help
           supabase migration new malix_test_baseline
           cp "$GITHUB_WORKSPACE/supabase-schema.sql" supabase/migrations/*_malix_test_baseline.sql

@@ -15,7 +15,7 @@ const add=(raw,id)=>({...raw,[TIME]:JSON.stringify([...JSON.parse(raw[TIME]),eve
 async function req(endpoint,{key=anon,token=key,method='GET',body,prefer}={}){return fetch(new URL(endpoint,api.origin),{method,headers:{apikey:key,Authorization:'Bearer '+token,'Content-Type':'application/json',...(prefer?{Prefer:prefer}:{})},body:body===undefined?undefined:JSON.stringify(body),redirect:'error'})}
 async function json(r,label){assert.ok(r.ok,label+' '+r.status);return r.json()}
 async function create(email){return (await json(await req('/auth/v1/admin/users',{key:admin,method:'POST',body:{email,password,email_confirm:true}}),'create')).id}
-async function login(email){return (await json(await req('/auth/v1/token?grant_type=password',{method:'POST',body:{email,password}}),'login')).access_token}
+async function login(email,secret=password){return (await json(await req('/auth/v1/token?grant_type=password',{method:'POST',body:{email,password:secret}}),'login')).access_token}
 async function row(table,id,token){const r=await json(await req('/rest/v1/'+table+'?user_id=eq.'+id+'&select=state,updated_at',{token}),'read');return r[0]||null}
 async function seed(id,token,state){return (await json(await req('/rest/v1/user_app_state?select=state,updated_at',{token,method:'POST',body:{user_id:id,state},prefer:'return=representation'}),'seed'))[0]}
 let origin,holdResponse=null,held=null,browser;const allowed=new Set(['cloud-sync.js','storage-transaction.js','my-time-mobile.js','my-day-summary.js','food-favorites.js','diary.js','meal-log-polish.js','food-history.js','smart-kitchen.js','meal-stock-bridge.js','recipe-schema.js','ingredient-catalog.js','user-recipes.js','smart-week-plan.js','nutrition-data-v1.js','recipe-nutrition-v1.js','food-day-lock.js','calm-navigation.js','kitchen-item-cleanup.js','nutrition-plus.js','food-preferences.js','food-bank.js']);
@@ -32,6 +32,7 @@ const server=http.createServer(async(req,res)=>{
    assert.equal(req.headers.origin,origin);let body='';for await(const chunk of req){body+=chunk;if(body.length>12*1024*1024)throw Error('limit')}
    const token=String(req.headers.authorization||'').replace(/^Bearer /,''),c=JSON.parse(body),id=await gw.identity(token);let out;action=c.action;
    if(c.action==='status')out=await gw.status(token);
+   else if(c.action==='initialize')out=await gw.initialize(token);
    else if(c.action==='prepare')out={ok:true,...await gw.prepare(token,c.exported,c.attempt)};
    else if(c.action==='activate'){
     assert.equal(c.readback.token.owner,id.uid);assert.equal(c.readback.token.session,id.sid);

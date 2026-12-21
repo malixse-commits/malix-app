@@ -97,7 +97,20 @@ begin
  if t.legacy_session is not null and action<>'status' and not (action='save' and t.phase<>'active') and not exists(
   select 1 from auth.sessions s where s.id=sid and s.user_id=uid and (s.id=t.legacy_session or s.created_at>t.legacy_after)
  ) then return jsonb_build_object('ok',false,'code','rollback-session');end if;
- if action='prepare' then
+ if action='initialize' then
+  -- New accounts with no earlier authority only. No client-supplied state.
+  -- Same per-account lock as legacy writers and migration; never replace a row,
+  -- a pending transition or a deleted account.
+  if not exists(select 1 from auth.users u where u.id=uid and u.email_confirmed_at is not null) then
+   return jsonb_build_object('ok',false,'code','email-unconfirmed');
+  end if;
+  if t.user_id is not null or oldrow.user_id is not null or newrow.user_id is not null then
+   return jsonb_build_object('ok',false,'code','existing-authority');
+  end if;
+  insert into public.malix_4b5_state(user_id,state) values(uid,'{}'::jsonb) returning * into newrow;
+  insert into malix_4b6_private.transition(user_id,phase,activated_version) values(uid,'active',newrow.updated_at);
+  return jsonb_build_object('ok',true,'phase','active','state',newrow.state,'version',newrow.updated_at);
+ elsif action='prepare' then
   aid:=(c->>'attempt')::uuid;
   if t.phase='prepared' and t.attempt=aid then
    if t.legacy_version=(c->>'legacy_version')::timestamptz and t.candidate=c->'candidate' then

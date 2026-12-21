@@ -37,8 +37,8 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
 
  const pass=label=>console.log('4B7 FULL PASS '+label);
  const errors=[],network=[],reads=new Set(),writes=[];
- async function boot(idb,profile=false){
-  documents.set('/index.html',idb?target:index);
+ async function boot(idb,profile=false,profileDocument=null){
+  documents.set('/index.html',profileDocument||(idb?target:index));
   const c=await browser.newContext({serviceWorkers:'block',timezoneId:'UTC',locale:'sv-SE',reducedMotion:'reduce'});
   const p=await c.newPage();p.setDefaultTimeout(12000);
   p.on('console',m=>{if(m.text().startsWith('4B7 availability '))console.log('4B7 FULL '+m.text())});
@@ -90,6 +90,7 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   p.on('requestfailed',r=>{if(new URL(r.url()).origin===api.origin)console.log('4B7 FULL transport',new URL(r.url()).pathname,r.failure()?.errorText)});
   p.on('response',r=>{if(r.url().startsWith(api.origin)&&!r.ok())console.log('4B7 FULL local status',new URL(r.url()).pathname,r.status())});
   await p.goto(origin+'/index.html');await expect(p.locator('#malixAuthGate')).toBeVisible();await expect(p.locator('main')).toBeHidden();
+  if(profileDocument)return {c,p};
   await p.waitForFunction(()=>window.MalixCombinedCanonicalRecipeCatalog?.info?.breakfastExpansion>0);
   const expected=idb?['storage-transaction.js',cdn,'cloud-sync.js',...sources.filter(x=>x!==cdn&&!['cloud-config.js','cloud-sync.js'].includes(fileOf(x))).map(fileOf)]:sources.map(x=>x===cdn?cdn:fileOf(x));
   assert.deepEqual(await p.evaluate(()=>Array.from(document.scripts).filter(x=>x.src).map(x=>x.src.startsWith(location.origin+'/')?new URL(x.src).pathname.slice(1):x.src)),[...imports,...expected]);
@@ -979,9 +980,9 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
  for(const tag of tags.slice(1))profileTarget=profileTarget.replace(tag[0],'');
  profileTarget=profileTarget.replace(tags[0][0],()=>'<script src="/storage-transaction.js"></script><script src="'+cdn+'"></script><script>window.MALIX_TRANSACTIONAL_TEST='+JSON.stringify(profileConfig)+'</script><script src="/cloud-sync.js"></script>');
  const f=await newFixture('profile-upgrade',source),one=await boot(false,true),late=await boot(false,true);
- async function loginForm(page,account){
+ async function loginForm(page,account,secret=password){
   await page.locator('[data-gate-email]').fill(account.email);
-  await page.locator('[data-gate-password]').fill(password);
+  await page.locator('[data-gate-password]').fill(secret);
   await page.locator('[data-gate-signin]').click();
  }
  const sourceMap=page=>page.evaluate(()=>Object.fromEntries(Object.keys(localStorage).filter(k=>k.startsWith('malix-')&&!k.startsWith('malix-cloud-meta')&&k!=='malix-explicit-logout-v1').map(k=>[k,localStorage[k]])));
@@ -1046,7 +1047,7 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   // Real settings-panel logout, gate and re-login with retained source:
   // a completed import must not replay old local changes.
   await late.p.locator('#homeButton').click();await late.p.locator('#home [data-calm-open=settingsHub]').click();
-  await late.p.locator('#malixCloudPanel summary').click();await late.p.locator('[data-cloud-logout]').click();
+  await late.p.locator('#malixCloudPanel > details > summary').click();await late.p.locator('[data-cloud-logout]').click();
   await expect(late.p.locator('#malixAuthGate')).toBeVisible({timeout:20000});await expect(late.p.locator('main')).toBeHidden();
   await expect(late.p.locator('#malixCloudPanel [data-cloud-logout]')).toHaveCount(0);
   await loginForm(late.p,b);await expect(late.p.locator('[data-gate-status]')).toContainText('Övergången är inte klar.');
@@ -1055,5 +1056,144 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   await loginForm(late.p,f);await loaded(late.p);assert.deepEqual((await durable(late.p)).raw,merged);
   assert.deepEqual(await sourceMap(late.p),oldB);
   pass('START-4B-03 actual account panel logout/relogin keeps archived source inaccessible to app reads and does not replay imported changes');
+  // Retained source is not an implicit authorization to erase it.
+  const panel=async page=>{
+   await page.locator('#homeButton').click();await page.locator('#home [data-calm-open=settingsHub]').click();
+   const details=page.locator('#malixCloudPanel > details');
+   if(!await details.evaluate(x=>x.open))await details.locator(':scope > summary').click();
+   return page.locator('#malixCloudPanel');
+  };
+  const lp=await panel(late.p);
+  await lp.locator('summary').filter({hasText:'Hantera appuppgifter'}).click();
+  late.p.once('dialog',d=>d.accept());await lp.locator('[data-cloud-delete]').click();
+  await expect(lp.locator('[data-cloud-status]')).toContainText('Radering stoppad');
+  assert.deepEqual(await sourceMap(late.p),oldB);assert.deepEqual((await durable(late.p)).raw,merged);
+  assert.deepEqual((await row('malix_4b5_state',f.id,await login(f.email))).state,merged);
+  pass('ACCOUNT-4B-01 verified retained original blocks erasure; neither active nor legacy data changed');
+
+  // Two real profile contexts create a conflicting daily sleep record.
+  // Recovery UI must copy the selected version without replacing active data.
+  await expect.poll(async()=> (await durable(one.p)).raw,{timeout:20000}).toEqual(merged);
+  const openSleepProfile=async page=>{
+   await page.locator('#homeButton').click();await page.locator('#home [data-calm-open=careHub]').click();
+   await page.locator('#careHub [data-care=careRecoverHub]').click();await page.locator('#careRecoverHub [data-care=careSleep]').click();
+   await expect(page.locator('#careSleep')).toBeVisible();
+  };
+  await Promise.all([one.p,late.p].map(openSleepProfile));
+  await one.c.setOffline(true);await late.c.setOffline(true);
+  for(const [page,text] of [[one.p,'Profilkonflikt A'],[late.p,'Profilkonflikt B <egen text>']]){
+   await page.locator('#sleepNeed').fill(text);await page.locator('#saveSleep').click();
+   await expect(page.locator('#sleepStatus')).toContainText('Sparat för idag');
+  }
+  const first=(await durable(one.p)).raw,second=(await durable(late.p)).raw;
+  await one.c.setOffline(false);await expect.poll(async()=> (await durable(one.p)).dirty,{timeout:20000}).toBe(false);
+  await late.c.setOffline(false);
+  await expect.poll(async()=> (await call(late.p,'conflicts')).length,{timeout:20000}).toBeGreaterThan(0);
+  const activeBefore=(await durable(late.p)),archives=await call(late.p,'conflicts');
+  assert.ok(archives.some(x=>x.local[sleep]===second[sleep]&&x.remote[sleep]===first[sleep]));
+  const cp=await panel(late.p);
+  await cp.locator('summary').filter({hasText:'Konflikter och återställningskopior'}).click();
+  await cp.locator('[data-profile-conflicts]').click();
+  const conflictDetail=cp.locator('[data-profile-archives] > details').first();
+  await conflictDetail.locator(':scope > summary').click();
+  const variant=conflictDetail.locator(':scope > details').first();await variant.locator(':scope > summary').click();
+  await expect(variant.locator('pre')).toContainText('Profilkonflikt B <egen text>');
+  await variant.locator('[data-profile-restore]').click();
+  await expect(cp.locator('[data-cloud-status]')).toContainText('Återställningskopia sparad');
+  const current=await durable(late.p);assert.deepEqual(current.raw,activeBefore.raw);assert.deepEqual(current.base,activeBefore.base);
+  assert.deepEqual(current.conflicts,activeBefore.conflicts);assert.deepEqual(current.recoveries.at(-1).raw,second);
+  await late.p.reload();await loaded(late.p);
+  const reloaded=await durable(late.p);assert.deepEqual(reloaded.recoveries, current.recoveries);
+  assert.deepEqual(reloaded.raw,current.raw);
+  pass('ACCOUNT-4B-02 actual two-device conflict, safe text display, chosen durable recovery copy, original versions unchanged after reload');
+
  }finally{documents.set('/index.html',target);await one.c.close();await late.c.close()}
+
+ // Local mail catcher only. Never print codes or fetch externally.
+ async function mailCode(email,subject){
+  const base='http://127.0.0.1:54324';
+  for(let i=0;i<80;i++){
+   try{
+    const response=await fetch(base+'/api/v1/messages');
+    if(response.ok){
+     const result=await response.json(),message=(result.messages||[]).find(m=>m.Subject===subject&&m.To?.some(t=>t.Address===email));
+     if(message){
+      const detail=await (await fetch(base+'/api/v1/message/'+encodeURIComponent(message.ID))).json();
+      const code=String(detail.Text||'')+' '+String(detail.HTML||'');
+      const match=code.match(/Malix testkod:\s*(\d{6,10})/);if(match)return match[1];
+     }
+    }else{
+     // Older disposable Inbucket API, also on loopback.
+     const path='/api/v1/mailbox/'+encodeURIComponent(email.split('@')[0]),list=await fetch(base+path);
+     if(list.ok){const messages=await list.json(),message=messages.find(m=>m.subject===subject);if(message){
+      const detail=await (await fetch(base+path+'/'+encodeURIComponent(message.id))).json();
+      const match=JSON.stringify(detail.body||{}).match(/Malix testkod:\s*(\d{6,10})/);if(match)return match[1];
+     }}
+    }
+   }catch{}
+   await new Promise(r=>setTimeout(r,250))
+  }
+  throw Error('local confirmation/recovery mail not received');
+ }
+ const registered={email:'account-'+require('node:crypto').randomUUID()+'@example.invalid'};
+ const fresh=await boot(false,true,profileTarget);
+ const panel=async page=>{
+  await page.locator('#homeButton').click();await page.locator('#home [data-calm-open=settingsHub]').click();
+  const details=page.locator('#malixCloudPanel > details');
+  if(!await details.evaluate(x=>x.open))await details.locator(':scope > summary').click();
+  return page.locator('#malixCloudPanel');
+ };
+ const logout=async page=>{
+  const p=await panel(page);await p.locator('[data-cloud-logout]').click();await expect(page.locator('#malixAuthGate')).toBeVisible({timeout:20000});await expect(page.locator('main')).toBeHidden()
+ };
+ try{
+  const {p,c}=fresh;
+  await p.locator('[data-gate-email]').fill(registered.email);await p.locator('[data-gate-password]').fill(password);await p.locator('[data-gate-signup]').click();
+  await expect(p.locator('[data-profile-code]')).toBeVisible({timeout:20000});assert.equal(await notLoaded(p),true);
+  const code=await mailCode(registered.email,'Malix bekräftelse');
+  // Incorrect code must not activate a session or app modules.
+  const wrong=code.slice(0,-1)+String((Number(code.at(-1))+1)%10);
+  await p.locator('[data-profile-code]').fill(wrong);await p.locator('[data-profile-verify]').click();
+  await expect(p.locator('[data-gate-status]')).toContainText('kunde inte verifieras');
+  assert.equal(await notLoaded(p),true);
+  await p.locator('[data-profile-code]').fill(code);await p.locator('[data-profile-verify]').click();await loaded(p);
+  const identity=await call(p,'identity');registered.id=identity.owner;
+  const token=await login(registered.email);
+  assert.deepEqual((await row('malix_4b5_state',registered.id,token)).state,{});
+  assert.equal(await row('user_app_state',registered.id,token),null);
+  const plan=()=>p.locator('#malixCloudPanel [data-profile-plan]');
+  await panel(p);await expect(plan()).toHaveText('FREE – verifierad behörighet');
+  await c.setOffline(true);await list(p,'Bevarad egen kontotext');await panel(p);
+  await expect(p.locator('#malixCloudPanel [data-cloud-status]')).toContainText('Offline');
+  await c.setOffline(false);await expect.poll(async()=> (await durable(p)).dirty,{timeout:20000}).toBe(false);
+  const saved=(await durable(p)).raw;assert.equal(JSON.parse(saved[sk])[0].text,'Bevarad egen kontotext');
+  pass('ACCOUNT-4B-03 real email-confirmed signup, wrong code refused, empty authority, actual FREE offline write and durable sync');
+  await grant(registered.id);await call(p,'refreshKitchenPlan');await expect(plan()).toHaveText('PLUS – verifierad behörighet');
+  await logout(p);await loginForm(p,b);await loaded(p);assert.notEqual((await call(p,'identity')).owner,registered.id);
+  assert.ok(!(await durable(p)).raw[sk]?.includes('Bevarad egen kontotext'));
+  await panel(p);await expect(plan()).toHaveText('FREE – verifierad behörighet');
+  await logout(p);await loginForm(p,registered);await loaded(p);await panel(p);await expect(plan()).toHaveText('PLUS – verifierad behörighet');
+  assert.deepEqual((await durable(p)).raw,saved);await revoke(registered.id);await call(p,'refreshKitchenPlan');await expect(plan()).toHaveText('FREE – verifierad behörighet');
+  pass('ACCOUNT-4B-04 verified FREE/PLUS, account switch and relogin with isolation and retained text');
+  await logout(p);await p.locator('[data-gate-forgot]').click();await p.locator('[data-reset-email]').fill(registered.email);await p.locator('[data-reset-send]').click();
+  await expect(p.locator('[data-profile-code]')).toBeVisible({timeout:20000});
+  const resetCode=await mailCode(registered.email,'Malix återställning'),newPassword=password+'-changed';
+  await p.locator('[data-profile-code]').fill(resetCode);await p.locator('[data-profile-new]').fill(newPassword);await p.locator('[data-profile-again]').fill(newPassword);
+  await p.locator('[data-profile-verify]').click();await expect(p.locator('[data-gate-status]')).toContainText('Lösenordet är ändrat.',{timeout:20000});
+  assert.equal(await p.evaluate(()=>malixAccountDataReady()),false);
+  await loginForm(p,registered);await expect(p.locator('[data-gate-status]')).toContainText('Övergången är inte klar.');
+  await loginForm(p,registered,newPassword);await loaded(p);assert.deepEqual((await durable(p)).raw,saved);
+  pass('ACCOUNT-4B-05 real password recovery mail, no app session until fresh sign-in, old password refused and history preserved');
+  const ap=await panel(p);await ap.locator('summary').filter({hasText:'Hantera appuppgifter'}).click();
+  holdProfileResponse('erase');p.once('dialog',d=>d.accept());await ap.locator('[data-cloud-delete]').click();await waitHeld();
+  await expect(p.locator('main')).toBeHidden();await p.goto('about:blank');release();
+  await profileOpen(p);await expect.poll(async()=> (await durable(p)).mode,{timeout:20000}).toBe('empty');
+  const afterToken=await login(registered.email,newPassword);
+  assert.equal(await row('malix_4b5_state',registered.id,afterToken),null);
+  assert.equal(await row('user_app_state',registered.id,afterToken),null);
+  assert.deepEqual((await durable(p)).raw,{});
+  await loginForm(p,registered,newPassword);await expect(p.locator('[data-gate-status]')).toContainText('Övergången är inte klar.');
+  assert.equal(await p.evaluate(()=>malixAccountDataReady()),false);
+  pass('ACCOUNT-4B-06 explicit app-data erasure, lost receipt, durable tombstone and no resurrection; authentication account remains');
+ }finally{documents.set('/index.html',target);await fresh.c.close()}
 };

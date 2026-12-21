@@ -381,10 +381,11 @@
     const store=window.MalixTransactionalStorage.mountForIntegration({name:config.name,profileMigration:config.profileMigration===true,session:()=>proof,cloudMerge:mergeSnapshotsV1,refreshFoodPlan:config.foodKitchen===true?refreshKitchenPlan:null});
     const profile=config.profileMigration===true;
     let profileVerified=!profile,profileModulesReady=!profile,profileLoad=null,profileRetryBlocked=false;
+    let profileSync='Kontot verifieras.',challenge=null,archiveView=null;
     const sourceGet=Storage.prototype.getItem;
     const sourceRead=k=>sourceGet.call(localStorage,k);
     if(profile){
-      const privateKey=k=>isAppKey(k)||[META,OWNER,JOURNAL,OLDREF,LOGOUT_FLAG].includes(String(k));
+      const privateKey=k=>isAppKey(k)||[META,OWNER,JOURNAL,OLDREF,LOGOUT_FLAG,RECOVERY_BACKUP].includes(String(k));
       Storage.prototype.getItem=function(k){if(this===localStorage&&privateKey(k))return null;return sourceGet.call(this,k)};
       for(const action of ['setItem','removeItem']){
         const original=Storage.prototype[action];
@@ -396,9 +397,9 @@
     const fail=code=>Object.assign(Error(code),{code});
     const require=(v,code)=>{if(!v)throw fail(code)};
     const active=()=>proof&&Date.now()<proof.expires;
-    const notify=()=>{document.dispatchEvent(new CustomEvent('malix-transactional-updated'));if(automatic){const open=!active()||!store.ready()||!profileVerified||!profileModulesReady;if(open!==gateOpen){gateOpen=open;if(open)showGate();else hideGate()}}};
+    const notify=()=>{if(profile)renderProfileAccount();document.dispatchEvent(new CustomEvent('malix-transactional-updated'));if(automatic){const open=!active()||!store.ready()||!profileVerified||!profileModulesReady;if(open!==gateOpen){gateOpen=open;if(open)showGate();else hideGate()}}};
     const traceAvailability=(event,detail)=>{if(config.traceAvailability===true)console.info('4B7 availability',event,detail??'',navigator.onLine)};
-    function invalidate(reason='lifecycle'){profileVerified=!profile;traceAvailability('invalidate',reason);offlineInterval=false;generation++;clearTimeout(expiryTimer);clearTimeout(syncTimer);expiryTimer=null;syncTimer=null;proof=null;access=null;conflict=null;store.invalidate();renderProfileAccount();notify()}
+    function invalidate(reason='lifecycle'){profileVerified=!profile;challenge=null;archiveView=null;profileSync='Kontot verifieras.';traceAvailability('invalidate',reason);offlineInterval=false;generation++;clearTimeout(expiryTimer);clearTimeout(syncTimer);expiryTimer=null;syncTimer=null;proof=null;access=null;conflict=null;store.invalidate();renderProfileAccount();notify()}
     function claims(session){const x=session.access_token.split('.')[1];return JSON.parse(atob(x.replace(/-/g,'+').replace(/_/g,'/')))}
     function guard(g){require(g===generation&&active(),'account-or-session')}
     async function bridge(token,action,args={}){
@@ -425,6 +426,7 @@
         throw fail('authentication')
       }
       const c=claims(session);
+      if(profile)require(!!data.user?.email_confirmed_at,'email-unconfirmed');
       require(g===generation&&data.user?.id===c.sub&&typeof c.session_id==='string'&&c.exp*1000>Date.now(),'authentication');
       const status=await bridge(session.access_token,'status');
       require(g===generation,'account-or-session');
@@ -492,7 +494,14 @@
     }
     async function prepareProfile(status,g){
       const source=await profileSource(g);guard(g);
-      if(!source){require(status.phase==='active','profile-source-required');return rawRow(await bridge(access,'read'))}
+      if(!source){
+        if(status.phase==='legacy'){
+          // Only a genuinely empty account may initialize. The trusted local
+          // gateway refuses all existing legacy/transactional rows.
+          await bridge(access,'initialize');guard(g);await confirmActive(g);
+        }else require(status.phase==='active','profile-source-required');
+        return rawRow(await bridge(access,'read'))
+      }
       if(source.receipt?.state!=='verified'||source.receipt.digest!==source.digest)profileFence(source,'pending');
       if(status.phase==='legacy'||status.phase==='prepared'){
         const prepared=await bridge(access,'prepare',{exported:source.exported,
@@ -550,12 +559,100 @@
       }
       await profileLoad;guard(g);
     }
+    function profileStatus(message){
+      profileSync=message;
+      document.querySelectorAll('#malixCloudPanel [data-cloud-status]').forEach(x=>x.textContent=message);
+    }
     function renderProfileAccount(){
       if(!profile||!profileModulesReady)return;
       const p=accountPanel();
-      if(!active()||!profileVerified||!store.ready()){p.replaceChildren();return}
-      if(p.querySelector('[data-cloud-logout]'))return;
-      p.innerHTML='<details><summary>Konto &amp; synkning</summary><p data-cloud-status>Kontot verifierat.</p><button type="button" data-cloud-push>Synkronisera</button> <button type="button" data-cloud-logout>Logga ut</button></details>';
+      if(!active()||!profileVerified||!store.ready()){archiveView=null;p.replaceChildren();return}
+      if(!p.querySelector('[data-cloud-logout]')){
+        p.innerHTML='<details><summary>Konto &amp; synkning</summary><p data-profile-plan></p><p data-cloud-status role="status"></p><button type="button" data-cloud-push>Synkronisera</button> <button type="button" data-cloud-logout>Logga ut</button><details><summary>Konflikter och återställningskopior</summary><p>Välj en separat kopia. Dina aktiva uppgifter skrivs inte över.</p><button type="button" data-profile-conflicts>Visa sparade kopior</button><div data-profile-archives></div></details><details><summary>Hantera appuppgifter</summary><p>Radering gäller synkade appuppgifter, inte själva inloggningskontot. Äldre original eller återställningsdata i enheten kräver separat beslut.</p><button type="button" data-cloud-delete>Radera mina appuppgifter</button></details></details>';
+      }
+      p.querySelector('[data-profile-plan]').textContent=proof.foodPlan==='plus'?'PLUS – verifierad behörighet':proof.foodPlan==='free'?'FREE – verifierad behörighet':'Behörighet kan inte verifieras';
+      p.querySelector('[data-cloud-status]').textContent=profileSync;
+    }
+    // Render raw user text only as textContent. A selection creates a durable
+    // separate copy under the same verified owner and revision; no apply action.
+    async function showProfileArchives(){
+      require(profile&&profileVerified&&active()&&store.ready(),'recovery-state');
+      const g=generation, before=await store.syncView();guard(g);
+      const entries=await store.listConflicts();guard(g);
+      const copies=await store.recoveryCopies();guard(g);
+      const after=await store.syncView();guard(g);
+      require(stableJson(before.token)===stableJson(after.token),'stale');
+      const host=document.querySelector('#malixCloudPanel [data-profile-archives]');require(host,'recovery-state');
+      host.replaceChildren();
+      archiveView={generation:g,version:after.token,ids:new Set(entries.map(x=>x.id))};
+      const elem=(tag,text)=>{const node=document.createElement(tag);node.textContent=text;return node};
+      const variants=[['local','På den här enheten'],['remote','I molnet'],['base','Tidigare gemensam version']];
+      if(!entries.length&&!copies.length)host.append(elem('p','Inga sparade konflikt- eller återställningskopior.'));
+      for(const entry of entries){
+        const group=elem('details','');group.append(elem('summary','Konflikt – '+entry.createdAt.slice(0,10)));
+        for(const [choice,label] of variants){
+          const detail=elem('details','');detail.append(elem('summary',label),elem('pre',JSON.stringify(entry[choice],null,2)));
+          const button=elem('button','Spara som separat återställningskopia');button.type='button';button.dataset.profileRestore=entry.id;button.dataset.profileChoice=choice;detail.append(button);group.append(detail)
+        }
+        host.append(group)
+      }
+      for(const copy of copies){const detail=elem('details','');detail.append(elem('summary','Sparad återställningskopia – '+copy.createdAt.slice(0,10)),elem('pre',JSON.stringify(copy.raw,null,2)));host.append(detail)}
+    }
+    async function chooseProfileCopy(button){
+      const selection=archiveView;
+      require(selection&&selection.generation===generation&&selection.ids.has(button.dataset.profileRestore),'stale');
+      await restoreConflictCopy(button.dataset.profileRestore,button.dataset.profileChoice,selection.version);
+      guard(selection.generation);await showProfileArchives();guard(selection.generation);
+      profileStatus('Återställningskopia sparad. Aktiva uppgifter och båda konfliktversionerna finns kvar.');
+    }
+    function retainedProfileData(){
+      // Retain original, journals, unowned reflections and old recovery
+      // archives. No destructive operation is licensed by a migration marker.
+      return Object.keys(localStorage).some(isAppKey)||[META,OWNER,JOURNAL,OLDREF,RECOVERY_BACKUP,PROFILE_FENCE].some(k=>sourceRead(k)!==null)
+    }
+    function showCodeChallenge(kind,email){
+      challenge={kind,email};const g=gate();setGateOpen(true);
+      g.innerHTML='<div style="max-width:520px;margin:6vh auto;background:#fff;padding:24px;border-radius:18px"><h2></h2><p>Om adressen kan användas skickas en engångskod. Kontrollera e-post och skräppost.</p><label>Engångskod<input data-profile-code inputmode="numeric" autocomplete="one-time-code"></label><div data-profile-password-fields></div><button type="button" data-profile-verify>Bekräfta</button> <button type="button" data-reset-back>Tillbaka</button><p data-gate-status role="status"></p></div>';
+      g.querySelector('h2').textContent=kind==='signup'?'Bekräfta e-postadress':'Välj nytt lösenord';
+      if(kind==='recovery')g.querySelector('[data-profile-password-fields]').innerHTML='<label>Nytt lösenord<input type="password" data-profile-new autocomplete="new-password" minlength="8"></label><label>Upprepa lösenord<input type="password" data-profile-again autocomplete="new-password" minlength="8"></label>';
+    }
+    function ephemeralAuth(){
+      // Recovery and unconfirmed signup never populate the app session.
+      return window.supabase.createClient(config.url,config.anonKey,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false,storageKey:'malix-isolated-email-challenge'}}).auth
+    }
+    async function startEmailChallenge(kind,email,password){
+      require(profile&&!busy&&!proof&&email,'challenge-state');
+      busy=true;profileRetryBlocked=true;const g=++generation;
+      try{
+        const auth=ephemeralAuth();
+        const result=kind==='signup'?await auth.signUp({email,password}):await auth.resetPasswordForEmail(email);
+        require(g===generation,'account-or-session');
+        // If a server is misconfigured to issue unconfirmed sessions,
+        // refuse to use that session for account registration.
+        if(kind==='signup'&&result.data?.session){await auth.signOut({scope:'local'});require(g===generation,'account-or-session');throw fail('confirmation-required')}
+        // Identical user-facing response for existing/unknown addresses.
+        showCodeChallenge(kind,email)
+      }finally{busy=false}
+    }
+    async function finishEmailChallenge(code,password){
+      require(profile&&!busy&&!proof&&challenge&&/^\d{6,10}$/.test(code),'challenge-state');
+      const pending=challenge;busy=true;const g=++generation;
+      try{
+        if(pending.kind==='signup'){
+          const r=await sdk.auth.verifyOtp({email:pending.email,token:code,type:'signup'});
+          require(g===generation&&!r.error&&r.data.session,'confirmation');
+          challenge=null;profileRetryBlocked=false;return await openVerified(r.data.session,g)
+        }
+        const auth=ephemeralAuth();
+        const r=await auth.verifyOtp({email:pending.email,token:code,type:'recovery'});
+        require(g===generation&&!r.error&&r.data.session,'recovery');
+        try{
+          const checked=await auth.getUser();require(g===generation&&!checked.error&&checked.data.user?.id===r.data.user?.id&&checked.data.user?.email_confirmed_at,'recovery');
+          const updated=await auth.updateUser({password});require(g===generation&&!updated.error&&updated.data.user?.id===checked.data.user.id,'recovery');
+        }finally{const signedOut=await auth.signOut({scope:'local'});require(!signedOut.error,'recovery-logout')}
+        require(g===generation,'account-or-session');challenge=null;showGate();setStatus('Lösenordet är ändrat. Logga in med det nya lösenordet.');
+      }catch(e){if(proof&&g===generation)invalidate('challenge');throw e}
+      finally{busy=false}
     }
     async function openVerified(session,g){
       const status=await verify(session,g);guard(g);
@@ -608,23 +705,30 @@
       }catch(e){if(g===generation&&e.code==='deleted'){await store.clearDeleted({phase:'deleted',owner:proof.owner});invalidate()}throw e}finally{busy=false;scheduleSync()}
     }
     async function synchronize(){
-      require(!busy&&active()&&store.ready()&&profileVerified,'sync-state');busy=true;const g=generation;
+      require(!busy&&active()&&store.ready()&&profileVerified,'sync-state');busy=true;const g=generation;if(profile)profileStatus('Synkroniserar…');
       try{
         const start=await store.syncView();guard(g);const remote=rawRow(await bridge(access,'read'));guard(g);
         require(start.base,'missing-base');
         const result=mergeSnapshotsV1(start.base.raw,start.raw,remote.raw);
-        if(result.status!=='merged'){await store.recordConflict(start,remote);guard(g);conflict={owner:proof.owner,session:proof.session,local:start.raw,remote:remote.raw,base:start.base.raw};return 'conflict'}
+        if(result.status!=='merged'){await store.recordConflict(start,remote);guard(g);conflict={owner:proof.owner,session:proof.session,local:start.raw,remote:remote.raw,base:start.base.raw};if(profile)profileStatus('Konflikt – båda versionerna finns kvar.');return 'conflict'}
         const same=stableJson(result.state)===stableJson(remote.raw);
         const accepted=same?remote:rawRow(await bridge(access,'save',{expected:remote.version,state:result.state}));
         // Do not settle a delayed successful server reply after an account
         // tombstone. The server remains the authority for deletion, while
         // the local transaction still compares owner/session/epoch/base.
         await confirmActive(g);
-        if(same&&!start.dirty&&start.base.version===remote.version)return 'synced';
+        if(same&&!start.dirty&&start.base.version===remote.version){
+          if(profile){const latest=await store.syncView();guard(g);if(latest.dirty||latest.base.version!==remote.version){profileStatus('Lokala ändringar väntar på synk.');return 'local-pending'}profileStatus('Synkad')}
+          return 'synced'
+        }
         guard(g);const settled=await store.settleSync(start,accepted);guard(g);
-        if(settled.status==='conflict'){conflict={owner:proof.owner,session:proof.session,local:(await store.syncView()).raw,remote:accepted.raw,base:start.raw};return 'conflict'}
-        conflict=null;return settled.status
-      }catch(e){if(g===generation&&e.code==='deleted'){await store.clearDeleted({phase:'deleted',owner:proof.owner});invalidate()}else if(['authentication','session'].includes(e.code)&&g===generation)invalidate();throw e}finally{busy=false}
+        if(settled.status==='conflict'){conflict={owner:proof.owner,session:proof.session,local:(await store.syncView()).raw,remote:accepted.raw,base:start.raw};if(profile)profileStatus('Konflikt – båda versionerna finns kvar.');return 'conflict'}
+        conflict=null;if(profile){
+          const latest=await store.syncView();guard(g);
+          if(latest.dirty||latest.base.version!==accepted.version){profileStatus('Lokala ändringar väntar på synk.');return 'local-pending'}
+          profileStatus(settled.status==='synced'?'Synkad':'Lokala ändringar väntar på synk.')
+        }return settled.status
+      }catch(e){if(profile&&g===generation)profileStatus('Synkningen är inte klar. Uppgifterna finns kvar lokalt.');if(g===generation&&e.code==='deleted'){await store.clearDeleted({phase:'deleted',owner:proof.owner});invalidate()}else if(['authentication','session'].includes(e.code)&&g===generation)invalidate();throw e}finally{busy=false}
     }
     async function restoreConflictCopy(id,choice,expected){
       require(!busy&&active()&&store.ready(),'recovery-state');busy=true;const g=generation;
@@ -670,7 +774,7 @@
       await sdk.auth.signOut({scope:'local'});invalidate();return 'deleted'
     }
     async function erase(){
-      require(!profile,'profile-erasure-not-connected');require(!busy&&active(),'delete-state');busy=true;const g=generation;
+      require(!profile||profileVerified&&!retainedProfileData(),'profile-original-retained');require(!busy&&active(),'delete-state');busy=true;const g=generation;
       try{await store.beginLifecycle('erase');guard(g);notify();return await finishErase(g)}
       finally{busy=false}
     }
@@ -721,13 +825,29 @@
           const g=gate(),email=g.querySelector('[data-gate-email]')?.value.trim(),password=g.querySelector('[data-gate-password]')?.value||'';
           if(!email||!password){setStatus('Fyll i e-post och lösenord.');return}
           try{setStatus('Loggar in…');await transactionSignIn(email,password)}catch{setStatus(profile?'Övergången är inte klar. Inga äldre uppgifter raderades. Logga in med samma konto och försök igen.':'Kontot kunde inte verifieras.')}
-        }else if(target.closest('[data-gate-signup],[data-gate-forgot]'))setStatus('Den funktionen är inte ansluten i testmiljön.')
-        else if(target.closest('[data-cloud-pull],[data-cloud-push]')){try{const result=await synchronize();if(profile)setStatus(result==='synced'?'Synkad':'Synkningen är inte klar.')}catch{if(profile)setStatus('Synkningen är inte klar. Uppgifterna finns kvar lokalt.')}}
-        else if(target.closest('[data-cloud-logout]')){try{await transactionSignOut()}catch{setStatus('Synkningen måste slutföras innan utloggning.')}}
-        else if(target.closest('[data-cloud-delete]')&&window.confirm('Radera dina synkade uppgifter?')){try{await erase()}catch{setStatus('Raderingen behöver återupptas.')}}
+        }else if(profile&&target.closest('[data-gate-signup]')){
+          const g=gate(),email=g.querySelector('[data-gate-email]')?.value.trim(),password=g.querySelector('[data-gate-password]')?.value||'';
+          if(!email||password.length<8){setStatus('Fyll i e-post och minst åtta tecken i lösenordet.');return}
+          try{await startEmailChallenge('signup',email,password)}catch{setStatus('Registreringen kunde inte slutföras. Försök igen.')}
+        }else if(profile&&target.closest('[data-gate-forgot]')){if(!busy&&!proof){challenge=null;showForgotPassword()}}
+        else if(profile&&target.closest('[data-reset-back]')){if(!busy&&!proof){challenge=null;showGate()}}
+        else if(profile&&target.closest('[data-reset-send]')){
+          const email=gate().querySelector('[data-reset-email]')?.value.trim();
+          if(!email){setStatus('Fyll i din e-postadress.');return}
+          try{await startEmailChallenge('recovery',email)}catch{setStatus('Begäran kunde inte slutföras. Försök igen.')}
+        }else if(profile&&target.closest('[data-profile-verify]')){
+          const code=gate().querySelector('[data-profile-code]')?.value.trim(),password=gate().querySelector('[data-profile-new]')?.value||'';
+          if(challenge?.kind==='recovery'&&(password.length<8||password!==gate().querySelector('[data-profile-again]')?.value)){setStatus('Ange samma nya lösenord (minst åtta tecken) två gånger.');return}
+          try{await finishEmailChallenge(code,password)}catch{setStatus('Koden eller begäran kunde inte verifieras. Begär vid behov en ny kod.')}
+        }else if(profile&&target.closest('[data-profile-conflicts]')){try{await showProfileArchives()}catch{profileStatus('Kopiorna kunde inte läsas. Försök igen.')}} 
+        else if(profile&&target.closest('[data-profile-restore]')){try{await chooseProfileCopy(target.closest('[data-profile-restore]'))}catch{profileStatus('Kopian sparades inte. Läs in listan igen.')}} 
+        else if(target.closest('[data-gate-signup],[data-gate-forgot]'))setStatus('Den funktionen är inte ansluten i testmiljön.')
+        else if(target.closest('[data-cloud-pull],[data-cloud-push]')){try{await synchronize()}catch{if(profile)profileStatus('Synkningen är inte klar. Uppgifterna finns kvar lokalt.')}}
+        else if(target.closest('[data-cloud-logout]')){try{await transactionSignOut()}catch{if(profile)profileStatus('Synkningen måste slutföras innan utloggning. Konfliktkopior raderas inte.');else setStatus('Synkningen måste slutföras innan utloggning.')}}
+        else if(target.closest('[data-cloud-delete]')&&window.confirm(profile?'Radera dina appuppgifter och konfliktkopior i den nya lagringen? Detta går inte att ångra. Äldre original raderas inte.':'Radera dina synkade uppgifter?')){try{await erase()}catch(e){if(profile&&e.code==='profile-original-retained')profileStatus('Radering stoppad: äldre original eller återställningsdata finns kvar. Ingen radering genomfördes.');else setStatus('Raderingen behöver återupptas.')}}
       });
-      document.addEventListener('malix-transactional-updated',()=>{if(!busy)scheduleSync()});
-      window.addEventListener('offline',()=>{offlineInterval=true});
+      document.addEventListener('malix-transactional-updated',()=>{if(profile&&!busy&&active()&&store.ready())profileStatus(navigator.onLine?'Lokala ändringar kan vänta på synk.':'Offline – uppgifterna finns kvar lokalt.');if(!busy)scheduleSync()});
+      window.addEventListener('offline',()=>{offlineInterval=true;if(profile&&active())profileStatus('Offline – uppgifterna finns kvar lokalt.')});
       window.addEventListener('online',wake);window.addEventListener('focus',wake);
       document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')wake()});
       setInterval(wake,5000);
