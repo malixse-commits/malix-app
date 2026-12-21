@@ -33,6 +33,20 @@ create table malix_4b6_private.import_recoveries (
 );
 alter table malix_4b6_private.import_recoveries enable row level security;
 revoke all on malix_4b6_private.import_recoveries from public, anon, authenticated;
+-- Immutable preparation only. One choice per account and server revision.
+-- The saved import copy remains the source of truth; no apply action exists.
+create table malix_4b6_private.recovery_preparations (
+ user_id uuid not null references auth.users(id) on delete cascade,
+ id uuid not null default gen_random_uuid(),
+ attempt uuid not null, digest text not null, choice text not null,
+ copy_hash text not null check(length(copy_hash)=64), raw jsonb not null,
+ server_version timestamptz not null, prepared_session uuid not null,
+ created_at timestamptz not null default now(),
+ primary key(user_id,id), unique(user_id,server_version),
+ foreign key(user_id,attempt,digest,choice) references malix_4b6_private.import_recoveries(user_id,attempt,digest,choice) on delete cascade
+);
+alter table malix_4b6_private.recovery_preparations enable row level security;
+revoke all on malix_4b6_private.recovery_preparations from public, anon, authenticated;
 -- Secret stays inside this disposable trusted database. Restarting a gateway
 -- process over the SAME database must not invalidate previously sealed data.
 create table malix_4b6_private.gateway_secret (
@@ -85,7 +99,7 @@ create function malix_4b6_private.command(uid uuid,sid uuid,expires bigint,c jso
 language plpgsql security invoker set search_path='' as $$
 declare t malix_4b6_private.transition%rowtype;
  oldrow public.user_app_state%rowtype; newrow public.malix_4b5_state%rowtype;
- cp malix_4b6_private.checkpoints%rowtype; prior jsonb; out jsonb;
+ cp malix_4b6_private.checkpoints%rowtype; rp malix_4b6_private.recovery_preparations%rowtype; prior jsonb; out jsonb;
  action text:=c->>'action'; aid uuid; seqno bigint;
 begin
  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(uid::text,41606));
@@ -180,6 +194,28 @@ begin
   if not exists(select 1 from malix_4b6_private.import_recoveries r where r.user_id=uid and r.attempt=(c->>'attempt')::uuid and r.digest=c->>'digest' and r.choice=c->>'choice' and r.raw=c->'raw') then
    return jsonb_build_object('ok',false,'code','copy-mismatch');end if;
   return jsonb_build_object('ok',true,'saved',true);
+ elsif action='prepare-recovery' then
+  -- Same account lock and live session check as the ordinary save.
+  if t.phase is distinct from 'active' or newrow.user_id is null or newrow.updated_at is distinct from (c->>'expected')::timestamptz then
+   return jsonb_build_object('ok',false,'code','stale');
+  end if;
+  if not exists(select 1 from malix_4b6_private.import_recoveries r where r.user_id=uid and r.attempt=(c->>'attempt')::uuid and r.digest=c->>'digest' and r.choice=c->>'choice' and r.raw=c->'raw') then
+   return jsonb_build_object('ok',false,'code','archive-not-found');
+  end if;
+  select * into rp from malix_4b6_private.recovery_preparations where user_id=uid and server_version=newrow.updated_at;
+  if found then
+   if rp.attempt is distinct from (c->>'attempt')::uuid or rp.digest is distinct from c->>'digest' or rp.choice is distinct from c->>'choice' or rp.copy_hash is distinct from c->>'copyHash' or rp.raw is distinct from c->'raw' then
+    return jsonb_build_object('ok',false,'code','preparation-conflict');
+   end if;
+  else
+   insert into malix_4b6_private.recovery_preparations(user_id,attempt,digest,choice,copy_hash,raw,server_version,prepared_session)
+    values(uid,(c->>'attempt')::uuid,c->>'digest',c->>'choice',c->>'copyHash',c->'raw',newrow.updated_at,sid) returning * into rp;
+  end if;
+  return jsonb_build_object('ok',true,'receipt',to_jsonb(rp),'current',true);
+ elsif action='read-recovery-preparation' then
+  select * into rp from malix_4b6_private.recovery_preparations where user_id=uid and id=(c->>'id')::uuid;
+  if not found then return jsonb_build_object('ok',false,'code','preparation-not-found');end if;
+  return jsonb_build_object('ok',true,'receipt',to_jsonb(rp),'current',coalesce(t.phase='active' and newrow.updated_at=rp.server_version,false));
  elsif action='list-import-copies' then
   return jsonb_build_object('ok',true,'copies',coalesce((select jsonb_agg(jsonb_build_object('owner',r.user_id,'attempt',r.attempt,'digest',r.digest,'choice',r.choice,'raw',r.raw) order by r.attempt,r.digest,r.choice) from malix_4b6_private.import_recoveries r where r.user_id=uid),'[]'::jsonb));
  elsif action='list-import-conflicts' then

@@ -89,6 +89,27 @@ function gateway({api,anon,db,merge}){
   must(Array.isArray(r.copies)&&r.copies.every(c=>c.owner===id.uid&&uuid(c.attempt)&&typeof c.digest==='string'&&/^[0-9a-f]{64}$/.test(c.digest)&&['local','base','remote'].includes(c.choice)&&rawMap(c.raw)),'invalid-archive');
   return r.copies;
  }
+ // Only stored, authenticated import copies can be prepared. No client
+ // snapshot is accepted as the archive contents and no active-state write.
+ function recoveryReceipt(id,r){
+  const c=r.receipt;
+  must(c&&c.user_id===id.uid&&uuid(c.id)&&uuid(c.prepared_session)&&uuid(c.attempt)&&typeof c.digest==='string'&&/^[0-9a-f]{64}$/.test(c.digest)&&['local','base','remote'].includes(c.choice)&&rawMap(c.raw)&&hash(c.raw)===c.copy_hash&&typeof c.server_version==='string'&&typeof c.created_at==='string'&&typeof r.current==='boolean','invalid-preparation');
+  return {ok:true,receipt:c,current:r.current};
+ }
+ async function prepareRecovery(token,selection){
+  const id=await identity(token);
+  const {attempt,digest,choice,copyHash,expected}=selection||{};
+  must(uuid(attempt)&&typeof digest==='string'&&/^[0-9a-f]{64}$/.test(digest)&&['local','base','remote'].includes(choice)&&typeof copyHash==='string'&&/^[0-9a-f]{64}$/.test(copyHash)&&typeof expected==='string'&&Number.isFinite(Date.parse(expected)),'invalid-preparation');
+  const copies=await listImportCopies(token),saved=copies.find(c=>c.attempt===attempt&&c.digest===digest&&c.choice===choice);
+  must(saved&&saved.owner===id.uid,'archive-not-found');
+  const original=await recoverImportConflict(token,attempt,digest,choice);
+  must(eq(saved.raw,original.raw)&&hash(saved.raw)===copyHash,'copy-mismatch');
+  return recoveryReceipt(id,checked(command(id,{action:'prepare-recovery',attempt,digest,choice,copyHash,expected,raw:saved.raw})));
+ }
+ async function readRecoveryPreparation(token,receiptId){
+  const id=await identity(token);must(uuid(receiptId),'invalid-preparation');
+  return recoveryReceipt(id,checked(command(id,{action:'read-recovery-preparation',id:receiptId})));
+ }
  async function deleteIdentity(token){return checked(command(await identity(token),{action:'delete-identity'}))}
  async function checkpoint(token,bundle,expected){
   const id=await identity(token);must(bundle?.format==='malix-4b4-synthetic-v1'&&bundle.state?.owner==='synthetic-'+id.uid&&bundle.state.session===id.sid&&uuid(bundle.state.epoch)&&Number.isSafeInteger(bundle.state.revision)&&bundle.state.revision>0&&rawMap(bundle.state.raw),'foreign-backup');
@@ -117,6 +138,6 @@ function gateway({api,anon,db,merge}){
   return checked(command(id,{action:'rollback',seq:checkpoint.seq,manifest:checkpoint.manifest,expected:m.expected,verified_raw:readback,rollback_session:legacy.sid}));
  }
  async function erase(token){return checked(command(await identity(token),{action:'erase'}))}
- return {identity,prepare,activate,initialize,status,save,issueImport,importLegacy,importConflicts,recoverImportConflict,saveImportCopy,listImportCopies,deleteIdentity,checkpoint,latest,verifyBackup,rollback,erase,sql};
+ return {identity,prepare,activate,initialize,status,save,issueImport,importLegacy,importConflicts,recoverImportConflict,saveImportCopy,listImportCopies,prepareRecovery,readRecoveryPreparation,deleteIdentity,checkpoint,latest,verifyBackup,rollback,erase,sql};
 }
 module.exports={gateway,hash,stable,eq};

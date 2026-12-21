@@ -1364,5 +1364,61 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
    assert.deepEqual(await sourceMap(olderB.p),origB);
    pass('RECOVERY-VIEW-03 distinct verified accounts, logout clears preview, other owner cannot view or select saved import copy');
   }finally{await viewer.c.close()}
+
+  // Server-only preparation against the actual saved import copy. The test
+  // orchestrator sends only identity, preview hash and expected server version.
+  const {hash}=require('../architecture/transition-gateway-4b6.cjs');
+  async function preparationRequest(token,action,args={},signal){
+   const response=await fetch(origin+'/bridge',{method:'POST',headers:{Origin:origin,Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action,...args}),signal});
+   return {status:response.status,body:await response.json()};
+  }
+  async function preparedRequest(token,action,args={}){
+   const r=await preparationRequest(token,action,args);assert.equal(r.status,200);assert.equal(r.body.ok,true);return r.body;
+  }
+  async function refusedPreparation(token,action,args,code){
+   const r=await preparationRequest(token,action,args);assert.equal(r.status,409);assert.equal(r.body.code,code);assert.equal(r.body.receipt,undefined);
+  }
+  const prepToken=await login(conflictAccount.email),otherToken=await login(f.email);
+  const copies0=(await preparedRequest(prepToken,'list-import-copies')).copies;
+  assert.equal(copies0.length,1);const chosen=copies0[0];assert.equal(chosen.owner,conflictAccount.id);assert.deepEqual(chosen.raw,origB);
+  const {attempt,digest,choice}=chosen;
+  // Create an independent second saved variant as test fixture only, before
+  // taking the preservation baseline. Preparation must not create copies.
+  await preparedRequest(prepToken,'save-import-copy',{attempt,digest,choice:'remote'});
+  const copiesBefore=(await preparedRequest(prepToken,'list-import-copies')).copies;
+  assert.equal(copiesBefore.length,2);
+  const conflictsBefore=(await preparedRequest(prepToken,'import-conflicts')).entries;
+  const serverBefore=await row('malix_4b5_state',conflictAccount.id,prepToken),legacyBefore=await row('user_app_state',conflictAccount.id,prepToken);
+  const otherBefore=await row('malix_4b5_state',f.id,otherToken);
+  const selection={attempt,digest,choice,copyHash:hash(chosen.raw),expected:serverBefore.updated_at};
+  await refusedPreparation(prepToken,'prepare-recovery',{selection:{...selection,copyHash:'0'.repeat(64)}},'copy-mismatch');
+  await refusedPreparation(prepToken,'prepare-recovery',{selection:{...selection,expected:new Date(Date.parse(selection.expected)-60000).toISOString()}},'stale');
+  await refusedPreparation(otherToken,'prepare-recovery',{selection},'archive-not-found');
+  // Drop the transport response after the real DB commit. Retry the original
+  // request twice; both must return the same durable receipt.
+  const controller=new AbortController();
+  holdProfileResponse('prepare-recovery');
+  const lost=preparationRequest(prepToken,'prepare-recovery',{selection},controller.signal).then(()=>false,()=>true);
+  await waitHeld();controller.abort();release();assert.equal(await lost,true);
+  const [receiptA,receiptB]=await Promise.all([preparedRequest(prepToken,'prepare-recovery',{selection}),preparedRequest(prepToken,'prepare-recovery',{selection})]);
+  assert.deepEqual(receiptA,receiptB);assert.equal(receiptA.current,true);
+  assert.equal(receiptA.receipt.user_id,conflictAccount.id);assert.equal(receiptA.receipt.attempt,attempt);assert.equal(receiptA.receipt.digest,digest);assert.equal(receiptA.receipt.choice,choice);
+  assert.equal(receiptA.receipt.copy_hash,selection.copyHash);assert.equal(Date.parse(receiptA.receipt.server_version),Date.parse(selection.expected));assert.deepEqual(receiptA.receipt.raw,origB);
+  pass('RECOVERY-PREP-01 lost response after commit, repeat returns same durable exact receipt');
+  const remoteChoice=copiesBefore.find(x=>x.choice==='remote');assert.ok(remoteChoice);
+  await refusedPreparation(prepToken,'prepare-recovery',{selection:{...selection,choice:'remote',copyHash:hash(remoteChoice.raw)}},'preparation-conflict');
+  await refusedPreparation(otherToken,'read-recovery-preparation',{id:receiptA.receipt.id},'preparation-not-found');
+  const logoutReply=await fetch(api.origin+'/auth/v1/logout?scope=local',{method:'POST',headers:{apikey:anon,Authorization:'Bearer '+prepToken}});assert.ok(logoutReply.ok);
+  const denied=await preparationRequest(prepToken,'read-recovery-preparation',{id:receiptA.receipt.id});assert.equal(denied.status,409);assert.ok(['authentication','session'].includes(denied.body.code));
+  const renewed=await login(conflictAccount.email);
+  assert.deepEqual(await preparedRequest(renewed,'read-recovery-preparation',{id:receiptA.receipt.id}),receiptA);
+  pass('RECOVERY-PREP-02 invalid copy, stale version, competing selection, foreign owner and revoked session refused; fresh owner session reads receipt');
+  assert.deepEqual((await preparedRequest(renewed,'list-import-copies')).copies,copiesBefore);
+  assert.deepEqual((await preparedRequest(renewed,'import-conflicts')).entries,conflictsBefore);
+  assert.deepEqual(await row('malix_4b5_state',conflictAccount.id,renewed),serverBefore);
+  assert.deepEqual(await row('user_app_state',conflictAccount.id,renewed),legacyBefore);
+  assert.deepEqual(await row('malix_4b5_state',f.id,otherToken),otherBefore);
+  assert.deepEqual(await sourceMap(olderA.p),origA);assert.deepEqual(await sourceMap(olderB.p),origB);
+  pass('RECOVERY-PREP-03 both active accounts, source profiles, existing copies and conflict originals unchanged by preparation');
  }finally{documents.set('/index.html',target);await olderA.c.close();await olderB.c.close()}
 };
