@@ -580,15 +580,57 @@
     }
     // Render raw user text only as textContent. A selection creates a durable
     // separate copy under the same verified owner and revision; no apply action.
+    // Preview only: read the saved copies for the current verified session.
+    // No active data, revision, archive, or original is written by selection.
+    async function savedRecoveryCopies(g,paused){
+      guard(g);
+      const owner=proof.owner,session=proof.session;
+      const checkScope=()=>{
+        guard(g);require(proof.owner===owner&&proof.session===session,'account-or-session');
+        require(paused?importPause?.owner===owner&&importPause.generation===g:profileVerified&&store.ready(),'recovery-state');
+      };
+      checkScope();
+      const local=paused?[]:await store.recoveryCopies();checkScope();
+      const remote=await bridge(access,'list-import-copies');checkScope();
+      require(Array.isArray(local)&&Array.isArray(remote.copies)&&[...local,...remote.copies].every(x=>x.owner===owner),'foreign-archive');
+      return [...local.map(x=>({...x,selectionKey:'local:'+x.id,label:'Lokal kopia – '+x.createdAt.slice(0,10)})),
+        ...remote.copies.map(x=>({...x,selectionKey:'import:'+x.attempt+':'+x.digest+':'+x.choice,label:'Importerad kopia – '+({'local':'Äldre enhet','remote':'Molnets version','base':'Tidigare gemensam version'}[x.choice])}))];
+    }
+    function renderSavedRecoveryCopies(host,copies,g,paused){
+      host.replaceChildren();
+      const elem=(tag,text)=>{const n=document.createElement(tag);n.textContent=text;return n};
+      host.append(elem('h3','Tidigare sparade återställningskopior'));
+      host.append(elem('p','Välj en kopia för att granska innehållet. Inget återställs eller skrivs över.'));
+      const selected=elem('div','');selected.dataset.recoverySelection='';selected.setAttribute('role','status');
+      if(!copies.length)host.append(elem('p','Inga sparade återställningskopior för det här kontot.'));
+      let request=0;
+      for(const copy of copies){
+        const button=elem('button',copy.label+' – välj');button.type='button';button.dataset.recoverySelect='';
+        button.addEventListener('click',async()=>{
+          const attempt=++request;selected.replaceChildren();
+          try{
+            const current=await savedRecoveryCopies(g,paused);guard(g);
+            if(attempt!==request)return;
+            require(host.isConnected,'recovery-state');
+            const match=current.find(x=>x.selectionKey===copy.selectionKey&&x.owner===proof.owner);
+            require(match&&stableJson(match.raw)===stableJson(copy.raw),'stale');
+            selected.append(elem('p','Vald kopia (endast förhandsvisning). Aktiva uppgifter är oförändrade.'),elem('pre',JSON.stringify(match.raw,null,2)));
+          }catch{if(attempt===request&&g===generation&&host.isConnected)selected.textContent='Kopian kunde inte verifieras. Läs in listan igen. Inga uppgifter ändrades.'}
+        });
+        host.append(button);
+      }
+      host.append(selected);
+    }
     async function showProfileArchives(){
       require(profile&&profileVerified&&active()&&store.ready(),'recovery-state');
+      const host=document.querySelector('#malixCloudPanel [data-profile-archives]');require(host,'recovery-state');
+      archiveView=null;host.replaceChildren();
       const g=generation, before=await store.syncView();guard(g);
       const entries=await store.listConflicts();guard(g);
-      const copies=await store.recoveryCopies();guard(g);
+      const copies=await savedRecoveryCopies(g,false);guard(g);
       const after=await store.syncView();guard(g);
       require(stableJson(before.token)===stableJson(after.token),'stale');
-      const host=document.querySelector('#malixCloudPanel [data-profile-archives]');require(host,'recovery-state');
-      host.replaceChildren();
+      require(host.isConnected,'recovery-state');host.replaceChildren();
       archiveView={generation:g,version:after.token,ids:new Set(entries.map(x=>x.id))};
       const elem=(tag,text)=>{const node=document.createElement(tag);node.textContent=text;return node};
       const variants=[['local','På den här enheten'],['remote','I molnet'],['base','Tidigare gemensam version']];
@@ -601,7 +643,7 @@
         }
         host.append(group)
       }
-      for(const copy of copies){const detail=elem('details','');detail.append(elem('summary','Sparad återställningskopia – '+copy.createdAt.slice(0,10)),elem('pre',JSON.stringify(copy.raw,null,2)));host.append(detail)}
+      const saved=elem('section','');saved.dataset.savedRecoveryCopies='';host.append(saved);renderSavedRecoveryCopies(saved,copies,g,false);
     }
     async function chooseProfileCopy(button){
       const selection=archiveView;
@@ -614,7 +656,7 @@
       guard(g);require(importPause?.generation===g&&importPause.owner===proof.owner,'account-or-session');
       const result=await bridge(access,'import-conflicts');guard(g);
       const host=gate();setGateOpen(true);
-      host.innerHTML='<div style="max-width:640px;margin:auto;background:white;padding:24px"><h2>Övergången är pausad</h2><p>Två versioner skiljer sig åt. Ingen har skrivits över. Välj en separat kopia; appen förblir pausad.</p><div data-import-entries></div><button type="button" data-import-exit>Logga ut utan att ändra uppgifter</button><p data-gate-status role="status"></p></div>';
+      host.innerHTML='<div style="max-width:640px;margin:auto;background:white;padding:24px"><h2>Övergången är pausad</h2><p>Två versioner skiljer sig åt. Ingen har skrivits över. Välj en separat kopia; appen förblir pausad.</p><div data-import-entries></div><section data-saved-recovery-copies></section><button type="button" data-import-exit>Logga ut utan att ändra uppgifter</button><p data-gate-status role="status"></p></div>';
       const list=host.querySelector('[data-import-entries]');
       const elem=(tag,text)=>{const n=document.createElement(tag);n.textContent=text;return n};
       for(const entry of result.entries){
@@ -626,6 +668,12 @@
         list.append(group)
       }
       if(!result.entries.length)list.append(elem('p','Ingen verifierad kopia kunde hittas. Originalen bevaras.'));
+      await refreshImportSavedCopies(g);
+    }
+    async function refreshImportSavedCopies(g){
+      const host=gate().querySelector('[data-saved-recovery-copies]');require(host,'recovery-state');host.replaceChildren();
+      try{const copies=await savedRecoveryCopies(g,true);guard(g);require(host.isConnected,'recovery-state');renderSavedRecoveryCopies(host,copies,g,true)}
+      catch{if(g===generation&&host.isConnected){host.textContent='Sparade kopior kunde inte verifieras. Originalen finns kvar.';const retry=document.createElement('button');retry.type='button';retry.textContent='Försök läsa kopior igen';retry.onclick=()=>refreshImportSavedCopies(g);host.append(retry)}}
     }
     function showIdentityPending(){
       const host=gate();setGateOpen(true);
@@ -886,7 +934,7 @@
           try{await finishEmailChallenge(code,password)}catch{setStatus('Koden eller begäran kunde inte verifieras. Begär vid behov en ny kod.')}
         }else if(profile&&target.closest('[data-import-copy]')){
           if(busy||!importPause)return;const button=target.closest('[data-import-copy]'),g=generation;busy=true;
-          try{guard(g);require(importPause.owner===proof.owner&&importPause.generation===g,'account-or-session');const r=await bridge(access,'save-import-copy',{attempt:button.dataset.attempt,digest:button.dataset.digest,choice:button.dataset.importCopy});guard(g);require(r.saved,'copy-receipt');setStatus('Separat återställningskopia sparad. Övergången är fortfarande pausad.')}catch{setStatus('Kopian kunde inte bekräftas. Originalen finns kvar. Försök igen.')}finally{busy=false}
+          try{guard(g);require(importPause.owner===proof.owner&&importPause.generation===g,'account-or-session');const r=await bridge(access,'save-import-copy',{attempt:button.dataset.attempt,digest:button.dataset.digest,choice:button.dataset.importCopy});guard(g);require(r.saved,'copy-receipt');await refreshImportSavedCopies(g);guard(g);setStatus('Separat återställningskopia sparad. Övergången är fortfarande pausad.')}catch{setStatus('Kopian kunde inte bekräftas. Originalen finns kvar. Försök igen.')}finally{busy=false}
         }else if(profile&&target.closest('[data-import-exit]')){
           if(!busy){await suspend().catch(()=>{});showGate()}
         }else if(profile&&target.closest('[data-profile-delete-identity]')){

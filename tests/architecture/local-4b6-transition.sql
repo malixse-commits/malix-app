@@ -180,6 +180,8 @@ begin
   if not exists(select 1 from malix_4b6_private.import_recoveries r where r.user_id=uid and r.attempt=(c->>'attempt')::uuid and r.digest=c->>'digest' and r.choice=c->>'choice' and r.raw=c->'raw') then
    return jsonb_build_object('ok',false,'code','copy-mismatch');end if;
   return jsonb_build_object('ok',true,'saved',true);
+ elsif action='list-import-copies' then
+  return jsonb_build_object('ok',true,'copies',coalesce((select jsonb_agg(jsonb_build_object('owner',r.user_id,'attempt',r.attempt,'digest',r.digest,'choice',r.choice,'raw',r.raw) order by r.attempt,r.digest,r.choice) from malix_4b6_private.import_recoveries r where r.user_id=uid),'[]'::jsonb));
  elsif action='list-import-conflicts' then
   return jsonb_build_object('ok',true,'entries',coalesce((select jsonb_agg(jsonb_build_object('attempt',i.attempt,'digest',i.digest,'envelope',i.envelope,'outcome',i.outcome) order by i.attempt,i.digest) from malix_4b6_private.imports i where i.user_id=uid and i.outcome->>'status'='conflict'),'[]'::jsonb));
  elsif action='checkpoint' then

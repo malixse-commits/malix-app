@@ -84,6 +84,11 @@ function gateway({api,anon,db,merge}){
   const id=await identity(token),copy=await recoverImportConflict(token,attempt,digest,choice);
   return checked(command(id,{action:'save-import-copy',...copy}));
  }
+ async function listImportCopies(token){
+  const id=await identity(token),r=checked(command(id,{action:'list-import-copies'}));
+  must(Array.isArray(r.copies)&&r.copies.every(c=>c.owner===id.uid&&uuid(c.attempt)&&typeof c.digest==='string'&&/^[0-9a-f]{64}$/.test(c.digest)&&['local','base','remote'].includes(c.choice)&&rawMap(c.raw)),'invalid-archive');
+  return r.copies;
+ }
  async function deleteIdentity(token){return checked(command(await identity(token),{action:'delete-identity'}))}
  async function checkpoint(token,bundle,expected){
   const id=await identity(token);must(bundle?.format==='malix-4b4-synthetic-v1'&&bundle.state?.owner==='synthetic-'+id.uid&&bundle.state.session===id.sid&&uuid(bundle.state.epoch)&&Number.isSafeInteger(bundle.state.revision)&&bundle.state.revision>0&&rawMap(bundle.state.raw),'foreign-backup');
@@ -112,6 +117,6 @@ function gateway({api,anon,db,merge}){
   return checked(command(id,{action:'rollback',seq:checkpoint.seq,manifest:checkpoint.manifest,expected:m.expected,verified_raw:readback,rollback_session:legacy.sid}));
  }
  async function erase(token){return checked(command(await identity(token),{action:'erase'}))}
- return {identity,prepare,activate,initialize,status,save,issueImport,importLegacy,importConflicts,recoverImportConflict,saveImportCopy,deleteIdentity,checkpoint,latest,verifyBackup,rollback,erase,sql};
+ return {identity,prepare,activate,initialize,status,save,issueImport,importLegacy,importConflicts,recoverImportConflict,saveImportCopy,listImportCopies,deleteIdentity,checkpoint,latest,verifyBackup,rollback,erase,sql};
 }
 module.exports={gateway,hash,stable,eq};

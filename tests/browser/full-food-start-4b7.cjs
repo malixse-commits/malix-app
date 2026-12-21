@@ -1106,6 +1106,21 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   const reloaded=await durable(late.p);assert.deepEqual(reloaded.recoveries, current.recoveries);
   assert.deepEqual(reloaded.raw,current.raw);
   pass('ACCOUNT-4B-02 actual two-device conflict, safe text display, chosen durable recovery copy, original versions unchanged after reload');
+  // Read-only choice of a previously saved local copy, not a new archive write.
+  const recoveryPanel=await panel(late.p);
+  await recoveryPanel.locator('summary').filter({hasText:'Konflikter och återställningskopior'}).click();
+  const cloudBefore=await row('malix_4b5_state',f.id,await login(f.email));
+  await recoveryPanel.locator('[data-profile-conflicts]').click();
+  const savedCopies=recoveryPanel.locator('[data-saved-recovery-copies]');
+  await expect(savedCopies.locator('[data-recovery-select]')).toHaveCount(reloaded.recoveries.length);
+  assert.ok(reloaded.recoveries.every(x=>x.owner===f.id));
+  await savedCopies.locator('[data-recovery-select]').last().click();
+  const preview=savedCopies.locator('[data-recovery-selection]');
+  await expect(preview).toContainText('Vald kopia (endast förhandsvisning)');
+  assert.deepEqual(JSON.parse(await preview.locator('pre').textContent()),second);
+  assert.deepEqual(await durable(late.p),reloaded);
+  assert.deepEqual(await row('malix_4b5_state',f.id,await login(f.email)),cloudBefore);
+  pass('RECOVERY-VIEW-01 saved local copy selected read-only, exact history and active revision unchanged after reload');
 
  }finally{documents.set('/index.html',target);await one.c.close();await late.c.close()}
 
@@ -1301,5 +1316,53 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   await olderB.p.reload();await expect(host).toContainText('Övergången är pausad',{timeout:20000});
   assert.deepEqual(await sourceMap(olderB.p),origB);await expect(olderB.p.locator('main')).toBeHidden();
   pass('FINAL-4B-02 older-client import conflict shows alternatives and saves separate verified copy, source and cloud remain unchanged after reload');
+  const savedImports=host.locator('[data-saved-recovery-copies]');
+  await expect(savedImports.locator('[data-recovery-select]')).toHaveCount(1);
+  const ownerToken=await login(conflictAccount.email);
+  const activeRead=await row('malix_4b5_state',conflictAccount.id,ownerToken);
+  await savedImports.locator('[data-recovery-select]').click();
+  await expect(savedImports.locator('[data-recovery-selection]')).toContainText('Vald kopia (endast förhandsvisning)');
+  assert.deepEqual(JSON.parse(await savedImports.locator('[data-recovery-selection] pre').textContent()),origB);
+  const variants=host.locator('[data-import-entries] > details > details pre');
+  assert.deepEqual(JSON.parse(await variants.nth(0).textContent()),origB);
+  assert.deepEqual(JSON.parse(await variants.nth(1).textContent()),origA);
+  assert.deepEqual(await sourceMap(olderB.p),origB);
+  assert.deepEqual(await sourceMap(olderA.p),origA);
+  assert.deepEqual(await row('malix_4b5_state',conflictAccount.id,ownerToken),activeRead);
+  await expect(host.locator('[data-recovery-select]')).toHaveCount(1);
+  pass('RECOVERY-VIEW-02 saved import copy selected after reload, both originals and active cloud revision unchanged');
+
+  // A fresh profile can read the owner's saved server copy, then switch to
+  // a different verified account. No previous preview or selection survives.
+  const viewer=await boot(false,true,profileTarget);
+  try{
+   const {p}=viewer;
+   await loginForm(p,conflictAccount);await loaded(p);
+   assert.equal((await call(p,'identity')).owner,conflictAccount.id);
+   let ap=await panel(p);
+   await ap.locator('summary').filter({hasText:'Konflikter och återställningskopior'}).click();
+   await ap.locator('[data-profile-conflicts]').click();
+   await expect(ap.locator('[data-recovery-select]')).toHaveCount(1);
+   await ap.locator('[data-recovery-select]').click();
+   await expect(ap.locator('[data-recovery-selection]')).toContainText('Vald kopia (endast förhandsvisning)');
+   assert.deepEqual(JSON.parse(await ap.locator('[data-recovery-selection] pre').textContent()),origB);
+   await logout(p);
+   await expect(p.locator('[data-recovery-selection]')).toHaveCount(0);
+   await loginForm(p,f);await loaded(p);
+   assert.equal((await call(p,'identity')).owner,f.id);
+   const otherBefore=await durable(p);
+   const otherCloud=await row('malix_4b5_state',f.id,await login(f.email));
+   ap=await panel(p);
+   await ap.locator('summary').filter({hasText:'Konflikter och återställningskopior'}).click();
+   await ap.locator('[data-profile-conflicts]').click();
+   await expect(ap.locator('[data-saved-recovery-copies]')).toContainText('Inga sparade återställningskopior för det här kontot.');
+   await expect(ap.locator('[data-recovery-select]')).toHaveCount(0);
+   await expect(ap.locator('[data-profile-archives]')).not.toContainText('Äldre konflikt B');
+   assert.deepEqual(await durable(p),otherBefore);
+   assert.deepEqual(await row('malix_4b5_state',f.id,await login(f.email)),otherCloud);
+   assert.deepEqual(await row('malix_4b5_state',conflictAccount.id,ownerToken),activeRead);
+   assert.deepEqual(await sourceMap(olderB.p),origB);
+   pass('RECOVERY-VIEW-03 distinct verified accounts, logout clears preview, other owner cannot view or select saved import copy');
+  }finally{await viewer.c.close()}
  }finally{documents.set('/index.html',target);await olderA.c.close();await olderB.c.close()}
 };
