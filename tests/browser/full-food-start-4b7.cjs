@@ -1221,6 +1221,43 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   pass('FINAL-4B-01 confirmed local identity deletion after interrupted data removal, failed old login and other account unchanged');
  }finally{documents.set('/index.html',target);await doomed.c.close()}
 
+ // LEGACY-SLEEP-01: actual legacy form, no direct storage writes.
+ // Report a product regression separately; keep the independent import fixture intact.
+ const legacySleepAccount=await newFixture('legacy-sleep-regression',source);
+ const legacySleep=await boot(false,true);
+ try{
+  const {p,c}=legacySleep;
+  await loginForm(p,legacySleepAccount);
+  await expect(p.locator('#malixAuthGate')).toBeHidden({timeout:30000});
+  await p.waitForFunction(()=>window.malixAccountDataReady?.(true));
+  const open=async()=>{
+   await p.locator('#homeButton').click();
+   await p.locator('#home [data-calm-open=careHub]').click();
+   await p.locator('#careHub [data-care=careRecoverHub]').click();
+   await p.locator('#careRecoverHub [data-care=careSleep]').click();
+   await expect(p.locator('#careSleep')).toBeVisible();
+  };
+  await c.setOffline(true);
+  await open();
+  const expected='Syntetiskt äldre sömnbehov: åäö, egen text.';
+  const before=JSON.parse((await sourceMap(p))[sleep]);
+  await expect(p.locator('#saveSleep')).toBeEnabled();
+  await p.locator('#sleepNeed').fill(expected);
+  await expect(p.locator('#sleepNeed')).toHaveValue(expected);
+  await p.locator('#saveSleep').click();
+  await expect(p.locator('#sleepStatus')).toContainText('Sparat för idag');
+  const saved=JSON.parse((await sourceMap(p))[sleep]);
+  console.log('LEGACY-SLEEP-01 persisted '+JSON.stringify({expected,actual:saved[0]?.need}));
+  await p.reload();
+  const reloaded=JSON.parse((await sourceMap(p))[sleep]);
+  console.log('LEGACY-SLEEP-01 reloaded '+JSON.stringify({expected,actual:reloaded[0]?.need}));
+  assert.equal(saved.length,before.length+1);
+  assert.deepEqual(saved.slice(1),before);
+  assert.equal(saved[0].need,expected,'LEGACY-SLEEP-01 product regression: saved need differs from actual input');
+  assert.deepEqual(reloaded,saved,'LEGACY-SLEEP-01 persisted history changed after reload');
+  pass('LEGACY-SLEEP-01 actual legacy need input, save and reload preserve exact text');
+ }finally{await legacySleep.c.close()}
+
  // Two independent old profiles change the same historical data before transition.
  const conflictAccount=await newFixture('legacy-import-conflict',source);
  const olderA=await boot(false,true),olderB=await boot(false,true);
