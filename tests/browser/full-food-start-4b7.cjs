@@ -1194,7 +1194,54 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   await logout(p);await loginForm(p,registered);await loaded(p);await panel(p);await expect(plan()).toHaveText('PLUS – verifierad behörighet');
   assert.deepEqual((await durable(p)).raw,saved);await revoke(registered.id);await call(p,'refreshKitchenPlan');await expect(plan()).toHaveText('FREE – verifierad behörighet');
   pass('ACCOUNT-4B-04 verified FREE/PLUS, account switch and relogin with isolation and retained text');
-  await logout(p);await p.locator('[data-gate-forgot]').click();await p.locator('[data-reset-email]').fill(registered.email);await p.locator('[data-reset-send]').click();
+  // TIMEOUT-01: hold actual SDK sign-out completion after SIGNED_OUT
+  // has notified the app but before the coordinator's finally unlocks.
+  // No artificial timer, repeat click, fabricated session or mocked auth.
+  async function logoutRecoveryBoundary(iteration){
+   await p.evaluate(({url,key})=>{
+    const probe=window.supabase.createClient(url,key,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false,storageKey:'malix-timeout01-probe'}});
+    const proto=Object.getPrototypeOf(probe.auth),original=proto.signOut;
+    if(typeof original!=='function')throw Error('TIMEOUT-01 SDK seam unavailable');
+    let release;
+    const barrier=new Promise(resolve=>{release=resolve});
+    const test=window.timeout01Logout={entered:false,release:()=>release()};
+    proto.signOut=async function(...args){
+     const result=await original.apply(this,args);
+     if(this!==probe.auth&&args[0]?.scope==='local'){
+      proto.signOut=original;test.entered=true;await barrier;
+     }
+     return result;
+    };
+   },{url:api.origin,key:anon});
+   try{
+    await logout(p);
+    await p.waitForFunction(()=>window.timeout01Logout?.entered===true);
+    assert.equal(await call(p,'identity'),null);
+    assert.equal(await p.evaluate(()=>malixAccountDataReady()),false);
+    assert.equal(await p.locator('main').isHidden(),true);
+    const forgot=p.locator('[data-gate-forgot]');
+    await expect(forgot).toBeVisible();
+    if(await forgot.isEnabled()){
+     await forgot.click();
+     const opened=await p.locator('[data-reset-email]').isVisible();
+     console.log('TIMEOUT-01 REPRO '+JSON.stringify({iteration,visible:true,enabled:true,opened,identity:await call(p,'identity')}));
+     assert.fail('TIMEOUT-01 visible password recovery was actionable before logout finished; clicked once, form opened='+opened);
+    }
+    await expect(forgot).toBeDisabled();
+    await expect(p.locator('[data-gate-status]')).toContainText('Utloggningen slutförs');
+   }finally{await p.evaluate(()=>window.timeout01Logout?.release())}
+   const forgot=p.locator('[data-gate-forgot]');await expect(forgot).toBeEnabled();
+   await forgot.click();await expect(p.locator('[data-reset-email]')).toBeVisible();
+   assert.equal(await call(p,'identity'),null);
+   assert.equal(await p.evaluate(()=>malixAccountDataReady()),false);
+   await expect(p.locator('main')).toBeHidden();
+   pass('TIMEOUT-01 iteration '+iteration+' actual logout completion held, visible control disabled, one click after release opens reset without account data');
+  }
+  for(let iteration=1;iteration<=3;iteration++){
+   await logoutRecoveryBoundary(iteration);
+   if(iteration<3){await p.locator('[data-reset-back]').click();await loginForm(p,registered);await loaded(p);assert.deepEqual((await durable(p)).raw,saved)}
+  }
+  await p.locator('[data-reset-email]').fill(registered.email);await p.locator('[data-reset-send]').click();
   await expect(p.locator('[data-profile-code]')).toBeVisible({timeout:20000});
   const resetCode=await mailCode(registered.email,'Malix återställning'),newPassword=password+'-changed';
   await p.locator('[data-profile-code]').fill(resetCode);await p.locator('[data-profile-new]').fill(newPassword);await p.locator('[data-profile-again]').fill(newPassword);
