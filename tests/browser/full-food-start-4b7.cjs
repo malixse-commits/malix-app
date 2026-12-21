@@ -1244,16 +1244,25 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   await expect(p.locator('#saveSleep')).toBeEnabled();
   await p.locator('#sleepNeed').fill(expected);
   await expect(p.locator('#sleepNeed')).toHaveValue(expected);
+  console.log('LEGACY-SLEEP-01 input '+JSON.stringify({expected,actual:await p.locator('#sleepNeed').inputValue()}));
+  // Cross the legacy delayed-initialization window before saving offline.
+  await p.waitForTimeout(150);
+  await expect(p.locator('#sleepNeed')).toHaveValue(expected);
   await p.locator('#saveSleep').click();
   await expect(p.locator('#sleepStatus')).toContainText('Sparat för idag');
   const saved=JSON.parse((await sourceMap(p))[sleep]);
   console.log('LEGACY-SLEEP-01 persisted '+JSON.stringify({expected,actual:saved[0]?.need}));
-  await p.reload();
-  const reloaded=JSON.parse((await sourceMap(p))[sleep]);
-  console.log('LEGACY-SLEEP-01 reloaded '+JSON.stringify({expected,actual:reloaded[0]?.need}));
   assert.equal(saved.length,before.length+1);
   assert.deepEqual(saved.slice(1),before);
   assert.equal(saved[0].need,expected,'LEGACY-SLEEP-01 product regression: saved need differs from actual input');
+  // The actual save and readback above were offline; reconnect for navigation.
+  await c.setOffline(false);
+  await p.reload();
+  await expect(p.locator('#malixAuthGate')).toBeHidden({timeout:30000});
+  await p.waitForFunction(()=>window.malixAccountDataReady?.(true));
+  const reloaded=JSON.parse((await sourceMap(p))[sleep]);
+  console.log('LEGACY-SLEEP-01 reloaded '+JSON.stringify({expected,actual:reloaded[0]?.need}));
+  assert.equal(reloaded[0]?.need,expected,'LEGACY-SLEEP-01 exact need after reload');
   assert.deepEqual(reloaded,saved,'LEGACY-SLEEP-01 persisted history changed after reload');
   pass('LEGACY-SLEEP-01 actual legacy need input, save and reload preserve exact text');
  }finally{await legacySleep.c.close()}
