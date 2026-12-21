@@ -1229,10 +1229,15 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
    await loginForm(entry.p,conflictAccount);await expect(entry.p.locator('#malixAuthGate')).toBeHidden({timeout:30000});
    await entry.p.waitForFunction(()=>window.malixAccountDataReady?.(true));
    await entry.c.setOffline(true);
-   await entry.p.locator('#homeButton').click();await entry.p.locator('#home [data-calm-open=careHub]').click();
-   await entry.p.locator('#careHub [data-care=careRecoverHub]').click();await entry.p.locator('#careRecoverHub [data-care=careSleep]').click();
-   await entry.p.locator('#sleepNeed').fill(entry===olderA?'Äldre konflikt A':'Äldre konflikt B');
-   await entry.p.locator('#saveSleep').click();await expect(entry.p.locator('#sleepStatus')).toContainText('Sparat för idag');
+   // Synthetic pre-existing offline records: the import test must start
+   // from exact known persisted source text, rather than relying on legacy
+   // form behavior (the first run found empty need text in that old form).
+   const ownText=entry===olderA?'Äldre konflikt A':'Äldre konflikt B';
+   await entry.p.evaluate(({key,ownText})=>{
+    const rows=JSON.parse(localStorage.getItem(key));
+    localStorage.setItem(key,JSON.stringify([{date:new Date().toISOString(),need:ownText,unknown:{preserve:true}},...rows]));
+   },{key:sleep,ownText});
+   assert.equal(JSON.parse((await sourceMap(entry.p))[sleep])[0].need,ownText);
   }
   const origA=await sourceMap(olderA.p),origB=await sourceMap(olderB.p);
   for(const entry of [olderA,olderB]){await entry.p.goto('about:blank');await entry.c.setOffline(false)}

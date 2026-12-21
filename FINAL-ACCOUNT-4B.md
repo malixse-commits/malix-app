@@ -27,3 +27,11 @@ En användarväg för att tillämpa en kopia på aktiv version återstår separa
 
 Riktade testfall FINAL-4B-01 och FINAL-4B-02; testresultat hämtas från CI.
 B4B2-01 och kända intermittenta timeoutfel kvarstår. 4B och 4C blockerade.
+
+Första CI-kandidaten cb26008: FINAL-4B-01 godkänd. FINAL-4B-02 nådde
+pausvyn men den gamla sömnformens syntetiska testregistrering hade tom
+behovstext trots inmatningen. Detta är inte godkänt som textbevarande.
+Importtestet utgår därför uttryckligen från två syntetiska, redan sparade
+äldre offlineposter med kontrollerad exakt text och okända fält. Ingen
+ändring av den godkända sömnmodulen eller gamla regressioner görs.
+Den observerade äldre formulärvägen behöver separat bedömning.
