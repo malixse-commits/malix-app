@@ -381,7 +381,7 @@
     const store=window.MalixTransactionalStorage.mountForIntegration({name:config.name,profileMigration:config.profileMigration===true,session:()=>proof,cloudMerge:mergeSnapshotsV1,refreshFoodPlan:config.foodKitchen===true?refreshKitchenPlan:null});
     const profile=config.profileMigration===true;
     let profileVerified=!profile,profileModulesReady=!profile,profileLoad=null,profileRetryBlocked=false;
-    let profileSync='Kontot verifieras.',challenge=null,archiveView=null,importPause=null;
+    let profileSync='Kontot verifieras.',challenge=null,archiveView=null,importPause=null,recoveryPanelRefresh=null;
     const deleteMarker='malix-isolated-identity-removal';
     const pendingIdentity=()=>profile&&proof&&sessionStorage.getItem(deleteMarker)===proof.owner;
     const sourceGet=Storage.prototype.getItem;
@@ -401,7 +401,7 @@
     const active=()=>proof&&Date.now()<proof.expires;
     const notify=()=>{if(profile)renderProfileAccount();document.dispatchEvent(new CustomEvent('malix-transactional-updated'));if(automatic){const open=!active()||!store.ready()||!profileVerified||!profileModulesReady;if(open!==gateOpen){gateOpen=open;if(open)showGate();else hideGate()}}};
     const traceAvailability=(event,detail)=>{if(config.traceAvailability===true)console.info('4B7 availability',event,detail??'',navigator.onLine)};
-    function invalidate(reason='lifecycle'){const clearPausedGate=profile&&(!!importPause||!!document.querySelector('[data-profile-finish-identity]'));profileVerified=!profile;challenge=null;archiveView=null;importPause=null;profileSync='Kontot verifieras.';traceAvailability('invalidate',reason);offlineInterval=false;generation++;clearTimeout(expiryTimer);clearTimeout(syncTimer);expiryTimer=null;syncTimer=null;proof=null;access=null;conflict=null;store.invalidate();renderProfileAccount();notify();if(clearPausedGate&&automatic){showGate();gateOpen=true}}
+    function invalidate(reason='lifecycle'){const clearPausedGate=profile&&(!!importPause||!!document.querySelector('[data-profile-finish-identity]'));profileVerified=!profile;challenge=null;archiveView=null;importPause=null;recoveryPanelRefresh=null;profileSync='Kontot verifieras.';traceAvailability('invalidate',reason);offlineInterval=false;generation++;clearTimeout(expiryTimer);clearTimeout(syncTimer);expiryTimer=null;syncTimer=null;proof=null;access=null;conflict=null;store.invalidate();renderProfileAccount();notify();if(clearPausedGate&&automatic){showGate();gateOpen=true}}
     function claims(session){const x=session.access_token.split('.')[1];return JSON.parse(atob(x.replace(/-/g,'+').replace(/_/g,'/')))}
     function guard(g){require(g===generation&&active(),'account-or-session')}
     async function bridge(token,action,args={}){
@@ -599,27 +599,103 @@
     function renderSavedRecoveryCopies(host,copies,g,paused){
       host.replaceChildren();
       const elem=(tag,text)=>{const n=document.createElement(tag);n.textContent=text;return n};
+      const button=(text,key)=>{const b=elem('button',text);b.type='button';b.dataset[key]='';return b};
       host.append(elem('h3','Tidigare sparade återställningskopior'));
       host.append(elem('p','Välj en kopia för att granska innehållet. Inget återställs eller skrivs över.'));
       const selected=elem('div','');selected.dataset.recoverySelection='';selected.setAttribute('role','status');
-      if(!copies.length)host.append(elem('p','Inga sparade återställningskopior för det här kontot.'));
-      let request=0;
-      for(const copy of copies){
-        const button=elem('button',copy.label+' – välj');button.type='button';button.dataset.recoverySelect='';
-        button.addEventListener('click',async()=>{
-          const attempt=++request;selected.replaceChildren();
-          try{
-            const current=await savedRecoveryCopies(g,paused);guard(g);
-            if(attempt!==request)return;
-            require(host.isConnected,'recovery-state');
-            const match=current.find(x=>x.selectionKey===copy.selectionKey&&x.owner===proof.owner);
-            require(match&&stableJson(match.raw)===stableJson(copy.raw),'stale');
-            selected.append(elem('p','Vald kopia (endast förhandsvisning). Aktiva uppgifter är oförändrade.'),elem('pre',JSON.stringify(match.raw,null,2)));
-          }catch{if(attempt===request&&g===generation&&host.isConnected)selected.textContent='Kopian kunde inte verifieras. Läs in listan igen. Inga uppgifter ändrades.'}
-        });
-        host.append(button);
+      const status=elem('div','');status.dataset.recoveryPreparationStatus='';status.setAttribute('role','status');
+      const controls=elem('div','');controls.dataset.recoveryPreparationControls='';
+      const refresh=button('Kontrollera serverstatus','recoveryPreparationRefresh');
+      const owner=proof.owner,session=proof.session;
+      let request=0,working=false,selection=null,verified=null;
+      function scope(){
+        guard(g);require(host.isConnected&&proof.owner===owner&&proof.session===session,'account-or-session');
+        require(paused?importPause?.owner===owner&&importPause.generation===g:profileVerified&&store.ready(),'recovery-state');
       }
-      host.append(selected);
+      function check(n){scope();require(n===request&&navigator.onLine,'recovery-state')}
+      function disable(message){verified=null;controls.replaceChildren();status.textContent=message}
+      function label(choice){return ({local:'Äldre enhet',remote:'Molnets version',base:'Tidigare gemensam version'})[choice]||'Importerad kopia'}
+      async function digestRaw(raw){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(stableJson(raw)))),b=>b.toString(16).padStart(2,'0')).join('')}
+      async function fresh(n){
+        check(n);
+        // Never render a mutation response or a cached receipt. Read the
+        // server-owned leaf again, even if a previous status reply was delayed.
+        await bridge(access,'latest-recovery-preparation');check(n);
+        const result=await bridge(access,'latest-recovery-preparation');check(n);
+        require(typeof result.version==='string'&&typeof result.current==='boolean'&&
+          (result.receipt===null||result.receipt?.user_id===owner),'invalid-preparation');
+        return result;
+      }
+      function display(result){
+        verified=result;controls.replaceChildren();status.replaceChildren();
+        const r=result.receipt;
+        status.append(elem('p',!r?'Ingen förberedelse finns på servern.':r.status==='cancelled'?'Avbruten förberedelse – '+label(r.choice):result.current?'Förberedd (senast verifierad på servern) – '+label(r.choice):'Inaktuell förberedelse – '+label(r.choice)+'. Serverversionen har ändrats.'));
+        if(r)status.append(elem('p','Kvitto: '+r.id),elem('p','Serverversion vid förberedelse: '+r.server_version));
+        status.append(elem('p','Ingen faktisk återställning har skett.'));
+        if(r?.status==='prepared'){
+          const cancel=button('Avbryt förberedelsen','recoveryCancel');cancel.onclick=()=>mutate('cancel',result);controls.append(cancel);
+        }else if(selection?.selectionKey.startsWith('import:')&&selection.version===result.version){
+          const prepare=button(r?'Förbered den nya kopian':'Förbered vald kopia','recoveryPrepare');prepare.onclick=()=>mutate('prepare',result);controls.append(prepare);
+        }else if(selection?.selectionKey.startsWith('import:'))status.append(elem('p','Välj kopian på nytt innan du förbereder den.'));
+      }
+      async function update(){
+        if(working)return;
+        const n=++request;disable('Kontrollerar serverstatus…');
+        try{const head=await fresh(n);check(n);display(head)}
+        catch{if(n===request&&g===generation&&host.isConnected)disable('Serverstatus kan inte verifieras. Inga uppgifter återställs. Kontrollera serverstatus igen.')}
+      }
+      async function mutate(kind,shown){
+        if(working||verified!==shown)return;
+        const n=++request;working=true;disable('Kontrollerar behörighet och serverstatus…');refresh.disabled=true;
+        try{
+          const now=await fresh(n);check(n);
+          require(stableJson(now)===stableJson(shown),'stale');
+          if(kind==='cancel'){
+            require(now.receipt?.status==='prepared','stale');
+            await bridge(access,'cancel-recovery-preparation',{id:now.receipt.id});
+          }else{
+            const chosen=selection;
+            require(chosen?.selectionKey.startsWith('import:')&&chosen.version===now.version&&(!now.receipt||now.receipt.status==='cancelled'),'stale');
+            const current=await savedRecoveryCopies(g,paused);check(n);
+            const match=current.find(x=>x.selectionKey===chosen.selectionKey&&x.owner===owner);
+            require(match&&stableJson(match.raw)===stableJson(chosen.raw),'stale');
+            const copyHash=await digestRaw(match.raw);check(n);
+            const args={selection:{attempt:match.attempt,digest:match.digest,choice:match.choice,copyHash,expected:now.version}};
+            if(now.receipt)args.id=now.receipt.id;
+            await bridge(access,now.receipt?'renew-recovery':'prepare-recovery',args);
+          }
+          check(n);selection=null;selected.replaceChildren();
+          const head=await fresh(n);check(n);display(head);
+        }catch{
+          if(n===request&&g===generation&&host.isConnected){selection=null;selected.replaceChildren();disable('Åtgärden kunde inte verifieras. Kontrollera serverstatus igen. Ingen faktisk återställning har skett.')}
+        }finally{working=false;if(host.isConnected)refresh.disabled=false}
+      }
+      if(!copies.length)host.append(elem('p','Inga sparade återställningskopior för det här kontot.'));
+      for(const copy of copies){
+        const choose=button(copy.label+' – välj','recoverySelect');
+        choose.addEventListener('click',async()=>{
+          if(working)return;
+          const n=++request;selection=null;selected.replaceChildren();disable('Kontrollerar vald kopia…');
+          try{
+            const current=await savedRecoveryCopies(g,paused);check(n);
+            const match=current.find(x=>x.selectionKey===copy.selectionKey&&x.owner===owner);
+            require(match&&stableJson(match.raw)===stableJson(copy.raw),'stale');
+            const head=await fresh(n);check(n);selection={...match,version:head.version};
+            selected.append(elem('p','Vald kopia (endast förhandsvisning). Aktiva uppgifter är oförändrade.'),elem('pre',JSON.stringify(match.raw,null,2)));
+            if(!match.selectionKey.startsWith('import:'))selected.append(elem('p','Endast lokal kopia – kan inte förberedas på servern.'));
+            display(head);
+          }catch{if(n===request&&g===generation&&host.isConnected){selection=null;selected.textContent='Kopian kunde inte verifieras. Läs in listan igen. Inga uppgifter ändrades.';disable('Serverstatus behöver kontrolleras igen.')}}
+        });
+        host.append(choose);
+      }
+      host.append(selected,status,controls,refresh);
+      refresh.onclick=update;
+      recoveryPanelRefresh=(offline=false)=>{
+        if(!host.isConnected||g!==generation)return;
+        if(offline){++request;disable('Offline – serverstatus kan inte verifieras.');return}
+        if(!working)update();
+      };
+      update();
     }
     async function showProfileArchives(){
       require(profile&&profileVerified&&active()&&store.ready(),'recovery-state');
@@ -952,9 +1028,9 @@
         else if(target.closest('[data-cloud-delete]')&&window.confirm(profile?'Radera dina appuppgifter och konfliktkopior i den nya lagringen? Detta går inte att ångra. Äldre original raderas inte.':'Radera dina synkade uppgifter?')){try{await erase()}catch(e){if(profile&&e.code==='profile-original-retained')profileStatus('Radering stoppad: äldre original eller återställningsdata finns kvar. Ingen radering genomfördes.');else setStatus('Raderingen behöver återupptas.')}}
       });
       document.addEventListener('malix-transactional-updated',()=>{if(profile&&!busy&&active()&&store.ready())profileStatus(navigator.onLine?'Lokala ändringar kan vänta på synk.':'Offline – uppgifterna finns kvar lokalt.');if(!busy)scheduleSync()});
-      window.addEventListener('offline',()=>{offlineInterval=true;if(profile&&active())profileStatus('Offline – uppgifterna finns kvar lokalt.')});
-      window.addEventListener('online',wake);window.addEventListener('focus',wake);
-      document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')wake()});
+      window.addEventListener('offline',()=>{offlineInterval=true;recoveryPanelRefresh?.(true);if(profile&&active())profileStatus('Offline – uppgifterna finns kvar lokalt.')});
+      window.addEventListener('online',()=>{wake();recoveryPanelRefresh?.()});window.addEventListener('focus',()=>{wake();recoveryPanelRefresh?.()});
+      document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){wake();recoveryPanelRefresh?.()}else recoveryPanelRefresh?.(true)});
       setInterval(wake,5000);
       setTimeout(()=>restart().catch(()=>{}),0)
     }

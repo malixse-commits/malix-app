@@ -1122,6 +1122,8 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   assert.deepEqual(JSON.parse(await preview.locator('pre').textContent()),second);
   assert.deepEqual(await durable(late.p),reloaded);
   assert.deepEqual(await row('malix_4b5_state',f.id,await login(f.email)),cloudBefore);
+  await expect(savedCopies.locator('[data-recovery-selection]')).toContainText('Endast lokal kopia');
+  await expect(savedCopies.locator('[data-recovery-prepare]')).toHaveCount(0);
   pass('RECOVERY-VIEW-01 saved local copy selected read-only, exact history and active revision unchanged after reload');
 
  }finally{documents.set('/index.html',target);await one.c.close();await late.c.close()}
@@ -1509,5 +1511,94 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   assert.deepEqual((await preparedRequest(returnSession,'import-conflicts')).entries,conflictsBefore);
   assert.deepEqual(await sourceMap(olderA.p),origA);assert.deepEqual(await sourceMap(olderB.p),origB);
   pass('RECOVERY-CANCEL-03 lost cancellation reply, concurrent cancellation and renewal, ordinary server-version race, original copies and other account unchanged');
+  // 2C real browser controls; the server-only 2A/2B checks above remain intact.
+  await olderB.p.reload();await expect(host).toContainText('Övergången är pausad',{timeout:30000});
+  const ui=host.locator('[data-saved-recovery-copies]'),statusUI=ui.locator('[data-recovery-preparation-status]');
+  await expect(statusUI).toContainText('Förberedd (senast verifierad');
+  await expect(statusUI).toContainText(freshVersion.receipt.id);
+  await ui.locator('[data-recovery-cancel]').click();
+  await expect(statusUI).toContainText('Avbruten förberedelse');
+  await ui.locator('[data-recovery-select]').filter({hasText:'Äldre enhet'}).click();
+  await expect(ui.locator('[data-recovery-selection] pre')).toContainText('Äldre konflikt B');
+  await expect(ui.locator('[data-recovery-prepare]')).toBeVisible();
+  holdProfileResponse('renew-recovery');
+  await ui.locator('[data-recovery-prepare]').click();await waitHeld();
+  const uiReceipt=await preparedRequest(returnSession,'latest-recovery-preparation');
+  assert.equal(uiReceipt.receipt.predecessor,freshVersion.receipt.id);assert.deepEqual(uiReceipt.receipt.raw,origB);
+  await preparedRequest(returnSession,'cancel-recovery-preparation',{id:uiReceipt.receipt.id});
+  release();
+  await expect(statusUI).toContainText('Avbruten förberedelse');
+  await expect(statusUI).not.toContainText('Förberedd (senast verifierad');
+  await olderB.p.reload();await expect(statusUI).toContainText('Avbruten förberedelse',{timeout:30000});
+  await expect(statusUI).toContainText(uiReceipt.receipt.id);
+  assert.deepEqual((await row('malix_4b5_state',conflictAccount.id,returnSession)).state,ordinary);
+  assert.deepEqual(await sourceMap(olderB.p),origB);
+  assert.deepEqual((await preparedRequest(returnSession,'list-import-copies')).copies,copiesBefore);
+  pass('RECOVERY-UI-01 actual cancellation and renewal, delayed response rechecked, cancelled status after reload, exact originals unchanged');
+  // A different session can independently advance the server revision after
+  // the user selects a copy. The UI must refuse the now stale selection.
+  await ui.locator('[data-recovery-select]').filter({hasText:'Molnets version'}).click();
+  await expect(ui.locator('[data-recovery-prepare]')).toBeVisible();
+  const normalNext={...ordinary,'malix-recovery-2c-test':'{"ordinary":"newer synthetic data"}'};
+  const latestBefore=await preparedRequest(returnSession,'latest-recovery-preparation');
+  const normalSaved=await preparedRequest(returnSession,'save',{expected:latestBefore.version,state:normalNext});
+  await ui.locator('[data-recovery-prepare]').click();
+  await expect(statusUI).toContainText('Åtgärden kunde inte verifieras');
+  await expect(ui.locator('[data-recovery-prepare]')).toHaveCount(0);
+  await ui.locator('[data-recovery-preparation-refresh]').click();
+  await expect(statusUI).toContainText('Avbruten förberedelse');
+  const latestAfter=await preparedRequest(returnSession,'latest-recovery-preparation');
+  assert.deepEqual(latestAfter.receipt,uiReceipt.receipt.status==='cancelled'?uiReceipt.receipt:(await preparedRequest(returnSession,'read-recovery-preparation',{id:uiReceipt.receipt.id})).receipt);
+  assert.equal(latestAfter.version,normalSaved.version);
+  assert.deepEqual((await row('malix_4b5_state',conflictAccount.id,returnSession)).state,normalNext);
+  assert.deepEqual(await sourceMap(olderB.p),origB);
+  pass('RECOVERY-UI-02 stale browser choice blocked after independent ordinary save; no restoration');
+
  }finally{documents.set('/index.html',target);await olderA.c.close();await olderB.c.close()}
+
+ // Fresh account exercises the first preparation through the actual UI,
+ // without changing the prior server-only test sequence.
+ const initialAccount=await newFixture('recovery-ui-initial',source);
+ const initialA=await boot(false,true),initialB=await boot(false,true);
+ try{
+  for(const entry of [initialA,initialB]){
+   await loginForm(entry.p,initialAccount);await expect(entry.p.locator('#malixAuthGate')).toBeHidden({timeout:30000});
+   await entry.p.waitForFunction(()=>window.malixAccountDataReady?.(true));
+   await entry.c.setOffline(true);
+   await entry.p.evaluate(({sleep,need})=>{const rows=JSON.parse(localStorage.getItem(sleep));localStorage.setItem(sleep,JSON.stringify([{date:new Date().toISOString(),need,unknown:{keep:true}},...rows]))},{sleep,need:entry===initialA?'UI original A':'UI original B'});
+  }
+  const originalA=await sourceMap(initialA.p),originalB=await sourceMap(initialB.p);
+  for(const entry of [initialA,initialB]){await entry.p.goto('about:blank');await entry.c.setOffline(false)}
+  documents.set('/index.html',profileTarget);
+  await profileOpen(initialA.p);await loginForm(initialA.p,initialAccount);await loaded(initialA.p);
+  await profileOpen(initialB.p);await loginForm(initialB.p,initialAccount);
+  const gateUI=initialB.p.locator('#malixAuthGate');await expect(gateUI).toContainText('Övergången är pausad',{timeout:30000});
+  const detail=gateUI.locator('[data-import-entries] > details').first();await detail.locator(':scope > summary').click();
+  const local=detail.locator(':scope > details').first();await local.locator(':scope > summary').click();
+  await local.locator('[data-import-copy]').click();await expect(gateUI.locator('[data-gate-status]')).toContainText('Separat återställningskopia sparad.');
+  const ui=gateUI.locator('[data-saved-recovery-copies]'),state=ui.locator('[data-recovery-preparation-status]');
+  await expect(state).toContainText('Ingen förberedelse finns på servern');
+  await ui.locator('[data-recovery-select]').click();await expect(ui.locator('[data-recovery-selection] pre')).toContainText('UI original B');
+  const ownerToken=await login(initialAccount.email),before=await row('malix_4b5_state',initialAccount.id,ownerToken);
+  await ui.locator('[data-recovery-prepare]').click();await expect(state).toContainText('Förberedd (senast verifierad');
+  await expect(state).toContainText('Ingen faktisk återställning har skett.');
+  await initialB.c.setOffline(true);await expect(state).toContainText('Offline');
+  await expect(ui.locator('[data-recovery-cancel]')).toHaveCount(0);
+  await initialB.c.setOffline(false);await ui.locator('[data-recovery-preparation-refresh]').click();
+  await expect(state).toContainText('Förberedd (senast verifierad');
+  await gateUI.locator('[data-import-exit]').click();
+  await expect(initialB.p.locator('[data-recovery-preparation-status]')).toHaveCount(0);
+  // A clean browser profile is used for a different verified account.
+  const viewer=await boot(false,true,profileTarget);
+  try{
+   await loginForm(viewer.p,f);await loaded(viewer.p);
+   const ap=await panel(viewer.p);await ap.locator('summary').filter({hasText:'Konflikter och återställningskopior'}).click();await ap.locator('[data-profile-conflicts]').click();
+   await expect(ap.locator('[data-recovery-preparation-status]')).toContainText('Ingen förberedelse finns på servern');
+   await expect(ap.locator('[data-recovery-prepare],[data-recovery-cancel]')).toHaveCount(0);
+   await expect(ap.locator('[data-profile-archives]')).not.toContainText('UI original B');
+  }finally{await viewer.c.close()}
+  assert.deepEqual(await row('malix_4b5_state',initialAccount.id,ownerToken),before);
+  assert.deepEqual(await sourceMap(initialA.p),originalA);assert.deepEqual(await sourceMap(initialB.p),originalB);
+  pass('RECOVERY-UI-03 initial preparation by browser, offline controls disabled, logout and different owner isolated, active and original data retained');
+ }finally{documents.set('/index.html',target);await initialA.c.close();await initialB.c.close()}
 };

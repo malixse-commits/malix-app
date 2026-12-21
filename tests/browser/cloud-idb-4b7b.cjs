@@ -51,6 +51,7 @@ const server=http.createServer(async(req,res)=>{
    else if(c.action==='save-import-copy')out=await gw.saveImportCopy(token,c.attempt,c.digest,c.choice);
    else if(c.action==='list-import-copies')out={ok:true,copies:await gw.listImportCopies(token)};
    else if(c.action==='prepare-recovery')out=await gw.prepareRecovery(token,c.selection);
+   else if(c.action==='latest-recovery-preparation')out=await gw.latestRecoveryPreparation(token);
    else if(c.action==='read-recovery-preparation')out=await gw.readRecoveryPreparation(token,c.id);
    else if(c.action==='cancel-recovery-preparation')out=await gw.cancelRecoveryPreparation(token,c.id);
    else if(c.action==='renew-recovery')out=await gw.renewRecovery(token,c.id,c.selection);

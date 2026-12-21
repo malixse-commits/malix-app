@@ -120,6 +120,12 @@ function gateway({api,anon,db,merge}){
   const id=await identity(token);must(uuid(receiptId),'invalid-preparation');
   return recoveryReceipt(id,checked(command(id,{action:'read-recovery-preparation',id:receiptId})));
  }
+ async function latestRecoveryPreparation(token){
+  const id=await identity(token),r=checked(command(id,{action:'latest-recovery-preparation'}));
+  must(typeof r.version==='string'&&Number.isFinite(Date.parse(r.version)),'invalid-preparation');
+  if(r.receipt===null){must(r.current===false,'invalid-preparation');return {ok:true,receipt:null,current:false,version:r.version}}
+  return {...recoveryReceipt(id,r),version:r.version};
+ }
  async function deleteIdentity(token){return checked(command(await identity(token),{action:'delete-identity'}))}
  async function checkpoint(token,bundle,expected){
   const id=await identity(token);must(bundle?.format==='malix-4b4-synthetic-v1'&&bundle.state?.owner==='synthetic-'+id.uid&&bundle.state.session===id.sid&&uuid(bundle.state.epoch)&&Number.isSafeInteger(bundle.state.revision)&&bundle.state.revision>0&&rawMap(bundle.state.raw),'foreign-backup');
@@ -148,6 +154,6 @@ function gateway({api,anon,db,merge}){
   return checked(command(id,{action:'rollback',seq:checkpoint.seq,manifest:checkpoint.manifest,expected:m.expected,verified_raw:readback,rollback_session:legacy.sid}));
  }
  async function erase(token){return checked(command(await identity(token),{action:'erase'}))}
- return {identity,prepare,activate,initialize,status,save,issueImport,importLegacy,importConflicts,recoverImportConflict,saveImportCopy,listImportCopies,prepareRecovery,renewRecovery,cancelRecoveryPreparation,readRecoveryPreparation,deleteIdentity,checkpoint,latest,verifyBackup,rollback,erase,sql};
+ return {identity,prepare,activate,initialize,status,save,issueImport,importLegacy,importConflicts,recoverImportConflict,saveImportCopy,listImportCopies,prepareRecovery,renewRecovery,cancelRecoveryPreparation,readRecoveryPreparation,latestRecoveryPreparation,deleteIdentity,checkpoint,latest,verifyBackup,rollback,erase,sql};
 }
 module.exports={gateway,hash,stable,eq};
