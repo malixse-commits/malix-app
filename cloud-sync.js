@@ -593,10 +593,45 @@
       const p=accountPanel();
       if(!active()||!profileVerified||!store.ready()){archiveView=null;p.replaceChildren();return}
       if(!p.querySelector('[data-cloud-logout]')){
-        p.innerHTML='<details><summary>Konto &amp; synkning</summary><p data-profile-plan></p><p data-cloud-status role="status"></p><button type="button" data-cloud-push>Synkronisera</button> <button type="button" data-cloud-logout>Logga ut</button><details><summary>Konflikter och återställningskopior</summary><p>Granska sparade kopior. Aktiva uppgifter ändras först efter en separat bekräftelse.</p><button type="button" data-profile-conflicts>Visa sparade kopior</button><div data-profile-archives></div></details><details><summary>Hantera appuppgifter</summary><p>Radering gäller synkade appuppgifter, inte själva inloggningskontot. Äldre original eller återställningsdata i enheten kräver separat beslut.</p><button type="button" data-cloud-delete>Radera mina appuppgifter</button><p>Permanent kontoradering tar även bort inloggningskontot. Kopior på andra enheter kan finnas kvar.</p><button type="button" data-profile-delete-identity>Radera hela kontot permanent</button></details></details>';
+        p.innerHTML='<details><summary>Konto &amp; synkning</summary><p data-profile-plan></p><p data-cloud-status role="status"></p><button type="button" data-cloud-push>Synkronisera</button> <button type="button" data-cloud-logout>Logga ut</button><details><summary>Konflikter och återställningskopior</summary><p>Granska sparade kopior. Aktiva uppgifter ändras först efter en separat bekräftelse.</p><button type="button" data-profile-conflicts>Visa sparade kopior</button><div data-profile-archives></div></details><details><summary>Äldre sparade original</summary><p>Granska originalet från den äldre lagringen på den här enheten. Uppgifterna visas utan att ändras.</p><button type="button" data-profile-originals>Visa äldre original</button><div data-profile-original-preview aria-live="polite"></div></details><details><summary>Hantera appuppgifter</summary><p>Radering gäller synkade appuppgifter, inte själva inloggningskontot. Äldre original eller återställningsdata i enheten kräver separat beslut.</p><button type="button" data-cloud-delete>Radera mina appuppgifter</button><p>Permanent kontoradering tar även bort inloggningskontot. Kopior på andra enheter kan finnas kvar.</p><button type="button" data-profile-delete-identity>Radera hela kontot permanent</button></details></details>';
       }
       p.querySelector('[data-profile-plan]').textContent=proof.foodPlan==='plus'?'PLUS – verifierad behörighet':proof.foodPlan==='free'?'FREE – verifierad behörighet':'Behörighet kan inte verifieras';
       p.querySelector('[data-cloud-status]').textContent=profileSync;
+    }
+    // Review only a retained source whose owner, base and exact digest were
+    // verified by the completed profile transition. Do not expose a source
+    // from a paused or foreign profile, and never write any storage.
+    async function showProfileOriginal(button){
+      if(!profile||!profileVerified||!active()||!store.ready()||button.disabled)return;
+      const host=button.parentElement?.querySelector('[data-profile-original-preview]');
+      if(!host)return;
+      const g=generation,owner=proof.owner,session=proof.session;
+      const scope=()=>{
+        guard(g);require(profileVerified&&store.ready()&&proof.owner===owner&&proof.session===session&&
+          host.isConnected&&button.isConnected&&button.parentElement.contains(host),'profile-review-state');
+      };
+      button.disabled=true;host.textContent='Kontrollerar originalet…';
+      try{
+        scope();await confirmActive(g);scope();
+        const source=await profileSource(g);scope();
+        if(!source){host.textContent='Inga äldre original finns på den här enheten.';return}
+        require(source.receipt?.owner===owner&&source.receipt.state==='verified'&&
+          source.receipt.digest===source.digest,'profile-review-receipt');
+        await sameSource(source,g);scope();
+        const receipt=JSON.parse(localStorage.getItem(PROFILE_FENCE));
+        require(receipt?.owner===owner&&receipt.state==='verified'&&receipt.digest===source.digest,'profile-review-receipt');
+        const label=document.createElement('p');label.textContent='Endast granskning – detta är det bevarade originalet, inte dina nuvarande uppgifter.';
+        const pre=document.createElement('pre');
+        pre.style.cssText='max-height:22rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text';
+        pre.tabIndex=0;pre.setAttribute('aria-label','Äldre originaluppgifter');
+        pre.textContent=JSON.stringify(source.exported.raw,null,2);
+        scope();host.replaceChildren(label,pre);
+      }catch{
+        // A delayed response may not render into a different session.
+        try{scope();host.textContent='Originalet kunde inte verifieras. Inga uppgifter har ändrats. Försök igen.'}catch{}
+      }finally{
+        if(button.isConnected&&g===generation)button.disabled=false;
+      }
     }
     // Render raw user text only as textContent. A selection creates a durable
     // separate copy under the same verified owner and revision; no apply action.
@@ -1158,7 +1193,8 @@
         }else if(profile&&target.closest('[data-profile-finish-identity]')){
           if(busy)return;busy=true;const g=generation;
           try{await finishIdentity(g)}catch{invalidate();showGate();setStatus('Slutförandet kunde inte bekräftas. Försök logga in igen för att kontrollera status.')}finally{busy=false}
-        }else if(profile&&target.closest('[data-profile-conflicts]')){try{await showProfileArchives()}catch{profileStatus('Kopiorna kunde inte läsas. Försök igen.')}} 
+        }else if(profile&&target.closest('[data-profile-originals]')){await showProfileOriginal(target.closest('[data-profile-originals]'))}
+        else if(profile&&target.closest('[data-profile-conflicts]')){try{await showProfileArchives()}catch{profileStatus('Kopiorna kunde inte läsas. Försök igen.')}} 
         else if(profile&&target.closest('[data-profile-restore]')){try{await chooseProfileCopy(target.closest('[data-profile-restore]'))}catch{profileStatus('Kopian sparades inte. Läs in listan igen.')}} 
         else if(target.closest('[data-gate-signup],[data-gate-forgot]'))setStatus('Den funktionen är inte ansluten i testmiljön.')
         else if(target.closest('[data-cloud-pull],[data-cloud-push]')){try{await synchronize()}catch{if(profile)profileStatus('Synkningen är inte klar. Uppgifterna finns kvar lokalt.')}}
