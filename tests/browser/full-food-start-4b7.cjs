@@ -1287,6 +1287,61 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   pass('FINAL-4B-01 confirmed local identity deletion after interrupted data removal, failed old login and other account unchanged');
  }finally{documents.set('/index.html',target);await doomed.c.close()}
 
+ // RETIRE-4B-01: an already open legacy tab shares the migrating profile.
+ // Exercise only ordinary form, account panel and reload flows.
+ const retirementAccount=await newFixture('legacy-retirement-same-profile',source);
+ const retirement=await boot(false,true);
+ try{
+  const {p,c}=retirement;
+  await loginForm(p,retirementAccount);
+  await expect(p.locator('#malixAuthGate')).toBeHidden({timeout:30000});
+  await p.waitForFunction(()=>window.malixAccountDataReady?.(true));
+  const peer=await c.newPage();peer.setDefaultTimeout(12000);
+  await peer.goto(origin+'/index.html');
+  await expect(peer.locator('#malixAuthGate')).toBeHidden({timeout:30000});
+  await peer.waitForFunction(()=>window.malixAccountDataReady?.(true));
+  await go(peer,'freeShoppingList');
+  await peer.locator('#freeShoppingInput').fill('Äldre öppen fliks utkast');
+  const originalSource=await sourceMap(peer);
+  await p.goto('about:blank');
+  documents.set('/index.html',profileTarget);
+  await profileOpen(p);await loginForm(p,retirementAccount);await loaded(p);
+  assert.deepEqual(await sourceMap(p),originalSource);
+  // A normal new-authority write must not touch the retained legacy source.
+  await list(p,'Ny verifierad registrering');
+  const authority=(await durable(p)).raw;
+  const access=await login(retirementAccount.email);
+  await expect.poll(async()=> (await row('malix_4b5_state',retirementAccount.id,access)).state,{timeout:20000}).toEqual(authority);
+  const oldServer=await row('user_app_state',retirementAccount.id,access);
+  assert.deepEqual(await sourceMap(peer),originalSource);
+  // Already open legacy tab must visibly refuse a new save.
+  await peer.locator('#freeShoppingAdd').click();
+  await expect(peer.locator('#freeShoppingStatus')).not.toBeEmpty();
+  await expect(peer.locator('#freeShoppingStatus')).not.toContainText('Tillagt');
+  await expect(peer.locator('#freeShoppingItems')).not.toContainText('Äldre öppen fliks utkast');
+  assert.deepEqual(await sourceMap(peer),originalSource);
+  const oldPanel=await panel(peer);
+  await oldPanel.locator('[data-cloud-push]').click();
+  await expect(oldPanel.locator('[data-cloud-status]')).toContainText('Synkningen är stoppad.');
+  await expect(oldPanel.locator('[data-cloud-summary-status]')).toHaveText('Pausad');
+  assert.deepEqual(await row('user_app_state',retirementAccount.id,access),oldServer);
+  assert.deepEqual((await row('malix_4b5_state',retirementAccount.id,access)).state,authority);
+  assert.deepEqual((await durable(p)).raw,authority);
+  // Reload the old app document, keeping the browser's persisted source.
+  documents.set('/index.html',index);
+  await peer.reload();
+  await expect(peer.locator('#malixAuthGate')).toBeHidden({timeout:30000});
+  const reloadedPanel=await panel(peer);
+  await expect(reloadedPanel.locator('[data-cloud-summary-status]')).toHaveText('Pausad');
+  await reloadedPanel.locator('[data-cloud-push]').click();
+  await expect(reloadedPanel.locator('[data-cloud-status]')).toContainText('Synkningen är stoppad.');
+  assert.deepEqual(await sourceMap(peer),originalSource);
+  assert.deepEqual(await row('user_app_state',retirementAccount.id,access),oldServer);
+  assert.deepEqual((await row('malix_4b5_state',retirementAccount.id,access)).state,authority);
+  assert.deepEqual((await durable(p)).raw,authority);
+  pass('RETIRE-4B-01 already open legacy tab and legacy reload pause writes and sync, retained source and new authority unchanged');
+ }finally{documents.set('/index.html',target);await retirement.c.close()}
+
  // LEGACY-SLEEP-01: actual legacy form, no direct storage writes.
  // Report a product regression separately; keep the independent import fixture intact.
  const legacySleepAccount=await newFixture('legacy-sleep-regression',source);
