@@ -1459,6 +1459,22 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
    assert.deepEqual(await row('malix_4b5_state',originalDeleteAccount.id,access),authoritativeCloud);
   };
   let ui=await getControls();
+  // The actual IDB writer marks this account dirty even when two opposite
+  // operations restore the exact original bytes. Click before automatic sync
+  // can settle the revision, so no other preflight condition masks dirty.
+  const dirtyState=await p.evaluate(async date=>{
+   await malixActiveStorage.adjustWater(date,200);
+   await malixActiveStorage.adjustWater(date,-200);
+   const v=await malixActiveStorage.syncView();
+   document.querySelector('[data-profile-delete-original]').click();
+   return v;
+  },today);
+  assert.equal(dirtyState.dirty,true);assert.deepEqual(dirtyState.raw,authority);
+  await expect(ui.status).toContainText('Raderingen kunde inte bekräftas');
+  await unchanged();
+  await expect.poll(async()=> (await durable(p)).dirty,{timeout:20000}).toBe(false);
+  await unchanged();
+  pass('ORIGINAL-4B-05a dirty IDB revision with exact original and cloud data refuses original retirement before confirmation');
   // Invalid receipt and unrelated old backup refuse even before confirmation.
   await p.evaluate(k=>localStorage[k]=JSON.stringify({...JSON.parse(localStorage[k]),digest:'invalid-test'}),receiptKey);
   await ui.button.click();await expect(ui.status).toContainText('Raderingen kunde inte bekräftas');
@@ -1508,6 +1524,19 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   assert.equal(await p.evaluate(k=>localStorage[k],journalKey),journal);
   assert.deepEqual((await durable(p)).raw,authority);
   ui=await getControls();
+  // A new page must not report deletion complete while a full original
+  // remains in the journal. Both broader deletion paths must still refuse.
+  await expect(ui.status).not.toContainText('Äldre original på den här enheten är raderade.');
+  await ui.account.locator('summary').filter({hasText:'Hantera appuppgifter'}).click();
+  for(const selector of ['[data-cloud-delete]','[data-profile-delete-identity]']){
+   p.once('dialog',d=>d.accept());await ui.account.locator(selector).click();
+   await expect(ui.account.locator('[data-cloud-status]')).toContainText('Radering stoppad');
+   await expect(p.locator('[data-profile-finish-identity]')).toHaveCount(0);
+   assert.equal(await p.evaluate(k=>localStorage[k],journalKey),journal);
+   assert.deepEqual((await durable(p)).raw,authority);
+   assert.deepEqual(await row('malix_4b5_state',originalDeleteAccount.id,access),authoritativeCloud);
+  }
+  pass('ORIGINAL-4B-05d interrupted retirement after reload never reports complete and blocks both broader erasure choices with journal intact');
   await ui.account.locator('[data-cloud-logout]').click();
   await expect(p.locator('#malixAuthGate')).toBeVisible({timeout:20000});
   await loginForm(p,f);await expect(p.locator('[data-gate-status]')).toContainText('Övergången är inte klar.');
@@ -1538,7 +1567,122 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   assert.equal(JSON.parse(await legacy.evaluate(k=>localStorage[k],receiptKey)).state,'retired');
   await legacy.close();
   pass('ORIGINAL-4B-04b interrupted removal preserves complete journal, foreign account refused, explicit retry retires only original, reload does not import it');
+  // Only after separately retiring the original may the existing app-data
+  // deletion operate. Cancel first, then confirm; login identity must remain.
+  ui=await getControls();
+  const management=ui.account.locator('details:has(> [data-cloud-delete])');
+  if(!await management.evaluate(x=>x.open))await management.locator(':scope > summary').click();
+  p.once('dialog',d=>d.dismiss());await ui.account.locator('[data-cloud-delete]').click();
+  assert.deepEqual(await row('malix_4b5_state',originalDeleteAccount.id,access),authoritativeCloud);
+  assert.deepEqual((await durable(p)).raw,authority);
+  p.once('dialog',d=>d.accept());await ui.account.locator('[data-cloud-delete]').click();
+  await expect(p.locator('#malixAuthGate')).toBeVisible({timeout:20000});
+  await expect.poll(async()=> (await durable(p)).mode,{timeout:20000}).toBe('empty');
+  const remainingLogin=await login(originalDeleteAccount.email);
+  assert.equal(await row('malix_4b5_state',originalDeleteAccount.id,remainingLogin),null);
+  assert.equal(await row('user_app_state',originalDeleteAccount.id,remainingLogin),null);
+  assert.deepEqual(await sourceMap(p),{});
+  assert.equal(JSON.parse(await p.evaluate(k=>localStorage[k],receiptKey)).state,'retired');
+  assert.equal(await p.evaluate(k=>localStorage[k]??null,journalKey),null);
+  assert.deepEqual(await row('malix_4b5_state',f.id,await login(f.email)),other);
+  await loginForm(p,originalDeleteAccount);await expect(p.locator('[data-gate-status]')).toContainText('Övergången är inte klar.');
+  pass('ORIGINAL-4B-05e separately confirmed app-data deletion after original retirement preserves login identity, other owner and retirement fence');
  }finally{documents.set('/index.html',target);await originalDelete.c.close()}
+
+ // ORIGINAL-4B-05: independent synthetic migrated accounts. Create a
+ // durable local conflict without changing matching current data, and verify
+ // the separate permanent-identity path after a fresh original retirement.
+ for(const purpose of ['dirty','local-conflict','identity']){
+  const fixture=await newFixture('profile-original-05-'+purpose,source);
+  const entry=await boot(false,true);
+  try{
+   const {p}=entry,receiptKey='malixProfileMigrationV1',journalKey='malixOriginalRetirementV1';
+   await loginForm(p,fixture);await expect(p.locator('#malixAuthGate')).toBeHidden({timeout:30000});
+   await p.waitForFunction(()=>window.malixAccountDataReady?.(true));
+   const original=await sourceMap(p),token=await login(fixture.email);
+   await p.goto('about:blank');documents.set('/index.html',profileTarget);
+   await profileOpen(p);await loginForm(p,fixture);await loaded(p);
+   const before=await row('malix_4b5_state',fixture.id,token),oldServer=await row('user_app_state',fixture.id,token);
+   const otherBefore=await row('malix_4b5_state',f.id,await login(f.email));
+   let account=await panel(p);
+   const details=account.locator('details:has(> [data-profile-originals])');
+   if(!await details.evaluate(x=>x.open))await details.locator(':scope > summary').click();
+   const button=account.locator('[data-profile-delete-original]'),status=account.locator('[data-profile-retirement-status]');
+   assert.deepEqual((await durable(p)).raw,original);
+   assert.deepEqual(before.state,original);
+   if(purpose==='dirty'){
+    // A real user entry made offline remains unsynced after reconnect:
+    // block only outbound sync saves, not the read-only deletion preflight.
+    let refusedSaves=0,preflights=0;
+    await entry.c.route('**/bridge',async route=>{
+     if(route.request().postDataJSON()?.action==='save'){refusedSaves++;return route.abort('failed')}
+     if(route.request().postDataJSON()?.action==='import-conflicts')preflights++;
+     return route.fallback();
+    });
+    await entry.c.setOffline(true);
+    await list(p,'Osynkad uppgift före originalradering');
+    const pending=await durable(p);assert.equal(pending.dirty,true);
+    assert.ok(pending.raw[sk].includes('Osynkad uppgift före originalradering'));
+    account=await panel(p);
+    if(!await details.evaluate(x=>x.open))await details.locator(':scope > summary').click();
+    await button.click();await expect(status).toContainText('Raderingen kunde inte bekräftas');
+    await entry.c.setOffline(false);
+    await expect.poll(()=>refusedSaves,{timeout:20000}).toBeGreaterThan(0);
+    await expect(account.locator('[data-cloud-status]')).toContainText('Synkningen är inte klar');
+    await button.click();await expect.poll(()=>preflights,{timeout:10000}).toBeGreaterThan(0);
+    await expect(button).toBeEnabled();await expect(status).toContainText('Raderingen kunde inte bekräftas');
+    assert.deepEqual((await durable(p)).raw,pending.raw);assert.equal((await durable(p)).dirty,true);
+    assert.deepEqual(await sourceMap(p),original);
+    assert.equal(await p.evaluate(k=>localStorage[k]??null,journalKey),null);
+    assert.deepEqual(await row('malix_4b5_state',fixture.id,token),before);
+    assert.deepEqual(await row('user_app_state',fixture.id,token),oldServer);
+    pass('ORIGINAL-4B-05a2 actual unsynced user entry blocks original retirement offline and online after failed sync, all stores preserved');
+   }else if(purpose==='local-conflict'){
+    // Create a real durable archive through the existing IDB conflict API,
+    // with an independent synthetic candidate; no fake app/server response.
+    const archive=await p.evaluate(async({version,key})=>{
+     const start=await malixActiveStorage.syncView();
+     await malixActiveStorage.recordConflict(start,{version,raw:{...start.raw,[key]:'{"synthetic":"conflicting candidate"}'}});
+     return {start:await malixActiveStorage.syncView(),conflicts:await malixActiveStorage.listConflicts()};
+    },{version:before.updated_at,key:'malix-future-test'});
+    assert.equal(archive.start.dirty,false);
+    assert.deepEqual(archive.start.raw,original);assert.equal(archive.conflicts.length,1);
+    await button.click();await expect(status).toContainText('Raderingen kunde inte bekräftas');
+    assert.deepEqual(await sourceMap(p),original);
+    assert.deepEqual((await durable(p)).conflicts,archive.conflicts);
+    assert.deepEqual((await durable(p)).raw,original);
+    assert.equal(await p.evaluate(k=>localStorage[k]??null,journalKey),null);
+    assert.deepEqual(await row('malix_4b5_state',fixture.id,token),before);
+    assert.deepEqual(await row('user_app_state',fixture.id,token),oldServer);
+    pass('ORIGINAL-4B-05b clean matching authority with a durable unresolved local conflict refuses original retirement and preserves archive');
+   }else{
+    p.once('dialog',d=>d.accept());await button.click();
+    await expect(status).toContainText('Äldre original på den här enheten är raderade.');
+    assert.deepEqual(await sourceMap(p),{});assert.deepEqual((await durable(p)).raw,original);
+    assert.deepEqual(await row('malix_4b5_state',fixture.id,token),before);
+    const identity=await call(p,'identity'),management=account.locator('details:has(> [data-cloud-delete])');
+    if(!await management.evaluate(x=>x.open))await management.locator(':scope > summary').click();
+    p.once('dialog',d=>d.dismiss());await account.locator('[data-profile-delete-identity]').click();
+    assert.deepEqual(await row('malix_4b5_state',fixture.id,token),before);
+    p.once('dialog',d=>d.accept());await account.locator('[data-profile-delete-identity]').click();
+    await expect(p.locator('[data-profile-finish-identity]')).toBeVisible({timeout:20000});
+    assert.equal((await durable(p)).mode,'empty');
+    // First confirmation did not remove the identity; re-login is still possible.
+    const pendingToken=await login(fixture.email);
+    assert.equal(await row('malix_4b5_state',fixture.id,pendingToken),null);
+    assert.equal(await row('user_app_state',fixture.id,pendingToken),null);
+    await p.reload();await expect(p.locator('[data-profile-finish-identity]')).toBeVisible({timeout:20000});
+    await p.locator('[data-profile-finish-identity]').click();
+    await expect(p.locator('[data-gate-status]')).toContainText('Inloggningskontot och verifierade appuppgifter är raderade.',{timeout:20000});
+    await assert.rejects(()=>login(fixture.email));assert.equal(sessionExists(identity),false);
+    assert.deepEqual((await durable(p)).raw,{});assert.deepEqual(await sourceMap(p),{});
+    assert.equal(JSON.parse(await p.evaluate(k=>localStorage[k],receiptKey)).state,'retired');
+    assert.equal(await p.evaluate(k=>localStorage[k]??null,journalKey),null);
+    assert.deepEqual(await row('malix_4b5_state',f.id,await login(f.email)),otherBefore);
+    pass('ORIGINAL-4B-05f separately confirmed permanent identity deletion after original retirement, no resurrection or other-owner change');
+   }
+  }finally{documents.set('/index.html',target);await entry.c.close()}
+ }
 
  // LEGACY-SLEEP-01: actual legacy form, no direct storage writes.
  // Report a product regression separately; keep the independent import fixture intact.
@@ -1620,6 +1764,25 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   await olderB.p.reload();await expect(host).toContainText('Övergången är pausad',{timeout:20000});
   assert.deepEqual(await sourceMap(olderB.p),origB);await expect(olderB.p.locator('main')).toBeHidden();
   pass('FINAL-4B-02 older-client import conflict shows alternatives and saves separate verified copy, source and cloud remain unchanged after reload');
+  // The paused source has no destructive UI. The already migrated sibling
+  // has an exact verified source matching authority, but the live account
+  // import conflict must also block its attempt.
+  await expect(olderB.p.locator('[data-profile-delete-original]')).toHaveCount(0);
+  const importDeleteControls=async()=>{
+   const account=await panel(olderA.p),details=account.locator('details:has(> [data-profile-originals])');
+   if(!await details.evaluate(x=>x.open))await details.locator(':scope > summary').click();
+   return {button:account.locator('[data-profile-delete-original]'),status:account.locator('[data-profile-retirement-status]')};
+  };
+  const importDelete=await importDeleteControls(),importProof=await login(conflictAccount.email);
+  const originalAuthority=await row('malix_4b5_state',conflictAccount.id,importProof);
+  assert.deepEqual((await durable(olderA.p)).raw,origA);
+  assert.equal((await durable(olderA.p)).dirty,false);
+  assert.deepEqual(originalAuthority.state,origA);
+  await importDelete.button.click();await expect(importDelete.status).toContainText('Raderingen kunde inte bekräftas');
+  assert.deepEqual(await sourceMap(olderA.p),origA);assert.deepEqual(await sourceMap(olderB.p),origB);
+  assert.equal(await olderA.p.evaluate(()=>localStorage['malixOriginalRetirementV1']??null),null);
+  assert.deepEqual(await row('malix_4b5_state',conflictAccount.id,importProof),originalAuthority);
+  pass('ORIGINAL-4B-05c1 unresolved real server import conflict blocks original retirement in matching active profile and paused sibling');
   const savedImports=host.locator('[data-saved-recovery-copies]');
   await expect(savedImports.locator('[data-recovery-select]')).toHaveCount(1);
   const ownerToken=await login(conflictAccount.email);
@@ -1709,6 +1872,19 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   assert.equal(receiptA.receipt.user_id,conflictAccount.id);assert.equal(receiptA.receipt.attempt,attempt);assert.equal(receiptA.receipt.digest,digest);assert.equal(receiptA.receipt.choice,choice);
   assert.equal(receiptA.receipt.copy_hash,selection.copyHash);assert.equal(Date.parse(receiptA.receipt.server_version),Date.parse(selection.expected));assert.deepEqual(receiptA.receipt.raw,origB);
   pass('RECOVERY-PREP-01 lost response after commit, repeat returns same durable exact receipt');
+  // The server preparation is genuinely current and the preflight must
+  // remain blocked; recovery necessarily retains its originating conflict.
+  assert.equal(receiptA.current,true);
+  assert.equal((await durable(olderA.p)).dirty,false);
+  const currentRecoveryDelete=await importDeleteControls();
+  await currentRecoveryDelete.button.click();await expect(currentRecoveryDelete.status).toContainText('Raderingen kunde inte bekräftas');
+  const stillPrepared=await preparedRequest(prepToken,'latest-recovery-preparation');
+  assert.equal(stillPrepared.current,true);assert.deepEqual(stillPrepared.receipt,receiptA.receipt);
+  assert.equal(Date.parse(stillPrepared.version),Date.parse(serverBefore.updated_at));
+  assert.deepEqual(await sourceMap(olderA.p),origA);assert.deepEqual(await sourceMap(olderB.p),origB);
+  assert.equal(await olderA.p.evaluate(()=>localStorage['malixOriginalRetirementV1']??null),null);
+  assert.deepEqual(await row('malix_4b5_state',conflictAccount.id,prepToken),serverBefore);
+  pass('ORIGINAL-4B-05c2 live verified server recovery preparation plus unresolved import conflict blocks original retirement');
   const remoteChoice=copiesBefore.find(x=>x.choice==='remote');assert.ok(remoteChoice);
   await refusedPreparation(prepToken,'prepare-recovery',{selection:{...selection,choice:'remote',copyHash:hash(remoteChoice.raw)}},'preparation-conflict');
   await refusedPreparation(otherToken,'read-recovery-preparation',{id:receiptA.receipt.id},'preparation-not-found');
