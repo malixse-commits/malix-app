@@ -1072,6 +1072,51 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   assert.deepEqual((await row('malix_4b5_state',f.id,await login(f.email))).state,merged);
   pass('ACCOUNT-4B-01 verified retained original blocks erasure; neither active nor legacy data changed');
 
+  // ORIGINAL-4B-01: an owner with a successfully imported, retained source.
+  // Both destructive account choices must leave the source and authority intact.
+  const originalBefore=await durable(late.p),originalCloud=await row('malix_4b5_state',f.id,await login(f.email));
+  late.p.once('dialog',d=>d.accept());await lp.locator('[data-profile-delete-identity]').click();
+  await expect(lp.locator('[data-cloud-status]')).toContainText('Radering stoppad');
+  assert.equal(await late.p.locator('[data-profile-finish-identity]').count(),0);
+  assert.deepEqual(await sourceMap(late.p),oldB);
+  assert.deepEqual(await durable(late.p),originalBefore);
+  assert.deepEqual(await row('malix_4b5_state',f.id,await login(f.email)),originalCloud);
+  pass('ORIGINAL-4B-01 permanent account deletion refuses retained original, account and both stores preserved');
+
+  // ORIGINAL-4B-02: ordinary user read-only review of the verified original,
+  // not its merged replacement or an unrelated conflict copy.
+  const originalReview=async page=>{
+   const account=await panel(page);
+   const button=account.locator('[data-profile-originals]');
+   await expect(button,'retained verified original needs its own review control').toHaveCount(1);
+   const details=account.locator('details:has(> [data-profile-originals])');
+   if(!await details.evaluate(x=>x.open))await details.locator(':scope > summary').click();
+   await button.click();
+   const preview=account.locator('[data-profile-original-preview]');
+   await expect(preview.locator('pre')).toBeVisible();
+   assert.deepEqual(JSON.parse(await preview.locator('pre').textContent()),oldB);
+   await expect(preview).toContainText('Endast granskning');
+   await expect(preview.locator('button')).toHaveCount(0);
+  };
+  await originalReview(late.p);
+  assert.deepEqual(await durable(late.p),originalBefore);
+  assert.deepEqual(await sourceMap(late.p),oldB);
+  assert.deepEqual(await row('malix_4b5_state',f.id,await login(f.email)),originalCloud);
+  await late.p.reload();await loaded(late.p);await originalReview(late.p);
+  assert.deepEqual((await durable(late.p)).raw,merged);
+  const previewPanel=await panel(late.p);await previewPanel.locator('[data-cloud-logout]').click();
+  await expect(late.p.locator('#malixAuthGate')).toBeVisible({timeout:20000});
+  await expect(late.p.locator('[data-profile-original-preview]')).toHaveCount(0);
+  await loginForm(late.p,b);await expect(late.p.locator('[data-gate-status]')).toContainText('Övergången är inte klar.');
+  await expect(late.p.locator('[data-profile-original-preview]')).toHaveCount(0);
+  assert.deepEqual(await sourceMap(late.p),oldB);
+  await loginForm(late.p,f);await loaded(late.p);await originalReview(late.p);
+  assert.deepEqual((await durable(late.p)).raw,merged);
+  assert.deepEqual(await sourceMap(late.p),oldB);
+  assert.deepEqual(await row('malix_4b5_state',f.id,await login(f.email)),originalCloud);
+  pass('ORIGINAL-4B-02 exact retained original accessible only in verified owner review, read-only after reload and account switch');
+
+
   // Two real profile contexts create a conflicting daily sleep record.
   // Recovery UI must copy the selected version without replacing active data.
   await expect.poll(async()=> (await durable(one.p)).raw,{timeout:20000}).toEqual(merged);
