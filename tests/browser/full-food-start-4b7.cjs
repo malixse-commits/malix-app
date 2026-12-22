@@ -1138,6 +1138,15 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   assert.deepEqual(await sourceMap(late.p),oldB);
   assert.deepEqual(await row('malix_4b5_state',f.id,await login(f.email)),originalCloud);
   pass('ORIGINAL-4B-02 exact retained original accessible only in verified owner review, read-only after reload and account switch');
+  // The merged authority has additional records not present in this older
+  // source. This narrower deletion path must not infer that it is safe.
+  const deleteFromMerged=await panel(late.p);
+  await deleteFromMerged.locator('[data-profile-delete-original]').click();
+  await expect(deleteFromMerged.locator('[data-profile-retirement-status]')).toContainText('Raderingen kunde inte bekräftas');
+  assert.deepEqual(await sourceMap(late.p),oldB);
+  assert.deepEqual((await durable(late.p)).raw,merged);
+  assert.deepEqual(await row('malix_4b5_state',f.id,await login(f.email)),originalCloud);
+  pass('ORIGINAL-4B-04c nonidentical merged authority keeps original deletion blocked');
 
 
   // Two real profile contexts create a conflicting daily sleep record.
@@ -1409,6 +1418,127 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   assert.deepEqual((await durable(p)).raw,authority);
   pass('RETIRE-4B-01 already open legacy tab and legacy reload pause writes and sync, retained source and new authority unchanged');
  }finally{documents.set('/index.html',target);await retirement.c.close()}
+
+ // ORIGINAL-4B-04: isolated, independent account with a fully synchronized
+ // retained original. Inject only synthetic transport/storage failures.
+ const originalDeleteAccount=await newFixture('profile-original-retirement',source);
+ const originalDelete=await boot(false,true);
+ try{
+  const {p,c}=originalDelete,receiptKey='malixProfileMigrationV1',journalKey='malixOriginalRetirementV1';
+  await loginForm(p,originalDeleteAccount);
+  await expect(p.locator('#malixAuthGate')).toBeHidden({timeout:30000});
+  await p.waitForFunction(()=>window.malixAccountDataReady?.(true));
+  const old=await sourceMap(p),meta=await p.evaluate(()=>localStorage['malix-cloud-meta-v2']);
+  const access=await login(originalDeleteAccount.email);
+  const oldServer=await row('user_app_state',originalDeleteAccount.id,access);
+  const other=await row('malix_4b5_state',f.id,await login(f.email));
+  await c.addInitScript(()=>{
+   const remove=Storage.prototype.removeItem;let count=0;
+   Storage.prototype.removeItem=function(key){
+    if(this===localStorage&&window.originalRetirementTestFault&&String(key).startsWith('malix-')&&++count===2)throw Error('synthetic interrupted removal');
+    return remove.call(this,key);
+   };
+  });
+  await p.goto('about:blank');documents.set('/index.html',profileTarget);
+  await profileOpen(p);await loginForm(p,originalDeleteAccount);await loaded(p);
+  const authority=(await durable(p)).raw;
+  assert.deepEqual(authority,old);
+  await expect.poll(async()=> (await row('malix_4b5_state',originalDeleteAccount.id,access)).state).toEqual(authority);
+  const authoritativeCloud=await row('malix_4b5_state',originalDeleteAccount.id,access);
+  const originalReceipt=await p.evaluate(k=>localStorage[k],receiptKey);
+  const getControls=async()=>{
+   const account=await panel(p);
+   const details=account.locator('details:has(> [data-profile-originals])');
+   if(!await details.evaluate(x=>x.open))await details.locator(':scope > summary').click();
+   return {button:account.locator('[data-profile-delete-original]'),status:account.locator('[data-profile-retirement-status]'),account};
+  };
+  const unchanged=async()=>{
+   assert.deepEqual(await sourceMap(p),old);
+   assert.equal(await p.evaluate(k=>localStorage[k]??null,journalKey),null);
+   assert.deepEqual((await durable(p)).raw,authority);
+   assert.deepEqual(await row('malix_4b5_state',originalDeleteAccount.id,access),authoritativeCloud);
+  };
+  let ui=await getControls();
+  // Invalid receipt and unrelated old backup refuse even before confirmation.
+  await p.evaluate(k=>localStorage[k]=JSON.stringify({...JSON.parse(localStorage[k]),digest:'invalid-test'}),receiptKey);
+  await ui.button.click();await expect(ui.status).toContainText('Raderingen kunde inte bekräftas');
+  await unchanged();
+  await p.evaluate(({k,v})=>localStorage[k]=v,{k:receiptKey,v:originalReceipt});
+  await p.evaluate(()=>localStorage['malixRecoveryBackupV1']='syntetisk separat kopia');
+  await ui.button.click();await expect(ui.status).toContainText('Raderingen kunde inte bekräftas');
+  assert.equal(await p.evaluate(()=>localStorage['malixRecoveryBackupV1']),'syntetisk separat kopia');
+  await p.evaluate(()=>delete localStorage['malixRecoveryBackupV1']);await unchanged();
+  // A lost preflight response has no destructive side effects.
+  let lost=false;
+  await c.route('**/bridge',async route=>{
+   if(!lost&&route.request().postDataJSON()?.action==='import-conflicts'){lost=true;return route.abort('failed')}
+   return route.fallback();
+  });
+  await ui.button.click();await expect(ui.status).toContainText('Raderingen kunde inte bekräftas');
+  assert.equal(lost,true);await unchanged();
+  await c.unroute('**/bridge');
+  let dialogText='';
+  p.once('dialog',async dialog=>{dialogText=dialog.message();await dialog.dismiss()});
+  await ui.button.click();await expect(ui.status).toContainText('Raderingen avbröts');
+  assert.ok(dialogText.includes('inte att återställa från den här enheten'));
+  assert.ok(dialogText.includes(sk));await unchanged();
+  // A receipt changes while the second, post-confirmation authority read
+  // is outstanding. The earlier confirmation cannot authorize that change.
+  p.once('dialog',async dialog=>{holdProfileResponse('read');await dialog.accept()});
+  await ui.button.click();await waitHeld();
+  try{
+   await p.evaluate(k=>localStorage[k]=JSON.stringify({...JSON.parse(localStorage[k]),digest:'changed-after-confirmation'}),receiptKey);
+  }finally{release()}
+  await expect(ui.status).toContainText('Raderingen kunde inte bekräftas');
+  await p.evaluate(({k,v})=>localStorage[k]=v,{k:receiptKey,v:originalReceipt});await unchanged();
+  pass('ORIGINAL-4B-04a damaged or changed receipt, unrelated backup, lost response and cancelled confirmation preserve original and authority');
+  // Interrupt after a real first removal: the verified complete copy must
+  // survive and neither normal reload nor another account may consume it.
+  await p.evaluate(()=>window.originalRetirementTestFault=true);
+  p.once('dialog',d=>d.accept());await ui.button.click();
+  await expect(ui.status).toContainText('Raderingen kunde inte slutföras');
+  const journal=await p.evaluate(k=>localStorage[k],journalKey),saved=JSON.parse(journal);
+  assert.equal(saved.owner,originalDeleteAccount.id);
+  assert.equal(saved.entries['malix-cloud-meta-v2'],meta);
+  assert.deepEqual(Object.fromEntries(Object.entries(saved.entries).filter(([k])=>k in old)),old);
+  assert.ok(Object.keys(await sourceMap(p)).length<Object.keys(old).length);
+  assert.equal(JSON.parse(await p.evaluate(k=>localStorage[k],receiptKey)).state,'retiring');
+  assert.deepEqual((await durable(p)).raw,authority);
+  await p.reload();await loaded(p);
+  assert.equal(await p.evaluate(k=>localStorage[k],journalKey),journal);
+  assert.deepEqual((await durable(p)).raw,authority);
+  ui=await getControls();
+  await ui.account.locator('[data-cloud-logout]').click();
+  await expect(p.locator('#malixAuthGate')).toBeVisible({timeout:20000});
+  await loginForm(p,f);await expect(p.locator('[data-gate-status]')).toContainText('Övergången är inte klar.');
+  assert.equal(await p.evaluate(k=>localStorage[k],journalKey),journal);
+  await loginForm(p,originalDeleteAccount);await loaded(p);
+  ui=await getControls();
+  p.once('dialog',d=>d.accept());await ui.button.click();
+  await expect(ui.status).toContainText('Äldre original på den här enheten är raderade.');
+  assert.deepEqual(await sourceMap(p),{});
+  assert.equal(await p.evaluate(k=>localStorage[k]??null,journalKey),null);
+  assert.equal(await p.evaluate(()=>localStorage['malix-cloud-meta-v2']??null),null);
+  assert.equal(await p.evaluate(()=>localStorage['malixLocalOwnerV1']??null),null);
+  assert.equal(JSON.parse(await p.evaluate(k=>localStorage[k],receiptKey)).state,'retired');
+  assert.deepEqual((await durable(p)).raw,authority);
+  assert.deepEqual(await row('malix_4b5_state',originalDeleteAccount.id,access),authoritativeCloud);
+  assert.deepEqual(await row('user_app_state',originalDeleteAccount.id,access),oldServer);
+  assert.deepEqual(await row('malix_4b5_state',f.id,await login(f.email)),other);
+  await p.reload();await loaded(p);ui=await getControls();
+  await ui.button.click();await expect(ui.status).toContainText('Inga äldre original finns');
+  assert.deepEqual(await sourceMap(p),{});
+  assert.deepEqual((await durable(p)).raw,authority);
+  // A retired profile is not a new local legacy owner, nor a new import.
+  const legacy=await c.newPage();legacy.setDefaultTimeout(12000);
+  documents.set('/index.html',index);await legacy.goto(origin+'/index.html');
+  await expect(legacy.locator('#malixAuthGate')).toBeVisible();
+  assert.deepEqual(await sourceMap(legacy),{});
+  assert.equal(await legacy.evaluate(()=>localStorage['malixLocalOwnerV1']??null),null);
+  assert.equal(JSON.parse(await legacy.evaluate(k=>localStorage[k],receiptKey)).state,'retired');
+  await legacy.close();
+  pass('ORIGINAL-4B-04b interrupted removal preserves complete journal, foreign account refused, explicit retry retires only original, reload does not import it');
+ }finally{documents.set('/index.html',target);await originalDelete.c.close()}
 
  // LEGACY-SLEEP-01: actual legacy form, no direct storage writes.
  // Report a product regression separately; keep the independent import fixture intact.

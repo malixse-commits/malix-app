@@ -37,6 +37,10 @@
   }
   function claimAccount(id){
     if(typeof id!=='string'||!id)throw new Error(ownershipMessage);
+    if(profileLegacyBlocked()){
+      let receipt;try{receipt=JSON.parse(localStorage.getItem(PROFILE_FENCE))}catch{}
+      if(['retiring','retired'].includes(receipt?.state)||localStorage.getItem('malixOriginalRetirementV1')!==null)throw new Error(profileBlockedMessage);
+    }
     const known=ownerInfo();
     if(known&&known!==id||!known&&(!snapshotEmpty(snapshot())||localStorage.getItem(JOURNAL)!==null))throw new Error(ownershipMessage);
     if(localStorage.getItem(OWNER)!==id){localStorage.setItem(OWNER,id);if(localStorage.getItem(OWNER)!==id)throw new Error(ownershipMessage)}
@@ -391,10 +395,12 @@
     let profileSync='Kontot verifieras.',challenge=null,archiveView=null,importPause=null,recoveryPanelRefresh=null,logoutFinishing=false;
     const deleteMarker='malix-isolated-identity-removal';
     const pendingIdentity=()=>profile&&proof&&sessionStorage.getItem(deleteMarker)===proof.owner;
-    const sourceGet=Storage.prototype.getItem;
+    const sourceGet=Storage.prototype.getItem,sourceSet=Storage.prototype.setItem,sourceRemove=Storage.prototype.removeItem;
+    const retirementKey='malixOriginalRetirementV1';
     const sourceRead=k=>sourceGet.call(localStorage,k);
+    const profileLoginFailure=()=>sourceRead(retirementKey)!==null?'Övergången är inte klar. En tidigare originalradering kunde inte verifieras. Logga in med samma konto och försök igen.':'Övergången är inte klar. Inga äldre uppgifter raderades. Logga in med samma konto och försök igen.';
     if(profile){
-      const privateKey=k=>isAppKey(k)||[META,OWNER,JOURNAL,OLDREF,LOGOUT_FLAG,RECOVERY_BACKUP].includes(String(k));
+      const privateKey=k=>isAppKey(k)||[META,OWNER,JOURNAL,OLDREF,LOGOUT_FLAG,RECOVERY_BACKUP,retirementKey].includes(String(k));
       Storage.prototype.getItem=function(k){if(this===localStorage&&privateKey(k))return null;return sourceGet.call(this,k)};
       for(const action of ['setItem','removeItem']){
         const original=Storage.prototype[action];
@@ -482,21 +488,24 @@
       return {...proof};
     }
     // Read the original browser profile only after server-verified identity.
-    // Never delete its raw source, even if a receipt is lost or a newer
-    // version cannot be reconciled. The marker is not a session credential.
-    async function profileSource(g){
+    // Never delete its raw source during review or migration, even if a
+    // receipt is lost or a newer version cannot be reconciled. The marker is not a session credential.
+    async function profileSource(g,preserved=null){
       guard(g);
-      const keys=Object.keys(localStorage).filter(isAppKey);
-      let m;try{m=JSON.parse(sourceRead(META)||'{}')}catch{throw fail('profile-base')}
-      const marker=sourceRead(OWNER),journal=sourceRead(JOURNAL);
+      const read=preserved?k=>own(preserved,k)?preserved[k]:null:sourceRead;
+      const keys=Object.keys(preserved||localStorage).filter(isAppKey);
+      let m;try{m=JSON.parse(read(META)||'{}')}catch{throw fail('profile-base')}
+      const marker=read(OWNER),journal=read(JOURNAL);
       const existing=localStorage.getItem(PROFILE_FENCE);
       let receipt=null;
       if(existing!==null){try{receipt=JSON.parse(existing)}catch{throw fail('profile-marker')}}
+      if(!preserved&&receipt?.state==='retiring')throw fail('profile-retirement-pending');
+      if(!preserved&&receipt?.state==='retired'){require(retiredFence()&&!originalDataPresent()&&sourceRead(retirementKey)===null,'profile-retirement-pending');return null}
       if(!marker&&!m.userId&&!keys.length&&!journal&&!receipt)return null;
       require(marker===proof.owner&&m.userId===proof.owner&&journal===null&&
         (!receipt||receipt.owner===proof.owner)&&m.lastSyncedSnapshot&&
         typeof m.lastSeenRemoteAt==='string','profile-owner-or-journal');
-      const raw={};for(const k of keys)raw[k]=sourceRead(k);
+      const raw={};for(const k of keys)raw[k]=read(k);
       const base=appSnapshot(m.lastSyncedSnapshot);
       require(await fingerprint(base)===m.lastSyncedSnapshotHash,'profile-base');
       guard(g);
@@ -515,9 +524,16 @@
       require(fresh&&fresh.digest===x.digest&&stableJson(fresh.exported)===stableJson(x.exported),'profile-source-changed');
     }
     async function prepareProfile(status,g){
+      // A confirmed but interrupted local deletion must never be treated as
+      // an import. Its complete original remains in the retirement journal.
+      if(sourceRead(retirementKey)!==null){
+        await readRetirement(g);guard(g);require(status.phase==='active','profile-retirement-pending');
+        return rawRow(await bridge(access,'read'));
+      }
       const source=await profileSource(g);guard(g);
       if(!source){
         if(status.phase==='legacy'){
+          require(!retiredFence()||JSON.parse(sourceRead(PROFILE_FENCE)).owner!==proof.owner,'profile-retirement-pending');
           // Only a genuinely empty account may initialize. The trusted local
           // gateway refuses all existing legacy/transactional rows.
           await bridge(access,'initialize');guard(g);await confirmActive(g);
@@ -593,7 +609,7 @@
       const p=accountPanel();
       if(!active()||!profileVerified||!store.ready()){archiveView=null;p.replaceChildren();return}
       if(!p.querySelector('[data-cloud-logout]')){
-        p.innerHTML='<details><summary>Konto &amp; synkning</summary><p data-profile-plan></p><p data-cloud-status role="status"></p><button type="button" data-cloud-push>Synkronisera</button> <button type="button" data-cloud-logout>Logga ut</button><details><summary>Konflikter och återställningskopior</summary><p>Granska sparade kopior. Aktiva uppgifter ändras först efter en separat bekräftelse.</p><button type="button" data-profile-conflicts>Visa sparade kopior</button><div data-profile-archives></div></details><details><summary>Äldre sparade original</summary><p>Granska originalet från den äldre lagringen på den här enheten. Uppgifterna visas utan att ändras.</p><button type="button" data-profile-originals>Visa äldre original</button><div data-profile-original-preview aria-live="polite"></div></details><details><summary>Hantera appuppgifter</summary><p>Radering gäller synkade appuppgifter, inte själva inloggningskontot. Äldre original eller återställningsdata i enheten kräver separat beslut.</p><button type="button" data-cloud-delete>Radera mina appuppgifter</button><p>Permanent kontoradering tar även bort inloggningskontot. Kopior på andra enheter kan finnas kvar.</p><button type="button" data-profile-delete-identity>Radera hela kontot permanent</button></details></details>';
+        p.innerHTML='<details><summary>Konto &amp; synkning</summary><p data-profile-plan></p><p data-cloud-status role="status"></p><button type="button" data-cloud-push>Synkronisera</button> <button type="button" data-cloud-logout>Logga ut</button><details><summary>Konflikter och återställningskopior</summary><p>Granska sparade kopior. Aktiva uppgifter ändras först efter en separat bekräftelse.</p><button type="button" data-profile-conflicts>Visa sparade kopior</button><div data-profile-archives></div></details><details><summary>Äldre sparade original</summary><p>Granska originalet från den äldre lagringen på den här enheten. Uppgifterna visas utan att ändras.</p><button type="button" data-profile-originals>Visa äldre original</button><div data-profile-original-preview aria-live="polite"></div><p>Radering av äldre original gäller endast den här enheten. Nuvarande appuppgifter och andra återställningskopior omfattas inte.</p><button type="button" data-profile-delete-original>Kontrollera och radera äldre original</button><p data-profile-retirement-status role="status"></p></details><details><summary>Hantera appuppgifter</summary><p>Radering gäller synkade appuppgifter, inte själva inloggningskontot. Äldre original eller återställningsdata i enheten kräver separat beslut.</p><button type="button" data-cloud-delete>Radera mina appuppgifter</button><p>Permanent kontoradering tar även bort inloggningskontot. Kopior på andra enheter kan finnas kvar.</p><button type="button" data-profile-delete-identity>Radera hela kontot permanent</button></details></details>';
       }
       p.querySelector('[data-profile-plan]').textContent=proof.foodPlan==='plus'?'PLUS – verifierad behörighet':proof.foodPlan==='free'?'FREE – verifierad behörighet':'Behörighet kan inte verifieras';
       p.querySelector('[data-cloud-status]').textContent=profileSync;
@@ -632,6 +648,105 @@
       }finally{
         if(button.isConnected&&g===generation)button.disabled=false;
       }
+    }
+    // Retirement is deliberately narrower than migration. Uncertain sources,
+    // unrelated old archives and any not-yet-settled data remain protected.
+    function originalKeys(){return Object.keys(localStorage).filter(k=>isAppKey(k)||k===META||k===OWNER).sort()}
+    function originalExtras(){return [JOURNAL,OLDREF,RECOVERY_BACKUP].some(k=>sourceRead(k)!==null)||
+      Object.keys(localStorage).some(k=>k.startsWith('malix-cloud-meta')&&k!==META)}
+    function originalDataPresent(){return originalKeys().length>0||originalExtras()}
+    function retiredFence(){
+      try{const r=JSON.parse(sourceRead(PROFILE_FENCE));return r?.state==='retired'&&typeof r.owner==='string'&&!!r.owner&&/^[a-f0-9]{64}$/.test(r.digest)&&Object.keys(r).length===3}catch{return false}
+    }
+    function retirementRemaining(entries){
+      require(!originalExtras()&&originalKeys().every(k=>own(entries,k)&&sourceRead(k)===entries[k]),'profile-retirement-changed');
+    }
+    async function readRetirement(g){
+      guard(g);const value=sourceRead(retirementKey);
+      let j;try{j=JSON.parse(value)}catch{throw fail('profile-retirement-journal')}
+      require(j?.owner===proof.owner&&/^[a-f0-9]{64}$/.test(j.digest)&&isPlainObject(j.entries)&&
+        j.entries[OWNER]===proof.owner&&typeof j.entries[META]==='string'&&
+        Object.entries(j.entries).every(([k,v])=>(isAppKey(k)||k===META||k===OWNER)&&typeof v==='string'),'profile-retirement-journal');
+      const source=await profileSource(g,j.entries);guard(g);
+      require(source?.digest===j.digest&&source.receipt?.owner===j.owner&&source.receipt.digest===j.digest&&
+        ['verified','retiring','retired'].includes(source.receipt.state)&&sourceRead(retirementKey)===value,'profile-retirement-journal');
+      retirementRemaining(j.entries);return {value,j,source};
+    }
+    async function retirementCheck(g){
+      guard(g);require(profileVerified&&store.ready()&&navigator.onLine&&!originalExtras(),'profile-retirement-state');
+      const saved=sourceRead(retirementKey)!==null?await readRetirement(g):null;
+      const source=saved?saved.source:await profileSource(g);guard(g);
+      if(!source)return null;
+      require(saved||source.receipt?.state==='verified'&&source.receipt.owner===proof.owner&&source.receipt.digest===source.digest,'profile-retirement-receipt');
+      const entries=saved?saved.j.entries:Object.fromEntries(originalKeys().map(k=>[k,sourceRead(k)]));
+      require(entries[OWNER]===proof.owner&&typeof entries[META]==='string'&&
+        stableJson(Object.fromEntries(Object.entries(entries).filter(([k])=>isAppKey(k))))===stableJson(source.exported.raw),'profile-retirement-changed');
+      const checked=await profileSource(g,entries);guard(g);
+      require(checked.digest===source.digest,'profile-retirement-changed');
+      const start=await store.syncView();guard(g);
+      const conflicts=await store.listConflicts();guard(g);
+      const imports=await bridge(access,'import-conflicts');guard(g);
+      const recovery=await bridge(access,'latest-recovery-preparation');guard(g);
+      const response=await bridge(access,'read');guard(g);const remote=rawRow(response);
+      const status=await confirmActive(g);guard(g);
+      const last=await store.syncView();guard(g);
+      require(Array.isArray(conflicts)&&!conflicts.length&&Array.isArray(imports.entries)&&!imports.entries.length&&
+        recovery.receipt===null&&recovery.current===false&&recovery.version===remote.version&&
+        !response.recovery&&!status.recovery_result_id&&!start.dirty&&start.base.version===remote.version&&
+        status.new_version===remote.version&&stableJson(start)===stableJson(last)&&
+        stableJson(start.raw)===stableJson(remote.raw)&&stableJson(start.base.raw)===stableJson(remote.raw)&&
+        stableJson(source.exported.raw)===stableJson(remote.raw),'profile-retirement-unsettled');
+      const fence=sourceRead(PROFILE_FENCE);
+      require(fence!==null&&stableJson(JSON.parse(fence))===stableJson(source.receipt),'profile-retirement-changed');
+      retirementRemaining(entries);
+      if(!saved)require(originalKeys().length===Object.keys(entries).length&&sourceRead(retirementKey)===null,'profile-retirement-changed');
+      return {source,entries,saved,fence,remaining:originalKeys(),token:last.token};
+    }
+    async function deleteProfileOriginal(button){
+      if(!profile||!profileVerified||!active()||!store.ready()||busy||button.disabled)return;
+      const host=button.parentElement.querySelector('[data-profile-retirement-status]');
+      const g=generation,owner=proof.owner,session=proof.session;
+      const scope=()=>{guard(g);require(profileVerified&&store.ready()&&proof.owner===owner&&proof.session===session&&host?.isConnected,'profile-retirement-state')};
+      button.disabled=true;busy=true;host.textContent='Kontrollerar originalet och synkningen…';
+      try{
+        require(navigator.locks?.request,'profile-retirement-lock');
+        await navigator.locks.request('malix-original-retirement',{ifAvailable:true},async lock=>{
+          scope();require(lock,'profile-retirement-lock');
+          const before=await retirementCheck(g);scope();
+          if(!before){host.textContent='Inga äldre original finns på den här enheten.';return}
+          const keys=Object.keys(before.entries).filter(isAppKey).sort();
+          if(!window.confirm('Radera det verifierade äldre originalet på den här enheten?\n\nOmfattar '+keys.length+' äldre datagrupper samt deras äldre konto- och synkmetadata:\n'+keys.join('\n')+'\n\nEfter genomförd radering går originalet inte att återställa från den här enheten. Nuvarande appuppgifter, serveruppgifter och andra återställningskopior raderas inte.')){host.textContent='Raderingen avbröts. Inga ytterligare uppgifter raderades.';return}
+          const fresh=await retirementCheck(g);scope();
+          require(fresh&&fresh.fence===before.fence&&stableJson(fresh.entries)===stableJson(before.entries)&&
+            fresh.saved?.value===before.saved?.value&&stableJson(fresh.remaining)===stableJson(before.remaining)&&stableJson(fresh.token)===stableJson(before.token)&&
+            stableJson(store.version())===stableJson(fresh.token),'profile-retirement-changed');
+          // Durable exact before-image before the first removal. No old
+          // import path may consume a partial original; no automatic retry.
+          const journal=fresh.saved?.value||JSON.stringify({owner,digest:fresh.source.digest,entries:fresh.entries});
+          scope();retirementRemaining(fresh.entries);require(stableJson(originalKeys())===stableJson(fresh.remaining),'profile-retirement-changed');
+          require(sourceRead(PROFILE_FENCE)===fresh.fence&&sourceRead(retirementKey)===(fresh.saved?.value||null),'profile-retirement-changed');
+          if(!fresh.saved)sourceSet.call(localStorage,retirementKey,journal);
+          require(sourceRead(retirementKey)===journal,'profile-retirement-journal');
+          profileFence(fresh.source,'retiring');
+          const retiring=sourceRead(PROFILE_FENCE);
+          for(const [k,v] of Object.entries(fresh.entries)){
+            scope();require(sourceRead(retirementKey)===journal&&sourceRead(PROFILE_FENCE)===retiring,'profile-retirement-changed');
+            const current=sourceRead(k);require(current===null||current===v,'profile-retirement-changed');
+            if(current!==null)sourceRemove.call(localStorage,k);
+            require(sourceRead(k)===null,'profile-retirement-removal');
+          }
+          scope();require(!originalDataPresent()&&sourceRead(retirementKey)===journal&&sourceRead(PROFILE_FENCE)===retiring,'profile-retirement-changed');
+          // Keep the fence even when there is no original left. The journal
+          // is removed last, so a failed multi-key operation retains its copy.
+          profileFence(fresh.source,'retired');
+          require(retiredFence()&&!originalDataPresent()&&sourceRead(retirementKey)===journal,'profile-retirement-changed');
+          sourceRemove.call(localStorage,retirementKey);
+          require(sourceRead(retirementKey)===null&&retiredFence()&&!originalDataPresent(),'profile-retirement-removal');
+          button.parentElement.querySelector('[data-profile-original-preview]').replaceChildren();
+          host.textContent='Äldre original på den här enheten är raderade. Nuvarande appuppgifter har inte ändrats.';
+        });
+      }catch{try{scope();host.textContent=sourceRead(retirementKey)!==null?'Raderingen kunde inte slutföras. En skyddad originalkopia finns kvar. Bekräfta på nytt först när uppgifterna kan verifieras.':'Raderingen kunde inte bekräftas. Kontrollera synkning, konflikter och originalet innan du försöker igen.'}catch{}}
+      finally{busy=false;if(button.isConnected&&g===generation)button.disabled=false;scheduleSync()}
     }
     // Render raw user text only as textContent. A selection creates a durable
     // separate copy under the same verified owner and revision; no apply action.
@@ -900,7 +1015,7 @@
     function retainedProfileData(){
       // Retain original, journals, unowned reflections and old recovery
       // archives. No destructive operation is licensed by a migration marker.
-      return Object.keys(localStorage).some(isAppKey)||[META,OWNER,JOURNAL,OLDREF,RECOVERY_BACKUP,PROFILE_FENCE].some(k=>sourceRead(k)!==null)
+      return originalDataPresent()||sourceRead(retirementKey)!==null||(sourceRead(PROFILE_FENCE)!==null&&!retiredFence())
     }
     function showCodeChallenge(kind,email){
       challenge={kind,email};const g=gate();setGateOpen(true);
@@ -1142,7 +1257,7 @@
           notify()
         }else if(!proof){await openVerified(session,g)}
         scheduleSync()
-      }catch(e){if(g===generation&&profile&&!profileVerified){profileRetryBlocked=true;invalidate(e.code);setStatus('Övergången är inte klar. Inga äldre uppgifter raderades. Logga in med samma konto och försök igen.')}else if(g===generation&&['authentication','session','deleted','foreign-local-state'].includes(e.code))invalidate(e.code);else if(e.code==='offline-transport')traceAvailability('deferred','offline-transport')}
+      }catch(e){if(g===generation&&profile&&!profileVerified){profileRetryBlocked=true;invalidate(e.code);setStatus(profileLoginFailure())}else if(g===generation&&['authentication','session','deleted','foreign-local-state'].includes(e.code))invalidate(e.code);else if(e.code==='offline-transport')traceAvailability('deferred','offline-transport')}
       finally{refreshing=false}
     }
     async function wake(){
@@ -1166,7 +1281,7 @@
         if(target.closest('[data-gate-signin]')){
           const g=gate(),email=g.querySelector('[data-gate-email]')?.value.trim(),password=g.querySelector('[data-gate-password]')?.value||'';
           if(!email||!password){setStatus('Fyll i e-post och lösenord.');return}
-          try{setStatus('Loggar in…');await transactionSignIn(email,password)}catch{setStatus(profile?'Övergången är inte klar. Inga äldre uppgifter raderades. Logga in med samma konto och försök igen.':'Kontot kunde inte verifieras.')}
+          try{setStatus('Loggar in…');await transactionSignIn(email,password)}catch{setStatus(profile?profileLoginFailure():'Kontot kunde inte verifieras.')}
         }else if(profile&&target.closest('[data-gate-signup]')){
           const g=gate(),email=g.querySelector('[data-gate-email]')?.value.trim(),password=g.querySelector('[data-gate-password]')?.value||'';
           if(!email||password.length<8){setStatus('Fyll i e-post och minst åtta tecken i lösenordet.');return}
@@ -1193,7 +1308,8 @@
         }else if(profile&&target.closest('[data-profile-finish-identity]')){
           if(busy)return;busy=true;const g=generation;
           try{await finishIdentity(g)}catch{invalidate();showGate();setStatus('Slutförandet kunde inte bekräftas. Försök logga in igen för att kontrollera status.')}finally{busy=false}
-        }else if(profile&&target.closest('[data-profile-originals]')){await showProfileOriginal(target.closest('[data-profile-originals]'))}
+        }else if(profile&&target.closest('[data-profile-delete-original]')){await deleteProfileOriginal(target.closest('[data-profile-delete-original]'))}
+        else if(profile&&target.closest('[data-profile-originals]')){await showProfileOriginal(target.closest('[data-profile-originals]'))}
         else if(profile&&target.closest('[data-profile-conflicts]')){try{await showProfileArchives()}catch{profileStatus('Kopiorna kunde inte läsas. Försök igen.')}} 
         else if(profile&&target.closest('[data-profile-restore]')){try{await chooseProfileCopy(target.closest('[data-profile-restore]'))}catch{profileStatus('Kopian sparades inte. Läs in listan igen.')}} 
         else if(target.closest('[data-gate-signup],[data-gate-forgot]'))setStatus('Den funktionen är inte ansluten i testmiljön.')
