@@ -1099,6 +1099,29 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
    await expect(preview.locator('button')).toHaveCount(0);
   };
   await originalReview(late.p);
+  // A damaged receipt in this disposable fixture must fail closed even
+  // after a valid owner has already opened the preview. Restore the exact
+  // receipt in finally; neither saved original nor authority is modified.
+  const receiptKey='malixProfileMigrationV1';
+  const originalReceipt=await late.p.evaluate(key=>localStorage.getItem(key),receiptKey);
+  assert.equal(JSON.parse(originalReceipt).state,'verified');
+  try{
+   await late.p.evaluate(key=>{
+    const receipt=JSON.parse(localStorage.getItem(key));
+    localStorage.setItem(key,JSON.stringify({...receipt,digest:'invalid-test-receipt'}));
+   },receiptKey);
+   await lp.locator('[data-profile-originals]').click();
+   const refused=lp.locator('[data-profile-original-preview]');
+   await expect(refused).toContainText('Originalet kunde inte verifieras.');
+   await expect(refused.locator('pre')).toHaveCount(0);
+   assert.deepEqual(await durable(late.p),originalBefore);
+   assert.deepEqual(await sourceMap(late.p),oldB);
+   assert.deepEqual(await row('malix_4b5_state',f.id,await login(f.email)),originalCloud);
+  }finally{
+   await late.p.evaluate(({key,value})=>localStorage.setItem(key,value),{key:receiptKey,value:originalReceipt});
+  }
+  await originalReview(late.p);
+  pass('ORIGINAL-4B-03 damaged retained-source receipt refuses review, original and authority unchanged');
   assert.deepEqual(await durable(late.p),originalBefore);
   assert.deepEqual(await sourceMap(late.p),oldB);
   assert.deepEqual(await row('malix_4b5_state',f.id,await login(f.email)),originalCloud);
