@@ -162,7 +162,8 @@ const loaded=async p=>{await expect(p.locator('#malixAuthGate')).toBeHidden({tim
   await unchanged(a,base,clean);
   await expect(clean.fresh.locator('#malixAuthGate')).toBeVisible({timeout:20000});
   same(await clean.fresh.evaluate(()=>malixActiveStorage.ready()),false);
-  await clean.fresh.reload();
+  console.log('07-A observed clean local removal plus unchanged authoritative/IDB data; attempting explicit same-account login');
+  await clean.fresh.close();clean.fresh=await clean.d.c.newPage();await clean.fresh.goto(origin+'/index.html');await login(clean.fresh,a);
   await expect(clean.fresh.locator('[data-gate-status]')).toContainText('Övergången är inte klar.',{timeout:45000});
   same(await clean.fresh.evaluate(()=>malixActiveStorage.ready()),false);
   await unchanged(a,base,clean);
@@ -209,7 +210,7 @@ const loaded=async p=>{await expect(p.locator('#malixAuthGate')).toBeHidden({tim
    await expect(race.old.locator('[data-gate-status]')).toContainText(logoutStatus,{timeout:15000});
    same(await inspect(race.probe,c),during,'exact unique local data retained after actual auth logout');
    same(raceAuth.length,1);await unchanged(c,raceBase,race);
-   await race.old.close();await race.fresh.reload();await loaded(race.fresh);
+   await race.old.close();await race.fresh.close();race.fresh=await race.d.c.newPage();await race.fresh.goto(origin+'/index.html');await login(race.fresh,c);await loaded(race.fresh);
    const merged=await authority(c);same(ids(merged.state),['initial','unique-during-logout']);
    same(merged.state[key],original[key]);same(await race.fresh.evaluate(()=>malixActiveStorage.snapshot()),merged.state);
    const imported=await inspect(race.probe,c);same(imported.raw,during.raw);same(imported.backup,during.backup);
