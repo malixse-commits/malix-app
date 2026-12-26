@@ -177,7 +177,20 @@ const loaded=async p=>{await expect(p.locator('#malixAuthGate')).toBeHidden({tim
   same(await inspect(resume.probe,a.account),missing);same(await row(a.account,'user_app_state'),a.base);same(await authority(a.account),resume.active);same(transition(a.account),resume.receipt);
   assert.ok(!calls.includes('profile-import')&&!calls.includes('save')&&!calls.includes('initialize'));
   await p.reload();await loaded(p);same((await idb(resume.probe)).missingOriginal,receipt);same(await authority(a.account),resume.active);same(await inspect(resume.probe,a.account),missing);
-  pass('01 verified clean missing original: explicit decline unchanged, explicit resume; exact app raw/base, backup and server receipt retained, no import or write, reload idempotent');await resume.d.c.close();
+  pass('01 verified clean missing original: explicit decline unchanged, explicit resume; exact app raw/base, backup and server receipt retained, no import or write, reload idempotent');
+  const beforeNewLogout=await idb(resume.probe);
+  // Real new-account logout on a recovered profile must not invoke
+  // releaseClean, which would discard the only durable recovery receipt.
+  const newLogout=p.waitForResponse(r=>logoutURL(new URL(r.url())),{timeout:15000});
+  await p.evaluate(()=>document.querySelector('[data-cloud-logout]').click());
+  assert.ok((await newLogout).ok());await p.waitForFunction(()=>!Object.keys(sessionStorage).some(k=>k.startsWith('sb-')&&k.endsWith('-auth-token')));
+  await expect(p.locator('#malixAuthGate')).toBeVisible({timeout:15000});
+  await expect(p.locator('[data-gate-signin]')).toBeEnabled({timeout:15000});
+  same(await idb(resume.probe),beforeNewLogout);same(await inspect(resume.probe,a.account),missing);
+  await p.close();p=await loginNew(resume,a.account);await loaded(p);
+  same((await idb(resume.probe)).missingOriginal,receipt);same(await p.evaluate(()=>malixActiveStorage.snapshot()),original);same(await authority(a.account),resume.active);
+  same(await inspect(resume.probe,a.account),missing);same(await row(a.account,'user_app_state'),a.base);same(transition(a.account),resume.receipt);
+  pass('06 real new logout and same-account fresh login after recovery retains IDB, original marker and recovery receipt; no duplicate import');await resume.d.c.close();
 
   // 02: foreign identity, forged marker, absent IndexedDB and partial
   // source cannot be accepted, even when the server has valid authority.

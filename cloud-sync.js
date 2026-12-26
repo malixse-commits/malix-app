@@ -1360,7 +1360,17 @@
       invalidate();return 'signed-out'
     }
     async function transactionSignOut(){
-      require(!busy&&active(),'logout-state');const result=await synchronize();
+      require(!busy&&active(),'logout-state');
+      // When the older source has disappeared, releasing the only verified
+      // IDB record would destroy the evidence needed for the next login.
+      // Sign out without local cleanup instead; foreign identities remain
+      // unable to open this retained owner-bound record.
+      if(profile&&config.missingOriginalRecovery===true){
+        const g=generation;busy=true;
+        try{const local=await store.syncView();guard(g);if(local.missingOriginal)return await suspend()}
+        finally{busy=false}
+      }
+      const result=await synchronize();
       require(result==='synced','unsynced-or-conflict');
       const g=generation;busy=true;logoutFinishing=profile;
       try{guard(g);await store.beginLifecycle('logout');guard(g);notify();return await finishLogout(g)}

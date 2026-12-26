@@ -1,5 +1,5 @@
 {
-  "generation": "idb-4b-transition-04-08-v1",
+  "generation": "idb-4b-transition-04-08-v2",
   "modules": [
     "recipe-schema.js",
     "ingredient-catalog.js",
@@ -63,8 +63,8 @@
     "recipe-breakfast-expansion.js"
   ],
   "files": {
-    "storage-transaction.js": "3cbcb075b935d5e7e08027b7f89123935534dfcf40478e4440dfc2618425837e",
-    "cloud-sync.js": "e98159e0ddcfde21abed4f3e7cd3b71002492d5cb16e47d81af704c98ebf3192",
+    "storage-transaction.js": "fd1dc10530d8aad45f261f8aa8f3e32410d78e5e918ca4462d179ae51141a1f2",
+    "cloud-sync.js": "e25bc8d48ed5aa9bf25f96ce2379563ca00e2418e8cd45349e6722f87002ffd4",
     "recipe-schema.js": "0013a9fe136a4321a536b1ee3b54f3d03a0c8a1421b4b25f9c7f063cecb7b36d",
     "ingredient-catalog.js": "c756cc044e405ff5ddfb1b521479b73a975045ce1dabb1aed0a7fb89740307be",
     "recipe-bank.js": "bc5ad9c5de5fbdf4016df4859639c44717b3da826f3369ca546a8b9746784a82",

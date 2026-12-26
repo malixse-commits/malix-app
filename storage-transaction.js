@@ -237,12 +237,12 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null,refreshFo
   return run('readwrite',(r,s)=>{
    check(r?.owner===s.owner&&['active','prepared'].includes(r.mode)&&r.session===s.session,'account-or-session');
    if(r.lifecycle){check(r.lifecycle.kind===kind,'lifecycle-pending');return{record:r,result:r.lifecycle,write:false}}
-   if(kind==='logout')check(r.mode==='active'&&!r.dirty&&r.base&&exact(r.raw,r.base.raw)&&!(r.conflicts||[]).length&&!(r.receivedRecovery&&(r.recoveries||[]).length),'unsynced-or-conflict');
+   if(kind==='logout')check(!r.missingOriginal&&r.mode==='active'&&!r.dirty&&r.base&&exact(r.raw,r.base.raw)&&!(r.conflicts||[]).length&&!(r.receivedRecovery&&(r.recoveries||[]).length),'unsynced-or-conflict');
    const next={...r,revision:r.revision+1,lifecycle:{kind,id:crypto.randomUUID()}};
    return{record:next,result:next.lifecycle,write:true}
   })
  }
- function syncView(){return run('readonly',(r,s)=>{authorized(r,s);return{record:r,result:{token:token(r),raw:copy(r.raw),base:copy(r.base),dirty:r.dirty,...(r.receivedRecovery?{receivedRecovery:copy(r.receivedRecovery)}:{})}}})}
+ function syncView(){return run('readonly',(r,s)=>{authorized(r,s);return{record:r,result:{token:token(r),raw:copy(r.raw),base:copy(r.base),dirty:r.dirty,...(r.missingOriginal?{missingOriginal:copy(r.missingOriginal)}:{}),...(r.receivedRecovery?{receivedRecovery:copy(r.receivedRecovery)}:{})}}})}
  // Exact local reception, only via the authenticated isolated coordinator.
  // Both the backup and new authoritative data live in the same IDB record.
  function receiveRecovery(start,evidence){
@@ -292,7 +292,7 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null,refreshFo
  function releaseClean(){
   return run('readwrite',(r,s)=>{
    check(r?.owner===s.owner&&r.session===s.session&&['active','empty'].includes(r.mode)&&(!r.lifecycle||r.lifecycle.kind==='logout'),'account-or-session');
-   if(r.mode==='empty')return{record:r,result:{released:true},write:false};check(!r.dirty&&r.base&&exact(r.raw,r.base.raw)&&!(r.conflicts||[]).length&&!(r.receivedRecovery&&(r.recoveries||[]).length),'unsynced');
+   if(r.mode==='empty')return{record:r,result:{released:true},write:false};check(!r.missingOriginal&&!r.dirty&&r.base&&exact(r.raw,r.base.raw)&&!(r.conflicts||[]).length&&!(r.receivedRecovery&&(r.recoveries||[]).length),'unsynced');
    // An owner-free tombstone has no app data. It is not a second store.
    const next={mode:'empty',owner:s.owner,session:s.session,epoch:r.epoch,revision:r.revision+1,raw:{},base:null,dirty:false,lifecycle:r.lifecycle||null};
    return{record:next,result:{released:true},write:true}
