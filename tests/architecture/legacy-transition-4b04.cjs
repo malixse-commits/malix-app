@@ -65,7 +65,26 @@ const loaded=async p=>{await expect(p.locator('#malixAuthGate')).toBeHidden({tim
     return r.fulfill({status:200,contentType:mime[path.extname(f)]||'application/octet-stream',headers:{'Cache-Control':'no-store'},body:fs.readFileSync(f)});
    });return d;
   }
-  async function openOld(d){const p=await d.c.newPage();await p.goto(origin+'/index.html');await login(p,a);await expect(p.locator('#malixAuthGate')).toBeHidden({timeout:30000});await p.waitForFunction(()=>window.malixAccountDataReady?.(true)===true);assert.deepEqual(await raw(p),original);return p}
+  async function openOld(d,account=a,legacyRow=base){
+   const p=await d.c.newPage();
+   // An already used legacy device has a verified owner and common base.
+   // Fixture bytes come from the disposable account's actual server row.
+   await p.goto(origin+'/missing-fixture');
+   await p.evaluate(async({id,legacyRow})=>{
+    const {state:raw,updated_at:version}=legacyRow;
+    for(const [k,v] of Object.entries(raw))localStorage.setItem(k,v);
+    const entries=Object.entries(raw).sort(([a],[b])=>a<b?-1:a>b?1:0);
+    const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(entries)))),b=>b.toString(16).padStart(2,'0')).join('');
+    localStorage.setItem('malixLocalOwnerV1',id);
+    localStorage.setItem('malix-cloud-meta-v2',JSON.stringify({userId:id,lastSeenRemoteAt:version,lastSyncedSnapshotHash:hash,lastSyncedSnapshot:raw}));
+   },{id:account.id,legacyRow});
+   p.on('pageerror',e=>console.log('LEGACY PAGE ERROR '+e.name+' '+e.message.slice(0,200)));
+   p.on('response',r=>{if(r.url().startsWith(api.origin+'/auth/v1/'))console.log('LEGACY AUTH HTTP '+new URL(r.url()).pathname+' '+r.status())});
+   await p.goto(origin+'/index.html');await login(p,account);
+   try{await expect(p.locator('#malixAuthGate')).toBeHidden({timeout:30000});await p.waitForFunction(()=>window.malixAccountDataReady?.(true)===true)}
+   catch(e){console.log('LEGACY GATE '+JSON.stringify(await p.locator('[data-gate-status]').textContent().catch(()=>null)));throw e}
+   assert.deepEqual(await raw(p),legacyRow.state);return p
+  }
   const live=await device(),offline=await device(),old=await openOld(live),late=await openOld(offline);
   await offline.c.setOffline(true);await append(late,'offline-old');const offlineRaw=await raw(late);
   assert.deepEqual(ids(offlineRaw),['initial','offline-old']);
