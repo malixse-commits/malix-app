@@ -14,7 +14,7 @@ const index=fs.readFileSync(path.join(root,'index.html'),'utf8'),tags=[...index.
 const modules=tags.map(x=>x[1]).filter(x=>!x.startsWith('http')).map(x=>x.split('?')[0]).filter(x=>!['cloud-config.js','cloud-sync.js'].includes(x));
 if(JSON.stringify(modules)!==JSON.stringify(manifest.modules))throw Error('release mismatch');
 for(const [file,digest] of Object.entries(manifest.files))if(sha(fs.readFileSync(path.join(root,file)))!==digest)throw Error('release mismatch');
-const config={url:api,anonKey:anon,bridge:'/bridge',name:'malix-4b7-integration-auth',manualTest:false,profileMigration:true,foodMeals:true,foodKitchen:true};
+const config={url:api,anonKey:anon,bridge:'/bridge',name:'malix-4b7-integration-auth',manualTest:false,profileMigration:true,missingOriginalRecovery:process.env.MALIX_RECOVERY_4B0408==='1',foodMeals:true,foodKitchen:true};
 const sdkSpec={name:'profile-sdk.js',sha256:sha(sdk)},integrity='sha256-'+createHash('sha256').update(loader).digest('base64');
 const markup='<section id="malixReleaseBlocked" role="status">Kontrollerar programversionen.</section>'+
  '<script>document.querySelector("main").hidden=true;document.querySelector("main").inert=true;</script>'+
@@ -24,7 +24,7 @@ let document=index;for(const tag of tags.slice(1))document=document.replace(tag[
 const staticFiles=new Set(Object.keys(manifest.files));
 const fail=(code,status=400)=>Object.assign(Error(code),{code,status});
 const need=(v,code,status)=>{if(!v)throw fail(code,status)};
-const fields={status:[],initialize:[],prepare:['exported','attempt'],activate:['prepared','readback'],'profile-import':['exported','attempt'],read:[],'read-recovery-reception':[],save:['expected','state','receivedRecovery'],erase:[],'delete-identity':[],'import-conflicts':[],'save-import-copy':['attempt','digest','choice'],'list-import-copies':[],'prepare-recovery':['selection'],'latest-recovery-preparation':[],'read-recovery-preparation':['id'],'cancel-recovery-preparation':['id'],'renew-recovery':['id','selection','receivedRecovery'],'start-next-recovery':['id','selection','receivedRecovery'],'confirm-recovery-apply':['id','expected','copyHash','confirm'],'apply-recovery':['id','expected','copyHash','confirm','confirmationId'],'read-recovery-result':['id']};
+const fields={status:[],initialize:[],prepare:['exported','attempt'],activate:['prepared','readback'],'profile-import':['exported','attempt'],read:[],'missing-original-review':[],'read-recovery-reception':[],save:['expected','state','receivedRecovery'],erase:[],'delete-identity':[],'import-conflicts':[],'save-import-copy':['attempt','digest','choice'],'list-import-copies':[],'prepare-recovery':['selection'],'latest-recovery-preparation':[],'read-recovery-preparation':['id'],'cancel-recovery-preparation':['id'],'renew-recovery':['id','selection','receivedRecovery'],'start-next-recovery':['id','selection','receivedRecovery'],'confirm-recovery-apply':['id','expected','copyHash','confirm'],'apply-recovery':['id','expected','copyHash','confirm','confirmationId'],'read-recovery-result':['id']};
 async function dispatch(token,c){
  const id=await gw.identity(token);
  switch(c.action){
@@ -36,6 +36,7 @@ async function dispatch(token,c){
    return gw.activate(token,c.prepared,{...c.readback,token:{...c.readback.token,owner:'synthetic-'+id.uid}});
   case 'profile-import':return gw.importLegacy(token,await gw.issueImport(token,c.exported,c.attempt));
   case 'read':return gw.syncRead(token);
+  case 'missing-original-review':return gw.missingOriginalReview(token);
   case 'read-recovery-reception':return gw.readRecoveryReception(token);
   case 'save':return gw.save(token,c.expected,c.state,c.receivedRecovery);
   case 'erase':return gw.erase(token);

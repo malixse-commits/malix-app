@@ -158,6 +158,31 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null,refreshFo
    return{record:next,result:token(next),write:true}
   })
  }
+ // A missing legacy source is not an empty profile or a retirement.
+ // Inspect only an existing, activated record for this authenticated owner.
+ function reviewMissingOriginal(attempt){
+  check(typeof attempt==='string','missing-original-attempt');
+  return run('readonly',(r,s)=>{
+   check(r?.owner===s.owner&&r.mode==='active'&&r.attempt===attempt&&!r.lifecycle&&rawOK(r.raw)&&r.base&&rawOK(r.base.raw)&&typeof r.base.version==='string'&&typeof r.dirty==='boolean','missing-original-local');
+   return{record:{owner:s.owner,session:s.session,mode:'empty'},result:copy(r),write:false}
+  })
+ }
+ function acceptMissingOriginal(review,evidence,explicit){
+  const a=copy(review),b=copy(evidence);
+  return run('readwrite',(r,s)=>{
+   check(r?.owner===s.owner&&r.mode==='active'&&r.attempt===b.attempt&&!r.lifecycle&&JSON.stringify(r)===JSON.stringify(a),'missing-original-changed');
+   check(b.owner===s.owner&&typeof b.digest==='string'&&/^[a-f0-9]{64}$/.test(b.digest)&&typeof b.legacyVersion==='string'&&rawOK(b.remote.raw)&&typeof b.remote.version==='string','missing-original-evidence');
+   const prior=r.missingOriginal;
+   if(prior){
+    check(prior.owner===s.owner&&prior.attempt===b.attempt&&prior.digest===b.digest&&prior.legacyVersion===b.legacyVersion,'missing-original-receipt');
+    if(r.session===s.session)return{record:r,result:token(r),write:false}
+   }else{
+    check(explicit===true&&!r.dirty&&exact(r.raw,r.base.raw)&&exact(r.raw,b.remote.raw)&&r.base.version===b.remote.version&&!b.recovery,'missing-original-diverged');
+   }
+   const next={...r,session:s.session,revision:r.revision+1,missingOriginal:prior||{owner:s.owner,attempt:b.attempt,digest:b.digest,legacyVersion:b.legacyVersion,acceptedVersion:b.remote.version,acceptedAt:new Date().toISOString()}};
+   return{record:next,result:token(next),write:true}
+  })
+ }
  function prepareVerified(raw,attempt){
   check(rawOK(raw)&&typeof attempt==='string','invalid-source');const source=copy(raw);
   return run('readwrite',(r,s)=>{
@@ -880,7 +905,7 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null,refreshFo
   for(const d of dependencies)requireCurrent(d);
   return commit({version:t.version,expected:[t,...dependencies.filter(d=>d.key!==k)].map(d=>[d.key,d.raw]),changes:[[k,JSON.stringify(v)]],date,lockPolicy});
  }
- const api=Object.freeze({bootstrap,refresh,resumeVerified,prepareVerified,syncView,receiveRecovery,settleSync,recordConflict,listConflicts,restoreConflictCopy,recoveryCopies,lifecycleView,beginLifecycle,releaseClean,clearDeleted,invalidate(){projection=null},get,capture,captureMany,current,requireCurrent,read,token:v=>versions.get(v),commit,writeDay,adjustWater,mutateCompass,mutatePresence,mutateCare,mutateSleep,saveCleaning,saveMonthDirection,saveReflectionSnapshot,toggleRecipeFavorite,mutateMeal,registerFoodOperation,saveFoodReflection,saveManualKitchen,mutateWeekPlan,mutateUserRecipe,mutateFreeShopping,mutateLegacyInventory,logRecipeMeal,setFoodDayLock,foodOwnDateLocked,normalizeLegacyKitchenNames,setFoodPreferences,foodPlan,foodDateLocked,report,owner:()=>{const s=session();return ownerOK(s)?s.owner:null},sessionIdentity:()=>{const s=session();return ownerOK(s)?s.owner+':'+s.session:null},ready:()=>{try{ensure();return true}catch{return false}},snapshot:()=>copy(ensure().raw),version:()=>token(ensure()),close(){closed=true;projection=null;channel?.close();db?.close();db=null}});
+ const api=Object.freeze({bootstrap,refresh,resumeVerified,reviewMissingOriginal,acceptMissingOriginal,prepareVerified,syncView,receiveRecovery,settleSync,recordConflict,listConflicts,restoreConflictCopy,recoveryCopies,lifecycleView,beginLifecycle,releaseClean,clearDeleted,invalidate(){projection=null},get,capture,captureMany,current,requireCurrent,read,token:v=>versions.get(v),commit,writeDay,adjustWater,mutateCompass,mutatePresence,mutateCare,mutateSleep,saveCleaning,saveMonthDirection,saveReflectionSnapshot,toggleRecipeFavorite,mutateMeal,registerFoodOperation,saveFoodReflection,saveManualKitchen,mutateWeekPlan,mutateUserRecipe,mutateFreeShopping,mutateLegacyInventory,logRecipeMeal,setFoodDayLock,foodOwnDateLocked,normalizeLegacyKitchenNames,setFoodPreferences,foodPlan,foodDateLocked,report,owner:()=>{const s=session();return ownerOK(s)?s.owner:null},sessionIdentity:()=>{const s=session();return ownerOK(s)?s.owner+':'+s.session:null},ready:()=>{try{ensure();return true}catch{return false}},snapshot:()=>copy(ensure().raw),version:()=>token(ensure()),close(){closed=true;projection=null;channel?.close();db?.close();db=null}});
  let readGeneration=0;
  const refreshVisible=()=>{if(closed||!ownerOK(session()))return;const generation=++readGeneration;refresh().then(()=>{if(generation===readGeneration)document.dispatchEvent(new CustomEvent('malix-transactional-updated'))}).catch(()=>{if(generation===readGeneration){projection=null;document.dispatchEvent(new CustomEvent('malix-transactional-updated'))}})};
  if(channel)channel.onmessage=refreshVisible;

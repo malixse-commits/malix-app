@@ -185,6 +185,15 @@ begin
   insert into public.malix_4b5_state(user_id,state) values(uid,'{}'::jsonb) returning * into newrow;
   insert into malix_4b6_private.transition(user_id,phase,activated_version) values(uid,'active',newrow.updated_at);
   return jsonb_build_object('ok',true,'phase','active','state',newrow.state,'version',newrow.updated_at);
+ elsif action='missing-original-review' then
+  -- Read-only account-locked evidence. Never infer a missing local source
+  -- from client input. Only an activated migration with a frozen base.
+  if t.phase is distinct from 'active' or t.attempt is null or t.activated_version is null or t.legacy_version is null or t.legacy_base is null or t.candidate is null or oldrow.user_id is null or newrow.user_id is null or oldrow.updated_at is distinct from t.legacy_version or oldrow.state is distinct from t.legacy_base then
+   return jsonb_build_object('ok',false,'code','missing-original-evidence');
+  end if;
+  select r.* into rr from malix_4b6_private.recovery_results r where r.user_id=uid and not exists(
+   select 1 from malix_4b6_private.recovery_preparations p where p.user_id=uid and p.status='applied' and p.prior_result_id=r.id);
+  return jsonb_build_object('ok',true,'owner',uid,'attempt',t.attempt,'legacyVersion',t.legacy_version,'activatedVersion',t.activated_version,'legacyBase',t.legacy_base,'candidate',t.candidate,'state',newrow.state,'version',newrow.updated_at,'recovery',case when rr.id is null then null else jsonb_build_object('id',rr.id,'version',rr.applied_version) end);
  elsif action='prepare' then
   aid:=(c->>'attempt')::uuid;
   if t.phase='prepared' and t.attempt=aid then

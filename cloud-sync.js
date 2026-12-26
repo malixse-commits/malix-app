@@ -396,13 +396,13 @@
     const store=window.MalixTransactionalStorage.mountForIntegration({name:config.name,profileMigration:config.profileMigration===true,session:()=>proof,cloudMerge:mergeSnapshotsV1,refreshFoodPlan:config.foodKitchen===true?refreshKitchenPlan:null});
     const profile=config.profileMigration===true;
     let profileVerified=!profile,profileModulesReady=!profile,profileLoad=null,profileRetryBlocked=false;
-    let profileSync='Kontot verifieras.',challenge=null,archiveView=null,importPause=null,recoveryPanelRefresh=null,logoutFinishing=false;
+    let profileSync='Kontot verifieras.',challenge=null,archiveView=null,importPause=null,missingOriginalReview=null,recoveryPanelRefresh=null,logoutFinishing=false;
     const deleteMarker='malix-isolated-identity-removal';
     const pendingIdentity=()=>profile&&proof&&sessionStorage.getItem(deleteMarker)===proof.owner;
     const sourceGet=Storage.prototype.getItem,sourceSet=Storage.prototype.setItem,sourceRemove=Storage.prototype.removeItem;
     const retirementKey='malixOriginalRetirementV1';
     const sourceRead=k=>sourceGet.call(localStorage,k);
-    const profileLoginFailure=()=>sourceRead(retirementKey)!==null?'Övergången är inte klar. En tidigare originalradering kunde inte verifieras. Logga in med samma konto och försök igen.':'Övergången är inte klar. Inga äldre uppgifter raderades. Logga in med samma konto och försök igen.';
+    const profileLoginFailure=()=>sourceRead(retirementKey)!==null?'Övergången är inte klar. En tidigare originalradering kunde inte verifieras. Logga in med samma konto och försök igen.':sourceRead(PROFILE_FENCE)!==null&&sourceRead(OWNER)===null?'Övergången är inte klar. Det äldre lokala originalet saknas eller kan inte verifieras. Befintliga kopior lämnas orörda. Kontakta support.':'Övergången är inte klar. Inga äldre uppgifter raderades. Logga in med samma konto och försök igen.';
     if(profile){
       const privateKey=k=>isAppKey(k)||isLegacyRecoveryKey(k)||[META,OWNER,JOURNAL,OLDREF,LOGOUT_FLAG,retirementKey].includes(String(k));
       Storage.prototype.getItem=function(k){if(this===localStorage&&privateKey(k))return null;return sourceGet.call(this,k)};
@@ -431,7 +431,7 @@
       if(status){if(logoutFinishing)status.textContent=message;else if(status.textContent===message)status.textContent=''}
     }
     const traceAvailability=(event,detail)=>{if(config.traceAvailability===true)console.info('4B7 availability',event,detail??'',navigator.onLine)};
-    function invalidate(reason='lifecycle'){const clearPausedGate=profile&&(!!importPause||!!document.querySelector('[data-profile-finish-identity]'));profileVerified=!profile;challenge=null;archiveView=null;importPause=null;recoveryPanelRefresh=null;profileSync='Kontot verifieras.';traceAvailability('invalidate',reason);offlineInterval=false;generation++;clearTimeout(expiryTimer);clearTimeout(syncTimer);expiryTimer=null;syncTimer=null;proof=null;access=null;conflict=null;store.invalidate();renderProfileAccount();notify();if(clearPausedGate&&automatic){showGate();gateOpen=true}}
+    function invalidate(reason='lifecycle'){const clearPausedGate=profile&&(!!importPause||!!missingOriginalReview||!!document.querySelector('[data-profile-finish-identity]'));profileVerified=!profile;challenge=null;archiveView=null;importPause=null;missingOriginalReview=null;recoveryPanelRefresh=null;profileSync='Kontot verifieras.';traceAvailability('invalidate',reason);offlineInterval=false;generation++;clearTimeout(expiryTimer);clearTimeout(syncTimer);expiryTimer=null;syncTimer=null;proof=null;access=null;conflict=null;store.invalidate();renderProfileAccount();notify();if(clearPausedGate&&automatic){showGate();gateOpen=true}}
     function claims(session){const x=session.access_token.split('.')[1];return JSON.parse(atob(x.replace(/-/g,'+').replace(/_/g,'/')))}
     function guard(g){require(g===generation&&active(),'account-or-session')}
     async function bridge(token,action,args={}){
@@ -527,12 +527,71 @@
       const fresh=await profileSource(g);
       require(fresh&&fresh.digest===x.digest&&stableJson(fresh.exported)===stableJson(x.exported),'profile-source-changed');
     }
+    // Exact 07-A boundary: legacy logout removed the ordinary application
+    // source, but not its verified migration marker or retained archives.
+    // Incomplete/foreign sources are never interpreted as an empty profile.
+    function missingOriginalSource(g){
+      guard(g);
+      if(sourceRead(PROFILE_FENCE)===null||sourceRead(OWNER)!==null||sourceRead(META)!==null||sourceRead(JOURNAL)!==null||sourceRead(retirementKey)!==null||sourceRead(LOGOUT_FLAG)!=='1'||Object.keys(localStorage).some(isAppKey))return null;
+      let marker;try{marker=JSON.parse(sourceRead(PROFILE_FENCE))}catch{return null}
+      if(marker?.state!=='verified')return null;
+      require(marker?.owner===proof.owner&&marker.state==='verified'&&/^[a-f0-9]{64}$/.test(marker.digest)&&Object.keys(marker).length===3,'missing-original-marker');
+      require(!Object.keys(localStorage).some(k=>k.startsWith('malix-cloud-meta')),'missing-original-partial');
+      const retained=Object.fromEntries(Object.keys(localStorage).filter(k=>k===PROFILE_FENCE||k===LOGOUT_FLAG||k===OLDREF||isLegacyRecoveryKey(k)).sort().map(k=>[k,sourceRead(k)]));
+      return {marker,retained};
+    }
+    async function readMissingOriginal(g,status,source){
+      guard(g);require(status.phase==='active'&&typeof status.attempt==='string','missing-original-phase');
+      const r=await bridge(access,'missing-original-review');guard(g);
+      require(r.owner===proof.owner&&r.attempt===status.attempt&&stableJson(r.candidate)===stableJson(r.legacyBase),'missing-original-evidence');
+      // Reconstruct ONLY the digest input from the independently frozen
+      // server base. No source bytes or retired marker are written locally.
+      const exported={owner:proof.owner,marker:proof.owner,journal:null,raw:r.legacyBase,base:r.legacyBase,version:r.legacyVersion};
+      const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(stableJson(exported)))),b=>b.toString(16).padStart(2,'0')).join('');guard(g);
+      require(digest===source.marker.digest,'missing-original-digest');
+      const local=await store.reviewMissingOriginal(r.attempt);guard(g);
+      require(stableJson(missingOriginalSource(g))===stableJson(source),'missing-original-changed');
+      return {source,local,evidence:{owner:r.owner,attempt:r.attempt,digest,legacyVersion:r.legacyVersion,activatedVersion:r.activatedVersion,remote:rawRow(r),recovery:r.recovery},legacy:r.legacyBase};
+    }
+    function cleanMissingOriginal(review){
+      const {local,evidence}=review;
+      return !local.dirty&&local.base.version===evidence.remote.version&&stableJson(local.raw)===stableJson(local.base.raw)&&stableJson(local.raw)===stableJson(evidence.remote.raw)&&evidence.recovery===null;
+    }
+    function showMissingOriginal(review,g){
+      guard(g);missingOriginalReview={review,g};const host=gate();setGateOpen(true);gateOpen=true;
+      host.innerHTML='<div style="max-width:640px;margin:auto;background:white;padding:24px"><h2>Det äldre lokala originalet saknas</h2><p>En äldre appversion kan ha rensat sin kopia. Det bevarade migreringskvittot, den lokala IndexedDB-versionen och serverns version har verifierats. Ingen äldre kopia återskapas eller raderas.</p><div data-missing-original-versions></div><p>Du kan fortsätta med den redan verifierade versionen. Befintliga återställningskopior lämnas orörda. Detta bekräftar inte att alla andra enheters uppgifter har importerats.</p><button type="button" data-missing-original-confirm>Bekräfta och fortsätt</button><button type="button" data-missing-original-exit>Avstå och logga ut</button><p data-gate-status role="status"></p></div>';
+      const list=host.querySelector('[data-missing-original-versions]');
+      for(const [label,raw] of [['Fryst äldre serverversion',review.legacy],['Bevarad lokal IndexedDB-version',review.local.raw],['Aktuell serverversion',review.evidence.remote.raw]]){
+        const detail=document.createElement('details'),summary=document.createElement('summary'),pre=document.createElement('pre');summary.textContent=label;pre.textContent=JSON.stringify(raw,null,2);detail.append(summary,pre);list.append(detail)
+      }
+    }
+    async function finishMissingOriginal(review,g,explicit){
+      guard(g);require(stableJson(missingOriginalSource(g))===stableJson(review.source),'missing-original-changed');
+      await store.acceptMissingOriginal(review.local,review.evidence,explicit);guard(g);
+      require(stableJson(missingOriginalSource(g))===stableJson(review.source),'missing-original-changed');
+      return review.evidence.remote;
+    }
+    async function confirmMissingOriginal(){
+      require(!busy&&missingOriginalReview,'missing-original-state');const {review,g}=missingOriginalReview;busy=true;
+      try{
+        guard(g);const status=await confirmActive(g),fresh=await readMissingOriginal(g,status,review.source);
+        require(stableJson(fresh)===stableJson(review)&&cleanMissingOriginal(fresh),'missing-original-changed');
+        await finishMissingOriginal(fresh,g,true);guard(g);
+        missingOriginalReview=null;profileRetryBlocked=false;profileVerified=true;await loadProfileModules(g);guard(g);renderProfileAccount();notify();
+      }catch(e){if(g===generation){profileRetryBlocked=true;invalidate(e.code);setStatus('Övergången är inte klar. Granskade uppgifter ändrades eller kunde inte verifieras. Befintliga kopior lämnas orörda. Logga in igen.')}}finally{busy=false;scheduleSync()}
+    }
     async function prepareProfile(status,g){
       // A confirmed but interrupted local deletion must never be treated as
       // an import. Its complete original remains in the retirement journal.
       if(sourceRead(retirementKey)!==null){
         await readRetirement(g);guard(g);require(status.phase==='active','profile-retirement-pending');
         return rawRow(await bridge(access,'read'));
+      }
+      const missing=config.missingOriginalRecovery===true?missingOriginalSource(g):null;
+      if(missing){
+        const review=await readMissingOriginal(g,status,missing);
+        if(review.local.missingOriginal)return await finishMissingOriginal(review,g,false);
+        require(cleanMissingOriginal(review),'missing-original-diverged');showMissingOriginal(review,g);throw fail('missing-original-confirmation');
       }
       const source=await profileSource(g);guard(g);
       if(!source){
@@ -1139,7 +1198,7 @@
       }
       if(profile){
         let remote;
-        try{remote=await prepareProfile(status,g)}catch(e){if(e.code==='profile-import-conflict'){profileRetryBlocked=true;await showImportPause(g);return 'import-paused'}throw e}
+        try{remote=await prepareProfile(status,g)}catch(e){if(e.code==='profile-import-conflict'){profileRetryBlocked=true;await showImportPause(g);return 'import-paused'}if(e.code==='missing-original-confirmation'){profileRetryBlocked=true;return 'missing-original-paused'}throw e}
         guard(g);
         if(!store.ready())await store.resumeVerified(remote);guard(g);
         profileVerified=true;
@@ -1379,6 +1438,10 @@
           const code=gate().querySelector('[data-profile-code]')?.value.trim(),password=gate().querySelector('[data-profile-new]')?.value||'';
           if(challenge?.kind==='recovery'&&(password.length<8||password!==gate().querySelector('[data-profile-again]')?.value)){setStatus('Ange samma nya lösenord (minst åtta tecken) två gånger.');return}
           try{await finishEmailChallenge(code,password)}catch{setStatus('Koden eller begäran kunde inte verifieras. Begär vid behov en ny kod.')}
+        }else if(profile&&target.closest('[data-missing-original-confirm]')){
+          if(!busy&&missingOriginalReview)await confirmMissingOriginal();
+        }else if(profile&&target.closest('[data-missing-original-exit]')){
+          if(!busy&&missingOriginalReview){await suspend().catch(()=>{});showGate()}
         }else if(profile&&target.closest('[data-import-copy]')){
           if(busy||!importPause)return;const button=target.closest('[data-import-copy]'),g=generation;busy=true;
           try{guard(g);require(importPause.owner===proof.owner&&importPause.generation===g,'account-or-session');const r=await bridge(access,'save-import-copy',{attempt:button.dataset.attempt,digest:button.dataset.digest,choice:button.dataset.importCopy});guard(g);require(r.saved,'copy-receipt');await refreshImportSavedCopies(g);guard(g);setStatus('Separat återställningskopia sparad. Övergången är fortfarande pausad.')}catch{setStatus('Kopian kunde inte bekräftas. Originalen finns kvar. Försök igen.')}finally{busy=false}

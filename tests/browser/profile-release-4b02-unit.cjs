@@ -4,7 +4,7 @@ const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('nod
 const {webcrypto,createHash}=require('node:crypto');
 const loader=fs.readFileSync(path.join(__dirname,'../../profile-release.js'),'utf8');
 const sha=s=>createHash('sha256').update(s).digest('hex');
-const generation='idb-4b-transition-02-v1';
+const generation=require('../../profile-release-manifest.json').generation;
 async function run(fault){
  const payloads={'storage-transaction.js':'window.execution.push("storage")','cloud-sync.js':'window.execution.push("cloud");window.malixTransactionalCloud={}', 'app.js':'window.execution.push("app")','recipe-wikibooks-pilot.js':'window.execution.push("recipe")','profile-sdk.js':'window.execution.push("sdk")'};
  const manifest={generation,modules:['app.js'],imports:['recipe-wikibooks-pilot.js'],files:Object.fromEntries(Object.entries(payloads).filter(([k])=>k!=='profile-sdk.js').map(([k,v])=>[k,sha(v)]))};

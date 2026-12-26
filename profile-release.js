@@ -1,7 +1,7 @@
 /* Isolated profile release. Never used by the ordinary index.html startup. */
 (()=>{
   'use strict';
-  const GENERATION='idb-4b-transition-02-v1';
+  const GENERATION='idb-4b-transition-04-08-v1';
   let verified=null,started=false;
   const require=(condition,code)=>{if(!condition)throw Error(code)};
   const fileOf=src=>String(src).split('?')[0];

@@ -111,7 +111,7 @@ async function row(a,table){const r=await request('/rest/v1/'+table+'?user_id=eq
   await page.locator('[data-gate-email]').fill(b.email);await page.locator('[data-gate-password]').fill(password);await page.locator('[data-gate-signin]').click();
   await expect(page.locator('#malixAuthGate')).toBeHidden({timeout:45000});
   await page.waitForFunction(()=>window.malixAccountDataReady?.()&&window.MalixCombinedCanonicalRecipeCatalog?.info?.breakfastExpansion>0);
-  assert.equal(await page.evaluate(()=>window.MalixProfileRelease.generation),'idb-4b-transition-02-v1');
+  assert.equal(await page.evaluate(()=>window.MalixProfileRelease.generation),require('../../profile-release-manifest.json').generation);
   const browserData=await page.evaluate(()=>({config:window.MALIX_TRANSACTIONAL_TEST,local:{...localStorage},session:{...sessionStorage},snapshot:window.malixActiveStorage.snapshot()}));
   noSecrets(JSON.stringify(browserData));assert.equal(browserData.snapshot[key],other.state[key]);
   await Promise.all(checks);await ctx.close();
