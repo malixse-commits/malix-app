@@ -197,7 +197,7 @@ const loaded=async p=>{await expect(p.locator('#malixAuthGate')).toBeHidden({tim
    let arrived,release;const seen=new Promise(r=>arrived=r),wait=new Promise(r=>release=r);let once=false;
    await page.route(origin+'/bridge',async route=>{
     if(!once&&route.request().postDataJSON()?.action==='missing-original-review'){
-     once=true;const res=await route.fetch();assert.equal(res.status(),200);arrived();await wait;return route.fulfill({response:res});
+     once=true;const res=await route.fetch();assert.equal(res.status(),200);arrived();await wait;if(!page.isClosed())return route.fulfill({response:res});
     }return route.continue()
    });
    return {seen,release}
@@ -212,10 +212,22 @@ const loaded=async p=>{await expect(p.locator('#malixAuthGate')).toBeHidden({tim
   bHold.release();await blocked(q);same(await idb(both.probe),pending);same(await authority(b.account),both.active);same(transition(b.account),both.receipt);
   pass('02 real parallel tab edits after stale confirmation request: dirty record retained; second approval refused');
   await p.close();await q.close();
-  p=await loginNew(both,b.account);
+  p=await both.d.c.newPage();
   await p.route(origin+'/bridge',r=>r.request().postDataJSON()?.action==='save'?r.abort('failed'):r.continue());
-  await blocked(p);same(await idb(both.probe),pending);same(await authority(b.account),both.active);
-  pass('03 previously approved receipt cannot authorize dirty local data on subsequent login');await both.d.c.close();
+  await p.goto(origin+'/index.html');await login(p,b.account);
+  const failures=[];
+  async function checkBlocked(page,label){
+   await page.waitForFunction(()=>window.malixAccountDataReady?.()===true||document.querySelector('[data-gate-status]')?.textContent.includes('Övergången är inte klar.'),{},{timeout:35000});
+   const state=await page.evaluate(()=>({ready:window.malixAccountDataReady?.()===true,storage:malixActiveStorage.ready(),gateHidden:document.querySelector('#malixAuthGate').hidden}));
+   console.log('TRANSITION-4B-04-09 OBSERVED '+label+' '+JSON.stringify(state));
+   if(state.ready){failures.push(label);return false}
+   await blocked(page);return true
+  }
+  if(await checkBlocked(p,'03 dirty receipt reuse')){
+   same(await idb(both.probe),pending);same(await authority(b.account),both.active);
+   pass('03 previously approved receipt cannot authorize dirty local data on subsequent login')
+  }
+  await both.d.c.close();
 
   // In-flight confirmation in a closing/reloading tab never belongs
   // to the next page or the next account.
@@ -233,6 +245,24 @@ const loaded=async p=>{await expect(p.locator('#malixAuthGate')).toBeHidden({tim
   await p.reload();await loaded(p);same((await idb(interrupted.probe)).missingOriginal,cReceipt);
   pass('04 in-flight tab closure, foreign login and same-owner reload do not bypass the receipt boundary');await interrupted.d.c.close();
 
+  // Parallel real logout while another tab's reviewed response is held.
+  const exit=await setup(d.account,d.base);await clearOld(exit);
+  p=await loginNew(exit,d.account);await review(p);
+  const pop=p.waitForEvent('popup');await p.evaluate(url=>{window.open(url,'_blank')},origin+'/index.html');
+  const other=await pop;await review(other);
+  const exitHold=await held(p);
+  await p.locator('[data-missing-original-confirm]').click();
+  await Promise.race([exitHold.seen,new Promise((_,j)=>setTimeout(()=>j(Error('logout hold not reached')),20000))]);
+  const exitResponse=other.waitForResponse(r=>logoutURL(new URL(r.url())),{timeout:15000});
+  await other.locator('[data-missing-original-exit]').click();assert.ok((await exitResponse).ok());
+  await expect(other.locator('[data-gate-email]')).toBeVisible({timeout:15000});
+  exitHold.release();
+  await expect(p.locator('#malixAuthGate')).toBeVisible({timeout:15000});
+  await p.waitForFunction(()=>!window.malixAccountDataReady?.()&&!document.querySelector('[data-missing-original-confirm]'));
+  await unchanged(d.account,d.base,exit);
+  pass('06 real concurrent same-session logout: no receipt, no account data exposed');
+  await exit.d.c.close();
+
   // A server snapshot returned before a concurrent save is no longer
   // authoritative when its response reaches the confirming browser.
   const stale=await setup(e.account,e.base);await clearOld(stale);
@@ -241,8 +271,12 @@ const loaded=async p=>{await expect(p.locator('#malixAuthGate')).toBeHidden({tim
   await Promise.race([h.seen,new Promise((_,j)=>setTimeout(()=>j(Error('server hold not reached')),20000))]);
   const newer={...original,[TIME]:JSON.stringify([event('initial'),event('server-newer-during-response')])};
   const saved=await serverAction(e.account,'save',{expected:stale.active.updated_at,state:newer});assert.ok(saved.ok);
-  h.release();await blocked(p);
-  same(await idb(stale.probe),stale.durable);same((await authority(e.account)).state,newer);same(transition(e.account),stale.receipt);
-  pass('05 stale in-flight server review cannot authorize a receipt or overwrite newer authority');await stale.d.c.close();
+  h.release();
+  if(await checkBlocked(p,'05 stale in-flight server snapshot')){
+   same(await idb(stale.probe),stale.durable);same((await authority(e.account)).state,newer);same(transition(e.account),stale.receipt);
+   pass('05 stale in-flight server review cannot authorize a receipt or overwrite newer authority')
+  }
+  await stale.d.c.close();
+  assert.deepEqual(failures,[],'reproduced unsafe authorizations');
  }finally{if(browser)await browser.close();if(front)await new Promise(resolve=>front.close(resolve));child.kill();await new Promise(resolve=>{if(child.exitCode!==null||child.signalCode!==null)resolve();else child.once('exit',resolve)})}
 })().catch(e=>{console.error(e.message);process.exitCode=1});
