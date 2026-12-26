@@ -1,0 +1,68 @@
+name: TRANSITION-4B-03 isolated production-shaped bridge
+on:
+  push:
+    branches: [my-day-review]
+    paths:
+      - '.github/workflows/transition-4b03.yml'
+      - 'tests/architecture/production-bridge-4b03*.cjs'
+      - 'tests/architecture/local-4b03-bridge.sql'
+      - 'tests/architecture/transition-gateway-4b6.cjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: malix-transition-4b03
+  cancel-in-progress: false
+jobs:
+  isolated:
+    if: github.event.repository.private == false && github.ref == 'refs/heads/my-day-review'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Verify connection guard and install test tools
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          node --check tests/architecture/production-bridge-4b03.cjs
+          node --check tests/architecture/production-bridge-4b03-integration.cjs
+          node tests/architecture/production-bridge-4b03-unit.cjs
+          npm install --prefix "$RUNNER_TEMP/malix-tools" --no-audit --no-fund --save-exact supabase@2.122.0 @playwright/test@1.56.1
+          echo "$RUNNER_TEMP/malix-tools/node_modules/.bin" >> "$GITHUB_PATH"
+          echo "MALIX_TEST_TOOLS=$RUNNER_TEMP/malix-tools" >> "$GITHUB_ENV"
+          command -v psql || (sudo apt-get update && sudo apt-get install -y postgresql-client)
+      - name: Provision disposable loopback database only
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/malix-4b03-db"
+          cd "$RUNNER_TEMP/malix-4b03-db"
+          supabase init
+          supabase migration new malix_test_baseline
+          cp "$GITHUB_WORKSPACE/supabase-schema.sql" supabase/migrations/*_malix_test_baseline.sql
+          cat "$GITHUB_WORKSPACE/tests/architecture/local-4b5-schema.sql" "$GITHUB_WORKSPACE/tests/architecture/local-4b6-transition.sql" "$GITHUB_WORKSPACE/tests/architecture/local-4b03-bridge.sql" >> supabase/migrations/*_malix_test_baseline.sql
+          supabase start
+          supabase status -o env > "$RUNNER_TEMP/malix-4b03.env"
+          chmod 600 "$RUNNER_TEMP/malix-4b03.env"
+      - name: Install Chromium and actual SDK for isolated release
+        run: |
+          playwright install --with-deps chromium
+          curl --fail --silent --show-error --location --max-time 60 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2' -o "$RUNNER_TEMP/malix-4b03-sdk.js"
+      - name: Real isolated bridge, DB role and versioned browser
+        run: |
+          set -euo pipefail
+          set -a
+          source "$RUNNER_TEMP/malix-4b03.env"
+          set +a
+          export MALIX_TEST_SDK="$RUNNER_TEMP/malix-4b03-sdk.js"
+          node tests/architecture/production-bridge-4b03-integration.cjs
+      - name: Destroy isolated database
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/malix-4b03-db/supabase/config.toml" ] && command -v supabase >/dev/null; then
+            cd "$RUNNER_TEMP/malix-4b03-db"
+            supabase stop --no-backup
+          fi
+          rm -f "$RUNNER_TEMP/malix-4b03.env" "$RUNNER_TEMP/malix-4b03-sdk.js"

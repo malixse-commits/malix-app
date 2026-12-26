@@ -9,16 +9,20 @@ const rawMap=v=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.entries(v).eve
 const err=code=>Object.assign(new Error(code),{code});
 const must=(x,code)=>{if(!x)throw err(code)};
 const sqlJson=v=>"convert_from(decode('"+Buffer.from(JSON.stringify(v)).toString('base64')+"','base64'),'UTF8')::jsonb";
-function gateway({api,anon,db,merge}){
- must(new URL(api).origin==='http://127.0.0.1:54321'&&['127.0.0.1','localhost'].includes(new URL(db).hostname)&&new URL(db).port==='54322','local-only');
- const secret=sql("select to_json(signing_key) from malix_4b6_private.gateway_secret where singleton");
+function gateway({api,anon,db,merge,restricted=false}){
+ const endpoint=new URL(api),dsn=new URL(db);
+ must(endpoint.href==='http://127.0.0.1:54321/'&&['postgresql:','postgres:'].includes(dsn.protocol)&&['127.0.0.1','localhost'].includes(dsn.hostname)&&dsn.port==='54322'&&dsn.pathname==='/postgres'&&!dsn.search&&!dsn.hash&&dsn.username&&dsn.password&&(!restricted||dsn.username==='malix_4b03_bridge'),'local-only');
+ // Do not let inherited libpq settings override the isolated connection.
+ const pgEnv=Object.fromEntries(Object.entries(process.env).filter(([k])=>!k.startsWith('PG')));
+ pgEnv.PGCONNECT_TIMEOUT='5';
+ const secret=sql(restricted?'select malix_4b6_private.bridge_key_4b03()':"select to_json(signing_key) from malix_4b6_private.gateway_secret where singleton");
  must(typeof secret==='string'&&/^[0-9a-f]{64}$/.test(secret),'trusted-key');
  const key=Buffer.from(secret,'hex');
  const sign=v=>createHmac('sha256',key).update(stable(v)).digest('hex');
  function seal(v){return {...v,signature:sign(v)}}
  function unseal(v){must(v&&typeof v==='object'&&typeof v.signature==='string'&&/^[0-9a-f]{64}$/.test(v.signature),'signature');const {signature,...payload}=v;must(timingSafeEqual(Buffer.from(signature,'hex'),Buffer.from(sign(payload),'hex')),'signature');return payload}
  function sql(query){
-  const r=spawnSync('psql',[db,'-XAt','-v','ON_ERROR_STOP=1','-c',query],{encoding:'utf8',maxBuffer:24*1024*1024});
+  const r=spawnSync('psql',[db,'-XAt','-v','ON_ERROR_STOP=1','-c',query],{encoding:'utf8',maxBuffer:24*1024*1024,env:pgEnv,timeout:30000});
   must(r.status===0,'database-command');try{return JSON.parse(r.stdout.trim())}catch{throw err('database-response')}
  }
  async function identity(token){
@@ -34,7 +38,7 @@ function gateway({api,anon,db,merge}){
  const checked=r=>{must(r.ok,r.code||'command');return r};
  async function current(id,table){
   must(['user_app_state','malix_4b5_state'].includes(table),'table');
-  return sql("select coalesce((select jsonb_build_object('state',state,'version',updated_at) from public."+table+" where user_id='"+id.uid+"'::uuid),'null'::jsonb)");
+  return sql(restricted?"select malix_4b6_private.bridge_state_4b03('"+id.uid+"'::uuid,'"+table+"')":"select coalesce((select jsonb_build_object('state',state,'version',updated_at) from public."+table+" where user_id='"+id.uid+"'::uuid),'null'::jsonb)");
  }
  function validateExport(id,e){
   must(e&&e.owner===id.uid&&e.marker===id.uid&&e.journal===null&&rawMap(e.raw)&&rawMap(e.base)&&typeof e.version==='string','foreign-or-invalid-export');
@@ -58,7 +62,7 @@ function gateway({api,anon,db,merge}){
  async function issueImport(token,e,attempt){
   const id=await identity(token);validateExport(id,e);must(uuid(attempt),'attempt');
   // Verify independent old server base; never trust a base embedded by a client.
-  const t=sql("select coalesce((select jsonb_build_object('attempt',attempt,'phase',phase,'base',legacy_base,'version',legacy_version) from malix_4b6_private.transition where user_id='"+id.uid+"'::uuid),'null'::jsonb)");
+  const t=sql(restricted?"select malix_4b6_private.bridge_transition_4b03('"+id.uid+"'::uuid)":"select coalesce((select jsonb_build_object('attempt',attempt,'phase',phase,'base',legacy_base,'version',legacy_version) from malix_4b6_private.transition where user_id='"+id.uid+"'::uuid),'null'::jsonb)");
   must(t?.phase==='active'&&t.attempt===attempt&&eq(t.base,e.base)&&Date.parse(t.version)===Date.parse(e.version),'unverified-base');
   return seal({kind:'legacy-import',owner:id.uid,attempt,base:e.base,raw:e.raw,sourceVersion:e.version});
  }
