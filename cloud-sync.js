@@ -1,5 +1,8 @@
 (()=>{
   const PREFIX='malix-', META='malix-cloud-meta-v2', LOGOUT_FLAG='malix-explicit-logout-v1', RECOVERY_BACKUP='malixRecoveryBackupV1', OWNER='malixLocalOwnerV1', JOURNAL='malixSnapshotJournalV1', OLDREF='en-sak-i-taget-mat-reflections', CONFIG=window.MALIX_CLOUD||{};
+  // Older releases stored recovery archives both with and without an account suffix.
+  // Treat every suffix (including unknown or damaged keys) as retained data.
+  const isLegacyRecoveryKey=k=>String(k)===RECOVERY_BACKUP||String(k).startsWith(RECOVERY_BACKUP+':');
   const isAppKey=k=>String(k).startsWith(PREFIX)&&!String(k).startsWith('malix-cloud-meta')&&String(k)!==LOGOUT_FLAG;
   const esc=s=>String(s||'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot',"'":'&#39;'}[m]));
   const CONFLICT_STATUS='Synkningen är pausad eftersom uppgifterna på den här enheten skiljer sig från molnet. Inga uppgifter har skrivits över.';
@@ -400,7 +403,7 @@
     const sourceRead=k=>sourceGet.call(localStorage,k);
     const profileLoginFailure=()=>sourceRead(retirementKey)!==null?'Övergången är inte klar. En tidigare originalradering kunde inte verifieras. Logga in med samma konto och försök igen.':'Övergången är inte klar. Inga äldre uppgifter raderades. Logga in med samma konto och försök igen.';
     if(profile){
-      const privateKey=k=>isAppKey(k)||[META,OWNER,JOURNAL,OLDREF,LOGOUT_FLAG,RECOVERY_BACKUP,retirementKey].includes(String(k));
+      const privateKey=k=>isAppKey(k)||isLegacyRecoveryKey(k)||[META,OWNER,JOURNAL,OLDREF,LOGOUT_FLAG,retirementKey].includes(String(k));
       Storage.prototype.getItem=function(k){if(this===localStorage&&privateKey(k))return null;return sourceGet.call(this,k)};
       for(const action of ['setItem','removeItem']){
         const original=Storage.prototype[action];
@@ -653,7 +656,7 @@
     // unrelated old archives and any not-yet-settled data remain protected.
     function originalKeys(){return Object.keys(localStorage).filter(k=>isAppKey(k)||k===META||k===OWNER).sort()}
     function originalExtras(){return [JOURNAL,OLDREF,RECOVERY_BACKUP].some(k=>sourceRead(k)!==null)||
-      Object.keys(localStorage).some(k=>k.startsWith('malix-cloud-meta')&&k!==META)}
+      Object.keys(localStorage).some(k=>isLegacyRecoveryKey(k)||(k.startsWith('malix-cloud-meta')&&k!==META))}
     function originalDataPresent(){return originalKeys().length>0||originalExtras()}
     function retiredFence(){
       try{const r=JSON.parse(sourceRead(PROFILE_FENCE));return r?.state==='retired'&&typeof r.owner==='string'&&!!r.owner&&/^[a-f0-9]{64}$/.test(r.digest)&&Object.keys(r).length===3}catch{return false}
@@ -1304,7 +1307,7 @@
       finally{busy=false;logoutFinishing=false;reflectLogoutGate()}
     }
     async function finishErase(g){
-      guard(g);const receipt=await bridge(access,'erase');guard(g);
+      guard(g);require(!profile||!retainedProfileData(),'profile-original-retained');const receipt=await bridge(access,'erase');guard(g);
       await store.clearDeleted({phase:receipt.phase,owner:proof.owner});guard(g);
       if(pendingIdentity()&&!retainedProfileData()){profileRetryBlocked=true;showIdentityPending();return 'delete-pending'}
       await sdk.auth.signOut({scope:'local'});invalidate();return 'deleted'

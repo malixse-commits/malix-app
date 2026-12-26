@@ -1484,6 +1484,62 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   await ui.button.click();await expect(ui.status).toContainText('Raderingen kunde inte bekräftas');
   assert.equal(await p.evaluate(()=>localStorage['malixRecoveryBackupV1']),'syntetisk separat kopia');
   await p.evaluate(()=>delete localStorage['malixRecoveryBackupV1']);await unchanged();
+  // TRANSITION-4B-01: seed exact legacy account-key format and realistic
+  // serialized archive bytes (including a foreign owner and damaged data).
+  const legacyRecoveryKey=id=>'malixRecoveryBackupV1:'+encodeURIComponent(id);
+  const legacyRecoveryBytes=(id,label)=>{
+   const recoveryId='transition-4b-01-'+label,createdAt='2026-01-01T00:00:00.000Z';
+   return JSON.stringify({version:1,recoveryId,userId:id,createdAt,backups:['LOCAL','REMOTE'].map(source=>({recoveryId,userId:id,createdAt,source,snapshot:{'malix-transition-test':label},remoteUpdatedAt:oldServer.updated_at}))});
+  };
+  const legacyArchives=[
+   [legacyRecoveryKey(originalDeleteAccount.id),legacyRecoveryBytes(originalDeleteAccount.id,'own-archive')],
+   [legacyRecoveryKey(f.id),legacyRecoveryBytes(f.id,'foreign-archive')],
+   ['malixRecoveryBackupV1:', '{damaged-archive'],
+   [legacyRecoveryKey('unknown/owner'),'']
+  ];
+  const seedArchive=async([k,v])=>p.evaluate(({k,v})=>localStorage[k]=v,{k,v});
+  const removeArchive=async([k])=>p.evaluate(k=>delete localStorage[k],k);
+  const exactArchive=async([k,v])=>assert.equal(await p.evaluate(k=>localStorage[k],k),v);
+  const fencedArchive=async([k])=>assert.deepEqual(await p.evaluate(k=>{
+   const read=localStorage.getItem(k);let write=false,remove=false;
+   try{localStorage.setItem(k,'must-not-replace')}catch(e){write=e.message==='profile-legacy-fenced'}
+   try{localStorage.removeItem(k)}catch(e){remove=e.message==='profile-legacy-fenced'}
+   return {read,write,remove};
+  },k),{read:null,write:true,remove:true});
+  for(const archive of legacyArchives){
+   await seedArchive(archive);
+   let confirmed=false;const unexpected=async d=>{confirmed=true;await d.dismiss()};
+   p.on('dialog',unexpected);
+   try{await ui.button.click();await expect(ui.status).toContainText('Raderingen kunde inte bekräftas')}finally{p.off('dialog',unexpected)}
+   assert.equal(confirmed,false);await fencedArchive(archive);await exactArchive(archive);await unchanged();
+   await removeArchive(archive);
+  }
+  pass('TRANSITION-4B-01-01 scoped own, foreign, malformed and empty unknown legacy archives independently block original removal and normal storage access');
+  // A foreign archive must not become part of the current original or IDB.
+  for(const a of legacyArchives)await seedArchive(a);
+  await p.reload();await loaded(p);ui=await getControls();
+  await ui.account.locator('[data-profile-originals]').click();
+  await expect(ui.account.locator('[data-profile-original-preview]')).toContainText('Endast granskning');
+  await expect(ui.account.locator('[data-profile-original-preview]')).not.toContainText('foreign-archive');
+  await expect(ui.account.locator('[data-profile-original-preview]')).not.toContainText('own-archive');
+  await unchanged();
+  for(const a of legacyArchives){await fencedArchive(a);await exactArchive(a)}
+  await ui.account.locator('[data-cloud-logout]').click();
+  await expect(p.locator('#malixAuthGate')).toBeVisible({timeout:20000});
+  await loginForm(p,f);await expect(p.locator('[data-gate-status]')).toContainText('Övergången är inte klar.');
+  for(const a of legacyArchives)await exactArchive(a);
+  await loginForm(p,originalDeleteAccount);await loaded(p);ui=await getControls();
+  await unchanged();
+  assert.deepEqual(await row('malix_4b5_state',f.id,await login(f.email)),other);
+  for(const a of legacyArchives){await exactArchive(a);await removeArchive(a)}
+  pass('TRANSITION-4B-01-02 reload and refused foreign-account transition preserve exact archive bytes and both authorities');
+  p.once('dialog',async dialog=>{holdProfileResponse('read');await dialog.accept()});
+  await ui.button.click();await waitHeld();
+  try{await seedArchive(legacyArchives[0])}finally{release()}
+  await expect(ui.status).toContainText('Raderingen kunde inte bekräftas');
+  await exactArchive(legacyArchives[0]);await unchanged();
+  await removeArchive(legacyArchives[0]);
+  pass('TRANSITION-4B-01-03 legacy archive appearing after confirmation stops original retirement before removal');
   // A lost preflight response has no destructive side effects.
   let lost=false;
   await c.route('**/bridge',async route=>{
@@ -1572,6 +1628,24 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   ui=await getControls();
   const management=ui.account.locator('details:has(> [data-cloud-delete])');
   if(!await management.evaluate(x=>x.open))await management.locator(':scope > summary').click();
+  // With no remaining original, each archive by itself must block both
+  // destructive account controls; no other preflight condition masks it.
+  for(const archive of [['malixRecoveryBackupV1','bare-archive'],...legacyArchives]){
+   await seedArchive(archive);
+   for(const selector of ['[data-cloud-delete]','[data-profile-delete-identity]']){
+    p.once('dialog',d=>d.accept());await ui.account.locator(selector).click();
+    await expect(ui.account.locator('[data-cloud-status]')).toContainText('Radering stoppad');
+    assert.deepEqual((await durable(p)).raw,authority);
+    assert.deepEqual(await row('malix_4b5_state',originalDeleteAccount.id,access),authoritativeCloud);
+    assert.deepEqual(await row('user_app_state',originalDeleteAccount.id,access),oldServer);
+    assert.deepEqual(await row('malix_4b5_state',f.id,await login(f.email)),other);
+    await expect(p.locator('[data-profile-finish-identity]')).toHaveCount(0);
+    await login(originalDeleteAccount.email);
+    await exactArchive(archive);
+   }
+   await fencedArchive(archive);await exactArchive(archive);await removeArchive(archive);
+  }
+  pass('TRANSITION-4B-01-04 bare and scoped archives independently block app-data and permanent identity deletion after original retirement');
   p.once('dialog',d=>d.dismiss());await ui.account.locator('[data-cloud-delete]').click();
   assert.deepEqual(await row('malix_4b5_state',originalDeleteAccount.id,access),authoritativeCloud);
   assert.deepEqual((await durable(p)).raw,authority);
