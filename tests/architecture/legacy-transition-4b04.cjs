@@ -1,6 +1,6 @@
 // Real disposable database + separate loopback HTTP bridge + Chromium.
 'use strict';
-const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),http=require('node:http');
 const {randomUUID,randomBytes}=require('node:crypto'),{spawn,spawnSync}=require('node:child_process');
 const api=new URL(process.env.API_URL),db=new URL(process.env.DB_URL);
 assert.equal(api.href,'http://127.0.0.1:54321/');
@@ -44,32 +44,50 @@ const loaded=async p=>{await expect(p.locator('#malixAuthGate')).toBeHidden({tim
  checked(sql(db,"alter role malix_4b03_bridge login password '"+bridgePassword+"'"));
  assert.equal(checked(sql(bridgeDB,'select current_user')),'malix_4b03_bridge');
  const child=spawn(process.execPath,[path.join(__dirname,'production-bridge-4b03.cjs')],{env:{PATH:process.env.PATH,HOME:process.env.HOME,MALIX_BRIDGE_ANON:anon,MALIX_BRIDGE_DB:bridgeDB.href,MALIX_TEST_SDK:process.env.MALIX_TEST_SDK},stdio:['ignore','pipe','pipe']});
- let browser;
+ let browser,front;
  try{
-  const origin=await new Promise((resolve,reject)=>{let buf='';const timer=setTimeout(()=>reject(Error('bridge startup timeout')),20000);child.stdout.on('data',chunk=>{buf+=chunk;const m=buf.match(/BRIDGE_READY (http:\/\/127\.0\.0\.1:\d+)/);if(m){clearTimeout(timer);resolve(m[1])}});child.once('exit',()=>{clearTimeout(timer);reject(Error('bridge startup failed'))});child.once('error',reject)});
+  const backend=await new Promise((resolve,reject)=>{let buf='';const timer=setTimeout(()=>reject(Error('bridge startup timeout')),20000);child.stdout.on('data',chunk=>{buf+=chunk;const m=buf.match(/BRIDGE_READY (http:\/\/127\.0\.0\.1:\d+)/);if(m){clearTimeout(timer);resolve(m[1])}});child.once('exit',()=>{clearTimeout(timer);reject(Error('bridge startup failed'))});child.once('error',reject)});
+  // Real loopback HTTP delivery for both program generations. The front
+  // is test-only; the restricted bridge still checks Host and Origin.
+  let origin;
+  front=http.createServer((req,res)=>{
+   try{
+    if(req.headers.host!==new URL(origin).host){res.writeHead(403);return res.end()}
+    const u=new URL(req.url,origin);
+    if(u.origin!==origin){res.writeHead(403);return res.end()}
+    if(u.pathname.startsWith('/legacy/')){
+     const name=decodeURIComponent(u.pathname.slice('/legacy'.length));
+     res.setHeader('Cache-Control','no-store');
+     if(name==='/cloud-config.js'){res.setHeader('Content-Type',mime['.js']);return res.end('window.MALIX_CLOUD='+JSON.stringify({url:api.origin,anonKey:anon})+';')}
+     const f=path.resolve(legacyRoot,'.'+name);
+     if(!f.startsWith(legacyRoot+path.sep)||name.split('/').some(v=>v.startsWith('.'))||!fs.existsSync(f)||!fs.statSync(f).isFile()){res.writeHead(404);return res.end('not found')}
+     res.setHeader('Content-Type',mime[path.extname(f)]||'application/octet-stream');return fs.createReadStream(f).pipe(res);
+    }
+    const headers={...req.headers,host:new URL(backend).host};
+    if(headers.origin===origin)headers.origin=backend;
+    else if(headers.origin){res.writeHead(403);return res.end()}
+    const outgoing=http.request(new URL(u.pathname+u.search,backend),{method:req.method,headers},r=>{res.writeHead(r.statusCode,r.headers);r.pipe(res)});
+    outgoing.on('error',()=>{if(!res.headersSent)res.writeHead(502);res.end()});req.pipe(outgoing);
+   }catch{res.writeHead(400);res.end()}
+  });
+  origin=await new Promise((resolve,reject)=>front.listen(0,'127.0.0.1',()=>resolve('http://127.0.0.1:'+front.address().port)).once('error',reject));
   const a=await auth('old-a-'+randomUUID()+'@example.invalid'),b=await auth('old-b-'+randomUUID()+'@example.invalid');
   const base=await seed(a,original),other=await seed(b,{[TIME]:JSON.stringify([event('other-account')])});
   browser=await chromium.launch();
   async function device(){
-   const c=await browser.newContext({serviceWorkers:'block'}),d={c,legacy:true};
+   const c=await browser.newContext({serviceWorkers:'block'}),d={c};
    await c.route('**/*',async r=>{
     const u=new URL(r.request().url());
     if(u.href==='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2')return r.fulfill({status:200,contentType:mime['.js'],body:sdk});
-    if(u.origin===api.origin)return r.continue();
-    if(u.origin!==origin)return r.abort();
-    if(!d.legacy)return r.continue();
-    const name=decodeURIComponent(u.pathname);
-    if(name==='/cloud-config.js')return r.fulfill({status:200,contentType:mime['.js'],body:'window.MALIX_CLOUD='+JSON.stringify({url:api.origin,anonKey:anon})+';'});
-    const f=path.resolve(legacyRoot,'.'+(name==='/'?'/index.html':name));
-    if(!f.startsWith(legacyRoot+path.sep)||name.split('/').some(v=>v.startsWith('.'))||!fs.existsSync(f)||!fs.statSync(f).isFile())return r.fulfill({status:404,body:''});
-    return r.fulfill({status:200,contentType:mime[path.extname(f)]||'application/octet-stream',headers:{'Cache-Control':'no-store'},body:fs.readFileSync(f)});
+    if([api.origin,origin].includes(u.origin))return r.continue();
+    return r.abort();
    });return d;
   }
   async function openOld(d,account=a,legacyRow=base){
    const p=await d.c.newPage();
    // An already used legacy device has a verified owner and common base.
    // Fixture bytes come from the disposable account's actual server row.
-   await p.goto(origin+'/missing-fixture');
+   await p.goto(origin+'/legacy/missing-fixture');
    await p.evaluate(async({id,legacyRow})=>{
     const {state:raw,updated_at:version}=legacyRow;
     for(const [k,v] of Object.entries(raw))localStorage.setItem(k,v);
@@ -79,8 +97,9 @@ const loaded=async p=>{await expect(p.locator('#malixAuthGate')).toBeHidden({tim
     localStorage.setItem('malix-cloud-meta-v2',JSON.stringify({userId:id,lastSeenRemoteAt:version,lastSyncedSnapshotHash:hash,lastSyncedSnapshot:raw}));
    },{id:account.id,legacyRow});
    p.on('pageerror',e=>console.log('LEGACY PAGE ERROR '+e.name+' '+e.message.slice(0,200)));
+   p.on('requestfailed',r=>{if(r.url().startsWith(api.origin))console.log('LEGACY AUTH NETWORK '+new URL(r.url()).pathname+' '+r.failure()?.errorText)});
    p.on('response',r=>{if(r.url().startsWith(api.origin+'/auth/v1/'))console.log('LEGACY AUTH HTTP '+new URL(r.url()).pathname+' '+r.status())});
-   await p.goto(origin+'/index.html');await login(p,account);
+   await p.goto(origin+'/legacy/index.html');await p.waitForFunction(()=>window.malixEntitlement?.authReady===true);await login(p,account);
    try{await expect(p.locator('#malixAuthGate')).toBeHidden({timeout:30000});await p.waitForFunction(()=>window.malixAccountDataReady?.(true)===true)}
    catch(e){console.log('LEGACY GATE '+JSON.stringify(await p.locator('[data-gate-status]').textContent().catch(()=>null)));throw e}
    assert.deepEqual(await raw(p),legacyRow.state);return p
@@ -88,7 +107,6 @@ const loaded=async p=>{await expect(p.locator('#malixAuthGate')).toBeHidden({tim
   const live=await device(),offline=await device(),old=await openOld(live),late=await openOld(offline);
   await offline.c.setOffline(true);await append(late,'offline-old');const offlineRaw=await raw(late);
   assert.deepEqual(ids(offlineRaw),['initial','offline-old']);
-  live.legacy=false;
   const fresh=await live.c.newPage();await fresh.goto(origin+'/index.html');await login(fresh,a);await loaded(fresh);
   assert.deepEqual(await fresh.evaluate(()=>malixActiveStorage.snapshot()),original);
   assert.deepEqual(await raw(old),original);
@@ -126,7 +144,7 @@ const loaded=async p=>{await expect(p.locator('#malixAuthGate')).toBeHidden({tim
   await late.evaluate(()=>document.querySelector('[data-cloud-logout]').click());
   await expect(late.locator('[data-cloud-status]')).toContainText('Utloggningen kunde inte slutföras säkert.',{timeout:15000});await expect(late.locator('#malixAuthGate')).toBeHidden();assert.deepEqual(await raw(late),offlineRaw);
   pass('04 repeated reconnect and old logout attempt preserve offline raw; new authority unchanged');
-  await late.close();offline.legacy=false;
+  await late.close();
   const foreign=await offline.c.newPage();await foreign.goto(origin+'/index.html');await login(foreign,b);
   await expect(foreign.locator('[data-gate-status]')).toContainText('Övergången är inte klar.',{timeout:45000});
   assert.equal(await foreign.evaluate(()=>malixActiveStorage.ready()),false);
@@ -149,5 +167,5 @@ const loaded=async p=>{await expect(p.locator('#malixAuthGate')).toBeHidden({tim
   assert.deepEqual(await row(a,'malix_4b5_state'),merged);
   assert.deepEqual(await raw(returning),offlineRaw);assert.deepEqual(await row(a,'user_app_state'),base);assert.deepEqual(await row(b,'user_app_state'),other);
   pass('06 lost committed import response, stopped startup, reload resumes exactly once; both profiles and other account retain data');
- }finally{if(browser)await browser.close();child.kill();await new Promise(resolve=>{if(child.exitCode!==null||child.signalCode!==null)resolve();else child.once('exit',resolve)})}
+ }finally{if(browser)await browser.close();if(front)await new Promise(resolve=>front.close(resolve));child.kill();await new Promise(resolve=>{if(child.exitCode!==null||child.signalCode!==null)resolve();else child.once('exit',resolve)})}
 })().catch(e=>{console.error(e.message);process.exitCode=1});
