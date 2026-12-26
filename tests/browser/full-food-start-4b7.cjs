@@ -84,7 +84,7 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
    if(u.pathname==='/bridge'&&(idb||profile))return route.continue();
    if(u.pathname==='/index.html')return route.continue();
    if(file==='cloud-config.js'&&!idb)return route.fulfill({contentType:'text/javascript',body:'window.MALIX_CLOUD='+JSON.stringify({url:api.origin,anonKey:anon,profileMigrationTest:profile})+';'});
-   if(file==='styles.css'||imports.includes(file)||(files.includes(file)&&file!=='cloud-config.js')||((idb||profile)&&file==='storage-transaction.js'))
+   if(file==='profile-release.js'||file==='styles.css'||imports.includes(file)||(files.includes(file)&&file!=='cloud-config.js')||((idb||profile)&&file==='storage-transaction.js'))
     return route.fulfill({path:path.join(root,file),contentType:file.endsWith('.css')?'text/css':'text/javascript'});
    return route.fulfill({status:404,body:''});
   });
@@ -980,6 +980,23 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
  let profileTarget=index;
  for(const tag of tags.slice(1))profileTarget=profileTarget.replace(tag[0],'');
  profileTarget=profileTarget.replace(tags[0][0],()=>'<script src="/storage-transaction.js"></script><script src="'+cdn+'"></script><script>window.MALIX_TRANSACTIONAL_TEST='+JSON.stringify(profileConfig)+'</script><script src="/cloud-sync.js"></script>');
+ // New release path remains a separate test document. The checked-in
+ // ordinary index and all existing isolated tests keep their startup.
+ const releaseManifest=JSON.parse(fs.readFileSync(path.join(root,'profile-release-manifest.json'),'utf8'));
+ const hash=bytes=>require('node:crypto').createHash('sha256').update(bytes).digest('hex');
+ assert.deepEqual(releaseManifest.modules,profileConfig.profileModules.map(fileOf));
+ assert.deepEqual(releaseManifest.imports,imports);
+ for(const [name,digest] of Object.entries(releaseManifest.files))
+  assert.equal(hash(fs.readFileSync(path.join(root,name))),digest,'release manifest '+name);
+ const loaderIntegrity='sha256-'+require('node:crypto').createHash('sha256').update(fs.readFileSync(path.join(root,'profile-release.js'))).digest('base64');
+ const sdkSpec={name:'profile-sdk.js',sha256:hash(sdk)};
+ const releaseMarkup='<section id="malixReleaseBlocked" role="status">Kontrollerar programversionen. Om appen inte startar, ladda om sidan.</section>'+
+  '<script>document.querySelector("main").hidden=true;document.querySelector("main").inert=true;</script>'+
+  '<script src="/profile-release.js?v='+releaseManifest.generation+'" integrity="'+loaderIntegrity+'"></script>'+
+  '<script>if(window.MalixProfileRelease){window.MalixProfileRelease.start('+JSON.stringify(releaseManifest)+','+JSON.stringify(profileConfig)+','+JSON.stringify(sdkSpec)+')}else document.getElementById("malixReleaseBlocked").textContent="Appstarten stoppades. Programversionen kunde inte verifieras. Ladda om sidan.";</script>';
+ let versionedTarget=index;
+ for(const tag of tags.slice(1))versionedTarget=versionedTarget.replace(tag[0],'');
+ versionedTarget=versionedTarget.replace(tags[0][0],()=>releaseMarkup);
  const f=await newFixture('profile-upgrade',source),one=await boot(false,true),late=await boot(false,true);
  async function loginForm(page,account,secret=password){
   await page.locator('[data-gate-email]').fill(account.email);
@@ -2774,4 +2791,56 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   }finally{await foreign.c.close()}
 
  }finally{documents.set('/index.html',target);await initialA.c.close();await initialB.c.close()}
+
+ // TRANSITION-4B-02: actual new loader with full pinned module and import
+ // chain. Use a disposable account, not any production storage.
+ const releaseAccount=await newFixture('profile-release-4b02',source);
+ const releasePage=await boot(false,true);
+ try{
+  const {p,c}=releasePage,token=await login(releaseAccount.email);
+  await loginForm(p,releaseAccount);await expect(p.locator('#malixAuthGate')).toBeHidden({timeout:30000});
+  await p.waitForFunction(()=>window.malixAccountDataReady?.(true));
+  const original=await sourceMap(p),legacy=await row('user_app_state',releaseAccount.id,token);
+  await p.goto('about:blank');documents.set('/index.html',versionedTarget);
+  await profileOpen(p);await loginForm(p,releaseAccount);await loaded(p);
+  assert.equal(await p.evaluate(()=>window.MalixProfileRelease.generation),releaseManifest.generation);
+  assert.equal(await p.evaluate(()=>Array.from(document.scripts).filter(s=>s.src.startsWith('blob:')).length),releaseManifest.modules.length+releaseManifest.imports.length+3);
+  assert.deepEqual(await sourceMap(p),original);
+  assert.deepEqual(await row('user_app_state',releaseAccount.id,token),legacy);
+  pass('TRANSITION-4B-02-01 verified generation loads real coordinator, modules and dynamic recipe imports; original stays intact');
+  // Open a stale source route only after the healthy page is running.
+  // Existing healthy page keeps its already verified immutable scripts.
+  await c.setOffline(true);
+  await list(p,'Osynkad uppgift före versionsfel');
+  const pending=await durable(p);assert.equal(pending.dirty,true);
+  await p.evaluate(()=>localStorage['malixRecoveryBackupV1:unknown']='{exact legacy archive');
+  const saved=await p.evaluate(()=>Object.fromEntries(Object.keys(localStorage).map(k=>[k,localStorage[k]])));
+  // A new document must not mount the coordinator or fall back on any
+  // damaged/missing byte, even though its session and local data exist.
+  await p.goto('about:blank');await c.setOffline(false);
+  const cloudBefore=await row('malix_4b5_state',releaseAccount.id,token);
+  for(const [file,kind] of [['cloud-sync.js','old'],['self-care.js','old'],['recipe-breakfast-expansion.js','missing'],['storage-transaction.js','abort']]){
+   const pattern='**/'+file+'?v='+releaseManifest.generation;
+   const bad=route=>kind==='abort'?route.abort('failed'):route.fulfill({status:kind==='missing'?404:200,contentType:'text/javascript',body:'window.staleExecuted=true;localStorage.setItem("malix-synthetic","old-write");'});
+   await c.route(pattern,bad);
+   await p.goto(origin+'/index.html');
+   await expect(p.locator('#malixReleaseBlocked')).toContainText('Appstarten stoppades',{timeout:35000});
+   await expect(p.locator('main')).toBeHidden();
+   assert.equal(await p.evaluate(()=>!!window.malixTransactionalCloud||!!window.staleExecuted||!!window.MALIX_TRANSACTIONAL_TEST),false);
+   assert.deepEqual(await p.evaluate(()=>Object.fromEntries(Object.keys(localStorage).map(k=>[k,localStorage[k]]))),saved);
+   assert.deepEqual(await row('malix_4b5_state',releaseAccount.id,token),cloudBefore);
+   await c.unroute(pattern,bad);
+  }
+  pass('TRANSITION-4B-02-02 stale coordinator/module, missing dynamic import and aborted storage script stop before any execution, no original or cloud changes');
+  await p.addInitScript(()=>Object.defineProperty(navigator,'onLine',{get:()=>false}));
+  await p.goto(origin+'/index.html');
+  await expect(p.locator('#malixReleaseBlocked')).toContainText('Appstarten stoppades');
+  assert.equal(await p.evaluate(()=>!!window.malixTransactionalCloud),false);
+  assert.deepEqual(await p.evaluate(()=>Object.fromEntries(Object.keys(localStorage).map(k=>[k,localStorage[k]]))),saved);
+  // Read the durable database without booting any application JS.
+  const current=await durable(p);
+  assert.deepEqual(current,pending);
+  assert.deepEqual(await row('malix_4b5_state',releaseAccount.id,token),cloudBefore);
+  pass('TRANSITION-4B-02-03 offline restart refuses mixed or partial startup; unsynced IDB, original, backup and receipt preserved');
+ }finally{documents.set('/index.html',target);await releasePage.c.close()}
 };

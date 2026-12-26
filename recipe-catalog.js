@@ -49,10 +49,12 @@
   // after DOMContentLoaded. Wait for its actual script barrier, rather
   // than starting the import chain before the canonical catalogue exists.
   const profileStart=location.hostname==='127.0.0.1'&&window.MALIX_TRANSACTIONAL_TEST?.profileMigration===true;
+  const profileScript = src => profileStart&&window.MALIX_TRANSACTIONAL_TEST.profileRelease
+    ? window.MalixProfileRelease.url(src) : src;
   const loadBreakfastExpansion = () => {
     if (document.querySelector('script[data-breakfast-expansion]')) return;
     const breakfast = document.createElement('script');
-    breakfast.src = 'recipe-breakfast-expansion.js?v=20261007-1105';
+    breakfast.src = profileScript('recipe-breakfast-expansion.js?v=20261007-1105');
     breakfast.dataset.breakfastExpansion = 'true';
     if(profileStart)breakfast.addEventListener('load',()=>{
       if(window.MalixCombinedCanonicalRecipeCatalog?.info?.breakfastExpansion>0)
@@ -69,7 +71,7 @@
       return;
     }
     const batch = document.createElement('script');
-    batch.src = 'recipe-wikibooks-batch2.js?v=20261007-0635';
+    batch.src = profileScript('recipe-wikibooks-batch2.js?v=20261007-0635');
     batch.dataset.wikibooksBatch2 = 'true';
     batch.addEventListener('load', loadBreakfastExpansion, { once: true });
     document.head.appendChild(batch);
@@ -84,7 +86,7 @@
       else existingPilot.addEventListener('load', loadWikibooksBatch2, { once: true });
     } else {
       const script = document.createElement('script');
-      script.src = 'recipe-wikibooks-pilot.js?v=20261006-1005';
+      script.src = profileScript('recipe-wikibooks-pilot.js?v=20261006-1005');
       script.dataset.wikibooksPilot = 'true';
       script.addEventListener('load', loadWikibooksBatch2, { once: true });
       document.head.appendChild(script);

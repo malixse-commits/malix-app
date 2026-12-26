@@ -390,6 +390,7 @@
   // Reuse the exact existing mergeSnapshotsV1 policy above.
   function startTransactionalIntegration(config){
     if(location.hostname!=='127.0.0.1'||new URL(config.url).origin!=='http://127.0.0.1:54321'||new URL(config.bridge,location.origin).origin!==location.origin||!window.MalixTransactionalStorage||!window.supabase)throw Error('integration-only');
+    if(config.profileRelease&&(!window.MalixProfileRelease?.ready()||window.MalixProfileRelease.generation!==config.profileRelease))throw Error('profile-release-unverified');
     const sdk=window.supabase.createClient(config.url,config.anonKey,{auth:{persistSession:true,autoRefreshToken:!config.manualTest,detectSessionInUrl:false,storage:sessionStorage}});
     let proof=null,access=null,generation=0,busy=false,conflict=null,expiryTimer=null,syncTimer=null,gateOpen=null,refreshing=false,waking=false,offlineInterval=!navigator.onLine;const automatic=!config.manualTest;
     const store=window.MalixTransactionalStorage.mountForIntegration({name:config.name,profileMigration:config.profileMigration===true,session:()=>proof,cloudMerge:mergeSnapshotsV1,refreshFoodPlan:config.foodKitchen===true?refreshKitchenPlan:null});
@@ -588,7 +589,7 @@
           if(document.readyState==='loading')await new Promise(r=>document.addEventListener('DOMContentLoaded',r,{once:true}));
           for(const src of config.profileModules){
             guard(g);
-            await new Promise((resolve,reject)=>{const script=document.createElement('script');script.src=src;script.onload=resolve;script.onerror=()=>reject(fail('profile-module-load'));document.body.appendChild(script)});
+            await new Promise((resolve,reject)=>{const script=document.createElement('script');if(config.profileRelease)script.dataset.releaseFile=src.split('?')[0];script.src=config.profileRelease?window.MalixProfileRelease.url(src):src;script.onload=resolve;script.onerror=()=>reject(fail('profile-module-load'));document.body.appendChild(script)});
           }
           if(config.profileModules.some(x=>x.split('?')[0]==='recipe-catalog.js')){
             await new Promise((resolve,reject)=>{
