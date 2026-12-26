@@ -65,3 +65,9 @@ Utvecklare redovisar reproduktion och verifiering, granskare beslutar oberoende 
 ## Rekommenderat nästa avgränsade uppdrag efter planens godkännande
 
 Börja med P1–P2 som krav- och flödeskartläggning (gamla klienter, bevarande, kontovis redo-beslut och skyddad hantering av osynkat/konflikt). Identifiera exakt var ett nytt riktat reproduktionsprov behövs; utvärdera läs-/utloggningsgränsen utan att lova fjärrstyrning. Ingen tidigare godkänd testsvit körs om utan konkret ändring/risk. Lämna avgränsade acceptanskriterier till granskaren innan förändring. P3–P6 planeras därefter med separata tillstånd och underlag.
+
+## 8. P0 granskningsbeslut och separat funktionsarbete före publicering
+
+Enligt granskarens överlämnade beslut är P0 (granskad commit `bb6070a33d9a9ba244265ab067fe8579c1a7989f`) godkänd för dokumentation och kartläggning av P1–P2, inte för implementation, testkörning eller produktionsåtgärd. Den samlade [P1–P2-rapporten](PRODUCTION-TRANSITION-4B-P1-P2.md) innehåller föreslagna acceptanskriterier, användarväg och riktade verifieringsbehov; den inväntar eget beslut. P3–P7 behåller sina spärrar.
+
+**Separat kommande utvecklingsmoment – Malixmynten och pokalerna.** Appägaren har uttryckligen begärt att båda funktionerna kvarstår i planeringen. När återstående säkerhetskrav är uppfyllda ska ett avgränsat uppdrag tas fram, utvecklas och oberoende granskas före publicering. Det är ett eget funktionsarbete, inte en del av P1–P2 och inte en genväg förbi 4B/4C, återgång eller produktionsbeslut. Eventuell ny användardata, lagring och synk måste följa då godkända säkerhetskrav. Utformning, omfattning och acceptanskriterier fastställs senare med appägaren; ingen funktion implementeras här. Publicering får inte ske enbart för att P1–P7 är godkända om detta separat planerade moment inte har behandlats och godkänts.
