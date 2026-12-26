@@ -31,6 +31,8 @@ jobs:
           set -euo pipefail
           git rev-parse HEAD
           test "$(git -C legacy-4b04 rev-parse HEAD)" = 2cb3175550584e9d1e3e412065f5c569cfb3b702
+          node --check cloud-sync.js
+          node --check storage-transaction.js
           node --check tests/architecture/missing-original-4b04-08.cjs
           npm install --prefix "$RUNNER_TEMP/malix-tools" --no-audit --no-fund --save-exact supabase@2.122.0 @playwright/test@1.56.1
           echo "$RUNNER_TEMP/malix-tools/node_modules/.bin" >> "$GITHUB_PATH"
