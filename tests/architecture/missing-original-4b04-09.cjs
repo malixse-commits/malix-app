@@ -277,6 +277,27 @@ const loaded=async p=>{await expect(p.locator('#malixAuthGate')).toBeHidden({tim
    pass('05 stale in-flight server review cannot authorize a receipt or overwrite newer authority')
   }
   await stale.d.c.close();
+  // A complete historical receipt can exist if authority changes just
+  // after the native IDB commit. It must not be a gate authorization.
+  const postFixture=await fixture('post-commit'),post=await setup(postFixture.account,postFixture.base);await clearOld(post);
+  p=await loginNew(post,postFixture.account);await review(p);
+  let reads=0,arrive,release;
+  const arrived=new Promise(r=>arrive=r),released=new Promise(r=>release=r);
+  await p.route(origin+'/bridge',async route=>{
+   if(route.request().postDataJSON()?.action==='missing-original-review'&&++reads===3){arrive();await released}
+   return route.continue()
+  });
+  await p.locator('[data-missing-original-confirm]').click();
+  await Promise.race([arrived,new Promise((_,j)=>setTimeout(()=>j(Error('post-commit verification not reached')),20000))]);
+  const postRecord=await idb(post.probe);assert.ok(postRecord.missingOriginal);
+  for(const [k,v] of Object.entries(post.durable))if(!['session','revision'].includes(k))same(postRecord[k],v,'post-commit preserved '+k);
+  const postNewer={...original,[TIME]:JSON.stringify([event('initial'),event('server-newer-after-local-commit')])};
+  assert.ok((await serverAction(postFixture.account,'save',{expected:post.active.updated_at,state:postNewer})).ok);
+  release();await blocked(p);same(await idb(post.probe),postRecord);
+  same((await authority(postFixture.account)).state,postNewer);same(transition(postFixture.account),post.receipt);
+  await p.close();p=await loginNew(post,postFixture.account);await blocked(p);same(await idb(post.probe),postRecord);
+  pass('07 server changes after local receipt commit: complete historical receipt retained but no gate opening or overwrite, later login remains blocked');
+  await post.d.c.close();
   assert.deepEqual(failures,[],'reproduced unsafe authorizations');
  }finally{if(browser)await browser.close();if(front)await new Promise(resolve=>front.close(resolve));child.kill();await new Promise(resolve=>{if(child.exitCode!==null||child.signalCode!==null)resolve();else child.once('exit',resolve)})}
 })().catch(e=>{console.error(e.message);process.exitCode=1});
