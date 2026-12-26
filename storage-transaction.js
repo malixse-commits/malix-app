@@ -223,6 +223,10 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null,refreshFo
  function receiveRecovery(start,evidence){
   check(rawOK(start?.raw)&&rawOK(evidence?.raw)&&typeof evidence.id==='string'&&typeof evidence.preparationId==='string'&&typeof evidence.version==='string'&&evidence.owner===session()?.owner,'invalid-recovery-result');
   const a=copy(start),b=copy(evidence);
+  // Advanced reception records the historical receipt without applying its
+  // raw snapshot. The explicitly reviewed current server revision is the base.
+  check(!b.current||(rawOK(b.current.raw)&&typeof b.current.version==='string'&&b.current.version!==b.version),'invalid-recovery-result');
+  const current=b.current||{version:b.version,raw:b.raw};
   return run('readwrite',(r,s)=>{
    authorized(r,s);check(b.owner===s.owner&&a.token?.owner===r.owner&&a.token?.session===r.session&&a.token?.epoch===r.epoch,'account-or-session');
    if(r.receivedRecovery?.id===b.id){
@@ -234,9 +238,9 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null,refreshFo
    check((r.receivedRecovery?.id??null)===(b.previousResultId??null)&&
      (a.receivedRecovery?.id??null)===(r.receivedRecovery?.id??null),'recovery-generation');
    check(sameToken(a.token,token(r))&&exact(a.raw,r.raw)&&JSON.stringify(a.base)===JSON.stringify(r.base),'recovery-local-conflict','Lokala uppgifter ändrades. Återställningen väntar; alla uppgifter finns kvar.');
-   const backup={id:crypto.randomUUID(),sourceId:b.id,choice:'local',owner:r.owner,raw:copy(r.raw),base:copy(r.base),dirty:r.dirty,createdAt:new Date().toISOString(),kind:'before-server-recovery',...(r.receivedRecovery?{previousRecovery:copy(r.receivedRecovery)}:{})};
-   const marker={id:b.id,preparationId:b.preparationId,version:b.version,backupId:backup.id};
-   const next={...r,revision:r.revision+1,raw:copy(b.raw),base:{version:b.version,raw:copy(b.raw)},dirty:false,receivedRecovery:marker,recoveries:[...(r.recoveries||[]),backup]};
+   const backup={id:crypto.randomUUID(),sourceId:b.id,choice:'local',owner:r.owner,raw:copy(r.raw),base:copy(r.base),dirty:r.dirty,createdAt:new Date().toISOString(),kind:'before-server-recovery',...(r.receivedRecovery?{previousRecovery:copy(r.receivedRecovery)}:{}),...(b.current?{historicalResult:{id:b.id,version:b.version,raw:copy(b.raw)}}:{})};
+   const marker={id:b.id,preparationId:b.preparationId,version:b.version,backupId:backup.id,...(b.current?{receptionVersion:current.version}:{})};
+   const next={...r,revision:r.revision+1,raw:copy(current.raw),base:{version:current.version,raw:copy(current.raw)},dirty:false,receivedRecovery:marker,recoveries:[...(r.recoveries||[]),backup]};
    return{record:next,result:{status:'received',token:token(next),receipt:copy(marker)},write:true};
   })
  }

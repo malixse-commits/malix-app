@@ -2232,20 +2232,136 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
    const beforeHistorical=await durable(independent.p);
    assert.deepEqual(await localAction(independent.p,'receiveRecoveryResult'),{ok:false,code:'recovery-server-advanced'});
    assert.deepEqual(await durable(independent.p),beforeHistorical);
-   // RECOVERY-ADVANCED-4B reproduction: actual UI has no safe continuation
-   // even though the historical server result and newer server data exist.
+   // The old generic receive entry remains fenced. The new path reviews
+   // exact current server data and current local data, and requires its own
+   // confirmation. It is local-only, never an apply or save request.
+   const advancedToken=await login(conflictAccount.email),advancedOtherToken=await login(f.email);
    const advancedPanel=await panel(independent.p);
    await advancedPanel.locator('summary').filter({hasText:'Konflikter och återställningskopior'}).click();
    await advancedPanel.locator('[data-profile-conflicts]').click();
    const advancedStatus=advancedPanel.locator('[data-recovery-preparation-status]');
+   const advancedClick=selector=>advancedPanel.locator(selector).click();
+   const refreshAdvanced=async()=>{
+    await advancedClick('[data-recovery-preparation-refresh]');
+    await expect(advancedPanel.locator('[data-recovery-advanced-review]')).toBeVisible();
+   };
+   const reviewAdvanced=async()=>{
+    await advancedClick('[data-recovery-advanced-review]');
+    await expect(advancedPanel.locator('[data-recovery-advanced-confirm]')).toBeVisible();
+   };
+   const confirmAdvanced=()=>advancedClick('[data-recovery-advanced-confirm]');
    await expect(advancedStatus).toContainText('Serveråterställningen är verifierad.');
    await expect(advancedStatus).toContainText('Återställningen är ofullständig på denna enhet.');
    await expect(advancedStatus).toContainText('Serverversionen har ändrats. Ingen äldre kopia tillämpas.');
-   await expect(advancedPanel.locator('[data-recovery-preparation-controls] button')).toHaveCount(0);
-   assert.deepEqual(await durable(independent.p),beforeHistorical);
-   assert.deepEqual(await row('malix_4b5_state',conflictAccount.id,returnSession),lastActive);
-   assert.deepEqual(await preparedRequest(freshReader,'read-recovery-result',{id:restorePrep.id}),exact);
-   pass('RECOVERY-ADVANCED-4B REPRO: verified historical result and newer server data, safe fence but no continuation on unreceived device');
+   await expect(advancedPanel.locator('[data-recovery-receive],[data-recovery-apply]')).toHaveCount(0);
+   await expect(advancedPanel.locator('[data-recovery-advanced-review]')).toBeVisible();
+   await independent.p.evaluate(async d=>{await malixActiveStorage.adjustWater(d,100)},today);
+   const dirty=await durable(independent.p);assert.equal(dirty.dirty,true);assert.notDeepEqual(dirty.raw,beforeHistorical.raw);
+   await reviewAdvanced();
+   assert.deepEqual(JSON.parse(await advancedStatus.locator('pre').nth(0).textContent()),exact.result.raw);
+   assert.deepEqual(JSON.parse(await advancedStatus.locator('pre').nth(1).textContent()),lastActive.state);
+   assert.deepEqual(JSON.parse(await advancedStatus.locator('pre').nth(2).textContent()),dirty.raw);
+   await advancedClick('[data-recovery-advanced-back]');
+   await expect(advancedPanel.locator('[data-recovery-advanced-confirm]')).toHaveCount(0);
+   assert.deepEqual(await durable(independent.p),dirty);
+   assert.deepEqual(await row('malix_4b5_state',conflictAccount.id,advancedToken),lastActive);
+   await reviewAdvanced();
+   await independent.c.setOffline(true);
+   await expect(advancedPanel.locator('[data-recovery-advanced-confirm]')).toHaveCount(0);
+   await independent.c.setOffline(false);await refreshAdvanced();
+   await expect(advancedPanel.locator('[data-recovery-advanced-confirm]')).toHaveCount(0);
+   assert.deepEqual(await durable(independent.p),dirty);
+   pass('RECOVERY-ADVANCED-4B-01 verified historical/current/local snapshots, separate confirmation; cancellation and offline preserve unsynced data');
+
+   // Actual already-received device saves an ordinary newer user entry
+   // while the first device's reviewed reception response is held.
+   await reviewAdvanced();
+   holdProfileResponse('read-recovery-reception');
+   await confirmAdvanced();await waitHeld();
+   await olderA.p.evaluate(async d=>{await malixActiveStorage.adjustWater(d,200)},today);
+   const writerDraft=await durable(olderA.p);
+   for(let i=0;i<20;i++){
+    const result=await localAction(olderA.p,'synchronize');
+    if(result.ok&&result.value==='synced')break;
+    assert.ok(result.ok&&result.value==='local-pending',JSON.stringify(result));
+    await new Promise(resolve=>setTimeout(resolve,100));
+   }
+   const newer=await row('malix_4b5_state',conflictAccount.id,advancedToken);
+   assert.notEqual(newer.updated_at,lastActive.updated_at);
+   assert.equal(newer.state['malix-water-v1'],writerDraft.raw['malix-water-v1']);
+   assert.equal(newer.state['malix-recovery-2d-after'],lastActive.state['malix-recovery-2d-after']);
+   release();
+   await expect(advancedStatus).toContainText('Mottagningen kunde inte verifieras');
+   assert.deepEqual(await durable(independent.p),dirty);
+   assert.deepEqual(await row('malix_4b5_state',conflictAccount.id,advancedToken),newer);
+   pass('RECOVERY-ADVANCED-4B-02 verified second device saves during reception; stale reviewed server version rejected, both devices retained');
+
+   // Local concurrent write after the user confirmed, followed by a lost
+   // read/reload and injected real IDB put abort. All retries need new review.
+   const concurrent=await independent.c.newPage();
+   const advancedSession=await independent.p.evaluate(()=>Object.fromEntries(Object.entries(sessionStorage).filter(([k])=>/^sb-.*-auth-token$/.test(k))));
+   await concurrent.addInitScript(values=>{for(const [k,v] of Object.entries(values))sessionStorage.setItem(k,v)},advancedSession);
+   await concurrent.goto(origin+'/index.html');await loaded(concurrent);
+   let changed;
+   try{
+    await independent.p.bringToFront();await refreshAdvanced();await reviewAdvanced();
+    holdProfileResponse('read-recovery-reception');await confirmAdvanced();await waitHeld();
+    await concurrent.evaluate(async d=>{await malixActiveStorage.adjustWater(d,125)},today);
+    changed=await durable(concurrent);release();
+    await expect(advancedStatus).toContainText('Mottagningen kunde inte verifieras');
+    assert.deepEqual(await durable(independent.p),changed);
+   }finally{await concurrent.close()}
+   await refreshAdvanced();await reviewAdvanced();
+   holdProfileResponse('read-recovery-reception');await confirmAdvanced();await waitHeld();
+   await independent.p.goto('about:blank');release();
+   await independent.p.goto(origin+'/index.html');await loaded(independent.p);
+   // Locators re-resolve against the new document, but the panel must be open.
+   const reopened=await panel(independent.p);
+   await reopened.locator('summary').filter({hasText:'Konflikter och återställningskopior'}).click();
+   await reopened.locator('[data-profile-conflicts]').click();
+   await expect(advancedPanel.locator('[data-recovery-advanced-review]')).toBeVisible();
+   await expect(advancedPanel.locator('[data-recovery-advanced-confirm]')).toHaveCount(0);
+   assert.deepEqual(await durable(independent.p),changed);
+   await reviewAdvanced();
+   await independent.p.evaluate(()=>{
+    const put=IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put=function(value,key){
+     const result=put.apply(this,arguments);
+     if(this.name==='records'&&key==='active'&&value.receivedRecovery?.receptionVersion){IDBObjectStore.prototype.put=put;this.transaction.abort()}
+     return result;
+    };
+   });
+   await confirmAdvanced();await expect(advancedStatus).toContainText('Mottagningen kunde inte verifieras');
+   assert.deepEqual(await durable(independent.p),changed);
+   assert.deepEqual(await row('malix_4b5_state',conflictAccount.id,advancedToken),newer);
+   pass('RECOVERY-ADVANCED-4B-03 concurrent local tab, lost reply, reload and atomic IDB abort preserve complete record and require new review');
+
+   await refreshAdvanced();await reviewAdvanced();await confirmAdvanced();
+   await expect(advancedStatus).toContainText('Mottagningen av nyare serveruppgifter är genomförd på denna enhet',{timeout:20000});
+   const received=await durable(independent.p);
+   assert.deepEqual(received.raw,newer.state);assert.equal(received.dirty,false);
+   assert.deepEqual(received.base.raw,newer.state);assert.equal(Date.parse(received.base.version),Date.parse(newer.updated_at));
+   assert.equal(received.receivedRecovery.id,exact.result.id);
+   assert.equal(received.receivedRecovery.version,exact.result.applied_version);
+   assert.equal(Date.parse(received.receivedRecovery.receptionVersion),Date.parse(newer.updated_at));
+   assert.deepEqual(received.conflicts,changed.conflicts);
+   assert.deepEqual(received.recoveries.slice(0,-1),changed.recoveries||[]);
+   const archived=received.recoveries.at(-1);
+   assert.deepEqual(archived.raw,changed.raw);assert.deepEqual(archived.base,changed.base);assert.equal(archived.dirty,true);
+   assert.deepEqual(archived.historicalResult,{id:exact.result.id,version:exact.result.applied_version,raw:exact.result.raw});
+   assert.deepEqual(await row('malix_4b5_state',conflictAccount.id,advancedToken),newer);
+   assert.deepEqual(await preparedRequest(advancedToken,'read-recovery-result',{id:restorePrep.id}),exact);
+   assert.deepEqual(await sourceMap(olderA.p),origA);assert.deepEqual(await sourceMap(olderB.p),origB);
+   assert.equal((await localAction(independent.p,'receiveRecoveryResult')).value.status,'already-received');
+   assert.deepEqual(await durable(independent.p),received);
+   await independent.p.reload();await loaded(independent.p);
+   assert.deepEqual(await durable(independent.p),received);
+   const locked=await durable(independent.p);await call(independent.p,'suspend');
+   const wrong=await independent.p.evaluate(async({email,password})=>{try{await malixTransactionalCloud.signIn(email,password);return 'incorrect-success'}catch(e){return e.code}}, {email:f.email,password});
+   assert.ok(['foreign-local-state','profile-owner-or-journal'].includes(wrong),wrong);
+   assert.deepEqual(await durable(independent.p),locked);
+   assert.deepEqual(await row('malix_4b5_state',f.id,advancedOtherToken),otherBefore);
+   pass('RECOVERY-ADVANCED-4B-04 exact current reception, historical receipt and local copy retained, retry and reload idempotent, foreign owner rejected');
   }finally{await independent.c.close()}
   // Lock, do not erase, the received owner's local backup. Another account
   // must not adopt the same profile or see that archived state.
@@ -2256,7 +2372,7 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   assert.equal(await call(olderA.p,'identity'),null);
   assert.equal(await olderA.p.evaluate(()=>malixActiveStorage.ready()),false);
   assert.deepEqual(await durable(olderA.p),ownerLocal);
-  assert.deepEqual(await row('malix_4b5_state',f.id,otherToken),otherBefore);
+  assert.deepEqual(await row('malix_4b5_state',f.id,await login(f.email)),otherBefore);
   pass('RECOVERY-RECEIVE-04 historical server result refused in unreceived profile, delayed retry harmless, account switch locked with local backups retained');
 
 
@@ -2406,6 +2522,8 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   // RECOVERY-GEN2-4B: the same verified profile, after the first
   // completed reception. Preserve both generations and both source maps.
   {
+   const advancedPeer=await boot(false,true,profileTarget);
+   try{
    const request=async (action,args={},token=ownerToken,code=null)=>{
     const response=await fetch(origin+'/bridge',{method:'POST',headers:{Origin:origin,Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action,...args})});
     const body=await response.json();assert.equal(response.status,code?409:200);
@@ -2422,6 +2540,14 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
    const firstResult=await request('read-recovery-result',{id:preparedId});
    const before=await durable(ownerPage),beforeServer=await row('malix_4b5_state',initialAccount.id,ownerToken);
    assert.equal(before.receivedRecovery.id,firstResult.result.id);
+   await loginForm(advancedPeer.p,initialAccount);await loaded(advancedPeer.p);
+   let peerUI=await recoveryPanel(advancedPeer.p);
+   await expect(peerUI.locator('[data-recovery-receive]')).toBeVisible();
+   await action(advancedPeer.p,'[data-recovery-receive]');
+   await expect(status(advancedPeer.p)).toContainText('Återställningen är genomförd på denna enhet');
+   const peerFirst=await durable(advancedPeer.p);
+   assert.equal(peerFirst.receivedRecovery.id,firstResult.result.id);
+
    const selection={attempt,digest,choice:'remote',copyHash:require('../architecture/transition-gateway-4b6.cjs').hash(originalA),expected:beforeServer.updated_at};
    await request('start-next-recovery',{id:preparedId,selection,receivedRecovery:require('node:crypto').randomUUID()},ownerToken,'recovery-generation');
    activeUI=await recoveryPanel(ownerPage);
@@ -2514,6 +2640,41 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
    const foreignToken=await login(f.email);
    await request('read-recovery-result',{id:next.id},foreignToken,'preparation-not-found');
    pass('RECOVERY-GEN2-4B-03 second receipt and separate backups preserved, historical save and preparation rejected, reload and foreign owner isolated');
+   // The peer still has generation one. The owner has received generation
+   // two and now makes a real ordinary save before the peer can receive it.
+   const advancedOwnerToken=await login(initialAccount.email);
+   await ownerPage.evaluate(async d=>{await malixActiveStorage.adjustWater(d,200)},today);
+   const writerDraft=await durable(ownerPage);
+   let peerLatest;
+   for(let i=0;i<60;i++){
+    peerLatest=await row('malix_4b5_state',initialAccount.id,advancedOwnerToken);
+    if(peerLatest.state['malix-water-v1']===writerDraft.raw['malix-water-v1']&&Date.parse(peerLatest.updated_at)!==Date.parse(secondResult.result.applied_version))break;
+    await new Promise(resolve=>setTimeout(resolve,200));
+   }
+   assert.equal(peerLatest.state['malix-water-v1'],writerDraft.raw['malix-water-v1']);
+   assert.notEqual(peerLatest.state['malix-water-v1'],originalA['malix-water-v1']);
+   await advancedPeer.p.evaluate(async d=>{await malixActiveStorage.adjustWater(d,100)},today);
+   const peerBefore=await durable(advancedPeer.p);
+   assert.equal(peerBefore.dirty,true);assert.equal(peerBefore.receivedRecovery.id,peerFirst.receivedRecovery.id);
+   peerUI=await recoveryPanel(advancedPeer.p);
+   await expect(peerUI.locator('[data-recovery-advanced-review]')).toBeVisible();
+   await action(advancedPeer.p,'[data-recovery-advanced-review]');
+   await expect(peerUI.locator('[data-recovery-advanced-confirm]')).toBeVisible();
+   await action(advancedPeer.p,'[data-recovery-advanced-confirm]');
+   await expect(status(advancedPeer.p)).toContainText('Mottagningen av nyare serveruppgifter är genomförd på denna enhet',{timeout:20000});
+   const receivedAdvanced=await durable(advancedPeer.p);
+   assert.deepEqual(receivedAdvanced.raw,peerLatest.state);
+   assert.equal(receivedAdvanced.receivedRecovery.id,secondResult.result.id);
+   assert.deepEqual(receivedAdvanced.recoveries.slice(0,-1),peerBefore.recoveries);
+   assert.deepEqual(receivedAdvanced.recoveries.at(-1).previousRecovery,peerBefore.receivedRecovery);
+   assert.deepEqual(receivedAdvanced.recoveries.at(-1).raw,peerBefore.raw);
+   assert.deepEqual(receivedAdvanced.recoveries.at(-1).historicalResult.raw,secondResult.result.raw);
+   assert.deepEqual(await request('read-recovery-result',{id:preparedId},advancedOwnerToken),firstResult);
+   assert.deepEqual(await request('read-recovery-result',{id:next.id},advancedOwnerToken),secondResult);
+   assert.deepEqual(await row('malix_4b5_state',initialAccount.id,advancedOwnerToken),peerLatest);
+   pass('RECOVERY-ADVANCED-4B-05 advanced second-generation reception on independent verified device retains first-generation receipt, both copies and current server data');
+   }finally{await advancedPeer.c.close()}
+
   }
   // Other account must not get an applied receipt or any action for this copy.
   const foreign=await boot(false,true,profileTarget);

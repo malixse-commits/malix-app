@@ -806,7 +806,10 @@
           if(paused){status.append(elem('p','Lokal mottagning är inte verifierad här. Originalen finns kvar. Öppna en verifierad, migrerad enhet för att slutföra.'));return}
           const local=await store.syncView();check(n);
           if(local.receivedRecovery?.id===evidence.result.id&&local.receivedRecovery.preparationId===r.id&&local.receivedRecovery.version===evidence.result.applied_version){
-            status.append(elem('p','Återställningen är genomförd på denna enhet. Serverns resultat och den lokala mottagningen är verifierade. Tidigare uppgifter finns kvar i en separat kopia.'));
+            status.append(elem('p',local.receivedRecovery.receptionVersion
+              ?'Mottagningen av nyare serveruppgifter är genomförd på denna enhet. Det historiska återställningsresultatet har inte tillämpats lokalt. Tidigare lokala uppgifter finns kvar i en separat kopia.'
+              :'Återställningen är genomförd på denna enhet. Serverns resultat och den lokala mottagningen är verifierade. Tidigare uppgifter finns kvar i en separat kopia.'));
+            if(local.receivedRecovery.receptionVersion)status.append(elem('p','Mottagen serverversion: '+local.receivedRecovery.receptionVersion));
             if(evidence.version!==evidence.result.applied_version)status.append(elem('p','Nyare serveruppgifter finns. Resultatkvittot gäller den tidigare återställningen.'));
             if(selection?.selectionKey.startsWith('import:')&&selection.version===result.version){
               const prepare=button('Förbered en ny återställning','recoveryPrepare');prepare.onclick=()=>mutate('prepare',result);controls.append(prepare);
@@ -815,7 +818,12 @@
             status.append(elem('p','Återställningen är ofullständig på denna enhet. Lokala uppgifter har bevarats.'));
             if(evidence.version===evidence.result.applied_version&&(local.receivedRecovery?.id??null)===r.prior_result_id){
               const resume=button('Slutför lokal mottagning','recoveryReceive');resume.onclick=()=>receive(result);controls.append(resume);
-            }else status.append(elem('p',evidence.version!==evidence.result.applied_version?'Serverversionen har ändrats. Ingen äldre kopia tillämpas.':'Föregående återställning är inte verifierad på denna enhet. Ingen kopia tillämpas.'));
+            }else{
+              status.append(elem('p',evidence.version!==evidence.result.applied_version?'Serverversionen har ändrats. Ingen äldre kopia tillämpas.':'Föregående återställning är inte verifierad på denna enhet. Ingen kopia tillämpas.'));
+              if(evidence.version!==evidence.result.applied_version&&(local.receivedRecovery?.id??null)===r.prior_result_id){
+                const review=button('Granska nyare serveruppgifter','recoveryAdvancedReview');review.onclick=()=>reviewAdvanced(result);controls.append(review);
+              }
+            }
           }
           return;
         }
@@ -922,6 +930,41 @@
         }catch(e){
           if(n===request&&g===generation&&host.isConnected)disable(applyAttempted?'Återställningen är ofullständig eller resultatet kunde inte verifieras. Lokala uppgifter har bevarats. Kontrollera serverstatus igen.':'Åtgärden kunde inte verifieras. Ingen återställning startades. Kontrollera serverstatus igen.');
         }finally{if(locked)busy=false;working=false;if(host.isConnected)refresh.disabled=false}
+      }
+      // A newer server revision is not the historical recovery result.
+      // Review both exact snapshots, then confirm a local-only reception.
+      async function reviewAdvanced(shown){
+        if(working||verified!==shown||paused)return;
+        const n=++request;working=true;disable('Kontrollerar nyare serveruppgifter…');refresh.disabled=true;
+        try{
+          const now=await fresh(n);check(n);
+          require(now.receipt?.status==='applied'&&stableJson(now)===stableJson(shown),'stale');
+          const local=await store.syncView();check(n);
+          const evidence=await verifiedReception(g,now.receipt.id,true);check(n);
+          require(evidence.version===now.version&&evidence.version!==evidence.result.applied_version&&
+            local.receivedRecovery?.id!==evidence.result.id&&(local.receivedRecovery?.id??null)===evidence.preparation.prior_result_id,'recovery-generation');
+          const current=await bridge(access,'read');check(n);
+          require(current.recovery?.id===evidence.result.id&&current.recovery.version===evidence.result.applied_version&&current.version===evidence.version&&stableJson(current.state)===stableJson(evidence.state),'stale');
+          require(stableJson(await store.syncView())===stableJson(local),'stale');check(n);
+          status.replaceChildren(elem('p','Serveråterställningen är verifierad. Resultatkvitto: '+evidence.result.id),
+            elem('p','Historiskt återställningsresultat – tillämpas inte:'),elem('pre',JSON.stringify(evidence.result.raw,null,2)),
+            elem('p','Nyare serveruppgifter som tas emot lokalt:'),elem('pre',JSON.stringify(evidence.state,null,2)),
+            elem('p','Lokala uppgifter som bevaras i en separat kopia:'),elem('pre',JSON.stringify(local.raw,null,2)),
+            elem('p','Ingen serveruppgift ändras. Ingen sammanfogning sker. Bekräfta endast om du vill använda den granskade serverversionen lokalt och behålla nuvarande lokala uppgifter separat.'));
+          const confirm=button('Bekräfta och ta emot nyare serveruppgifter','recoveryAdvancedConfirm');confirm.onclick=()=>confirmAdvanced(now,local,evidence,n);controls.append(confirm);
+          const back=button('Avstå','recoveryAdvancedBack');back.onclick=update;controls.append(back);
+        }catch{if(n===request&&g===generation&&host.isConnected)disable('Förhandsvisningen kunde inte verifieras. Inga uppgifter ändrades. Kontrollera serverstatus igen.')}
+        finally{working=false;if(host.isConnected)refresh.disabled=false}
+      }
+      async function confirmAdvanced(shown,local,evidence,reviewRequest){
+        if(working||paused||reviewRequest!==request)return;
+        const n=++request;working=true;disable('Kontrollerar den bekräftade serverversionen…');refresh.disabled=true;
+        try{
+          const now=await fresh(n);check(n);require(now.receipt?.status==='applied'&&stableJson(now)===stableJson(shown),'stale');
+          await receiveRecoveryInternal(local,now.receipt.id,evidence,()=>check(n));check(n);
+          await display(await fresh(n),n);
+        }catch{if(n===request&&g===generation&&host.isConnected)disable('Mottagningen kunde inte verifieras. Lokala uppgifter har bevarats. Kontrollera serverstatus och granska på nytt.')}
+        finally{working=false;if(host.isConnected)refresh.disabled=false}
       }
       async function receive(shown){
         if(working||verified!==shown||paused)return;
@@ -1141,21 +1184,36 @@
     }
     // Isolated integration only. The recovery panel invokes this after
     // explicit confirmation or explicit reception. Reading does not write.
-    async function receiveRecoveryResult(expectedLocal=null,expectedPreparation=null){
-      require(!busy&&active()&&store.ready()&&profileVerified&&navigator.onLine,'recovery-state');busy=true;const g=generation;
-      let start=null,remote=null;
-      try{
-        start=await store.syncView();guard(g);
-        require(!expectedLocal||stableJson(start)===stableJson(expectedLocal),'stale');
+    async function verifiedReception(g,expectedPreparation=null,exactCurrent=false){
         const first=await bridge(access,'read-recovery-reception');guard(g);
         const latest=await bridge(access,'read-recovery-reception');guard(g);
         const r=latest.result,b=latest.backup,p=latest.preparation;
         require(r&&b&&p&&r.user_id===proof.owner&&b.user_id===proof.owner&&p.user_id===proof.owner&&r.preparation_id===p.id&&b.preparation_id===p.id&&r.backup_id===b.id&&p.status==='applied'&&first.result?.id===r.id&&stableJson(first.result)===stableJson(r)&&stableJson(r.raw)===stableJson(p.raw),'invalid-recovery-result');
         const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(stableJson(r.raw)))),x=>x.toString(16).padStart(2,'0')).join('');guard(g);
         require(hash===p.copy_hash&&b.server_version===p.server_version&&(!expectedPreparation||p.id===expectedPreparation)&&first.preparation?.prior_result_id===p.prior_result_id,'invalid-recovery-result');
+        if(exactCurrent)require(stableJson(first)===stableJson(latest),'stale');
+        return latest;
+    }
+    // The exported first-generation/coordinator entry retains its original
+    // fence. Only the private reviewed UI path can request advanced reception.
+    async function receiveRecoveryResult(expectedLocal=null,expectedPreparation=null){
+      return receiveRecoveryInternal(expectedLocal,expectedPreparation);
+    }
+    async function receiveRecoveryInternal(expectedLocal,expectedPreparation,advanced=null,reviewScope=null){
+      require(!busy&&active()&&store.ready()&&profileVerified&&navigator.onLine,'recovery-state');busy=true;const g=generation;
+      let start=null,remote=null;
+      try{
+        start=await store.syncView();guard(g);
+        require(!expectedLocal||stableJson(start)===stableJson(expectedLocal),'stale');
+        const latest=await verifiedReception(g,expectedPreparation,!!advanced);guard(g);
+        const r=latest.result,p=latest.preparation;
         const evidence={id:r.id,owner:proof.owner,preparationId:p.id,version:r.applied_version,raw:r.raw,previousResultId:p.prior_result_id};
         remote={version:latest.version,raw:latest.state};
-        if(start.receivedRecovery?.id!==r.id&&(latest.version!==r.applied_version||stableJson(latest.state)!==stableJson(r.raw))){
+        if(advanced){
+          require(reviewScope&&stableJson(latest)===stableJson(advanced)&&latest.version!==r.applied_version&&start.receivedRecovery?.id!==r.id,'stale');
+          evidence.current=remote;
+          reviewScope();
+        }else if(start.receivedRecovery?.id!==r.id&&(latest.version!==r.applied_version||stableJson(latest.state)!==stableJson(r.raw))){
           recoveryFence(start,remote);throw fail('recovery-server-advanced')
         }
         // Check the authority again after hashing. A newer server write is
@@ -1163,19 +1221,21 @@
         // a competing tab/session change, even after the response arrived.
         const checked=await bridge(access,'read');guard(g);
         require(checked.recovery?.id===r.id,'invalid-recovery-result');
-        if(start.receivedRecovery?.id!==r.id&&(checked.version!==r.applied_version||stableJson(checked.state)!==stableJson(r.raw))){
+        if(advanced){
+          require(checked.recovery.version===r.applied_version&&checked.version===remote.version&&stableJson(checked.state)===stableJson(remote.raw),'stale');reviewScope();
+        }else if(start.receivedRecovery?.id!==r.id&&(checked.version!==r.applied_version||stableJson(checked.state)!==stableJson(r.raw))){
           recoveryFence(start,rawRow(checked));throw fail('recovery-server-advanced')
         }
         require(navigator.onLine,'recovery-state');
         const receipt=await store.receiveRecovery(start,evidence);guard(g);conflict=null;
-        if(profile)profileStatus('Serveråterställningen mottagen. Tidigare lokala uppgifter finns kvar i en separat kopia.');
+        if(profile)profileStatus(advanced||start.receivedRecovery?.receptionVersion?'Nyare serveruppgifter mottagna. Tidigare lokala uppgifter finns kvar i en separat kopia.':'Serveråterställningen mottagen. Tidigare lokala uppgifter finns kvar i en separat kopia.');
         return receipt;
       }catch(e){
         if(g===generation&&active()&&e.code==='recovery-local-conflict'){
           const current=await store.syncView();guard(g);recoveryFence(current,remote);
         }else if(g===generation&&['authentication','session','deleted'].includes(e.code))invalidate(e.code);
         throw e;
-      }finally{busy=false}
+      }finally{busy=false;if(advanced)scheduleSync()}
     }
     async function synchronize(){
       require(!busy&&active()&&store.ready()&&profileVerified,'sync-state');busy=true;const g=generation;if(profile)profileStatus('Synkroniserar…');
