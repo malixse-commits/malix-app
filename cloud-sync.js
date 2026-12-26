@@ -566,10 +566,21 @@
       }
     }
     async function finishMissingOriginal(review,g,explicit){
-      guard(g);require(stableJson(missingOriginalSource(g))===stableJson(review.source),'missing-original-changed');
-      await store.acceptMissingOriginal(review.local,review.evidence,explicit);guard(g);
+      guard(g);require(stableJson(missingOriginalSource(g))===stableJson(review.source)&&cleanMissingOriginal(review),'missing-original-changed');
+      // A delayed response may describe a version already superseded on
+      // the server. Re-read before committing the local receipt.
+      const current=await readMissingOriginal(g,await confirmActive(g),review.source);
+      require(stableJson(current)===stableJson(review)&&cleanMissingOriginal(current),'missing-original-changed');
+      const accepted=await store.acceptMissingOriginal(current.local,current.evidence,explicit);guard(g);
+      // The server and IndexedDB cannot share a transaction. The receipt
+      // is historical; it must never alone open the gate. Check the
+      // authoritative version and exact committed local revision again.
+      const checked=await readMissingOriginal(g,await confirmActive(g),review.source);
+      require(stableJson(checked.evidence)===stableJson(current.evidence)&&cleanMissingOriginal(checked)&&
+        ['owner','session','epoch','revision'].every(k=>checked.local[k]===accepted[k]),'missing-original-changed');
+      await store.acceptMissingOriginal(checked.local,checked.evidence,false);guard(g);
       require(stableJson(missingOriginalSource(g))===stableJson(review.source),'missing-original-changed');
-      return review.evidence.remote;
+      return checked.evidence.remote;
     }
     async function confirmMissingOriginal(){
       require(!busy&&missingOriginalReview,'missing-original-state');const {review,g}=missingOriginalReview;busy=true;
@@ -590,8 +601,9 @@
       const missing=config.missingOriginalRecovery===true?missingOriginalSource(g):null;
       if(missing){
         const review=await readMissingOriginal(g,status,missing);
+        require(cleanMissingOriginal(review),'missing-original-diverged');
         if(review.local.missingOriginal)return await finishMissingOriginal(review,g,false);
-        require(cleanMissingOriginal(review),'missing-original-diverged');showMissingOriginal(review,g);throw fail('missing-original-confirmation');
+        showMissingOriginal(review,g);throw fail('missing-original-confirmation');
       }
       const source=await profileSource(g);guard(g);
       if(!source){

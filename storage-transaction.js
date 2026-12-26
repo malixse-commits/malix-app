@@ -172,12 +172,15 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null,refreshFo
   return run('readwrite',(r,s)=>{
    check(r?.owner===s.owner&&r.mode==='active'&&r.attempt===b.attempt&&!r.lifecycle&&JSON.stringify(r)===JSON.stringify(a),'missing-original-changed');
    check(b.owner===s.owner&&typeof b.digest==='string'&&/^[a-f0-9]{64}$/.test(b.digest)&&typeof b.legacyVersion==='string'&&rawOK(b.remote.raw)&&typeof b.remote.version==='string','missing-original-evidence');
+   // A previous receipt proves a historical acceptance, not current
+   // agreement. Enforce the same clean/version check on every reuse.
+   check(!r.dirty&&exact(r.raw,r.base.raw)&&exact(r.raw,b.remote.raw)&&r.base.version===b.remote.version&&b.recovery===null,'missing-original-diverged');
    const prior=r.missingOriginal;
    if(prior){
     check(prior.owner===s.owner&&prior.attempt===b.attempt&&prior.digest===b.digest&&prior.legacyVersion===b.legacyVersion,'missing-original-receipt');
     if(r.session===s.session)return{record:r,result:token(r),write:false}
    }else{
-    check(explicit===true&&!r.dirty&&exact(r.raw,r.base.raw)&&exact(r.raw,b.remote.raw)&&r.base.version===b.remote.version&&!b.recovery,'missing-original-diverged');
+    check(explicit===true,'missing-original-confirmation');
    }
    const next={...r,session:s.session,revision:r.revision+1,missingOriginal:prior||{owner:s.owner,attempt:b.attempt,digest:b.digest,legacyVersion:b.legacyVersion,acceptedVersion:b.remote.version,acceptedAt:new Date().toISOString()}};
    return{record:next,result:token(next),write:true}
