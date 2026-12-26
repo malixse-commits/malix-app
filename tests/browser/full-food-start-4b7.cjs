@@ -2232,6 +2232,20 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
    const beforeHistorical=await durable(independent.p);
    assert.deepEqual(await localAction(independent.p,'receiveRecoveryResult'),{ok:false,code:'recovery-server-advanced'});
    assert.deepEqual(await durable(independent.p),beforeHistorical);
+   // RECOVERY-ADVANCED-4B reproduction: actual UI has no safe continuation
+   // even though the historical server result and newer server data exist.
+   const advancedPanel=await panel(independent.p);
+   await advancedPanel.locator('summary').filter({hasText:'Konflikter och återställningskopior'}).click();
+   await advancedPanel.locator('[data-profile-conflicts]').click();
+   const advancedStatus=advancedPanel.locator('[data-recovery-preparation-status]');
+   await expect(advancedStatus).toContainText('Serveråterställningen är verifierad.');
+   await expect(advancedStatus).toContainText('Återställningen är ofullständig på denna enhet.');
+   await expect(advancedStatus).toContainText('Serverversionen har ändrats. Ingen äldre kopia tillämpas.');
+   await expect(advancedPanel.locator('[data-recovery-preparation-controls] button')).toHaveCount(0);
+   assert.deepEqual(await durable(independent.p),beforeHistorical);
+   assert.deepEqual(await row('malix_4b5_state',conflictAccount.id,returnSession),lastActive);
+   assert.deepEqual(await preparedRequest(freshReader,'read-recovery-result',{id:restorePrep.id}),exact);
+   pass('RECOVERY-ADVANCED-4B REPRO: verified historical result and newer server data, safe fence but no continuation on unreceived device');
   }finally{await independent.c.close()}
   // Lock, do not erase, the received owner's local backup. Another account
   // must not adopt the same profile or see that archived state.
