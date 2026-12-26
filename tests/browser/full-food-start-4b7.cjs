@@ -2389,6 +2389,38 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
    assert.deepEqual(await sourceMap(initialA.p),originalA);assert.deepEqual(await sourceMap(initialB.p),originalB);
    pass('RECOVERY-FLOW-04 successful explicit reception, exact active content, unsynced backup, original archives and durable completion after reload');
   }finally{await second.close()}
+  // RECOVERY-GEN2-4B: reproduce the second-generation safety gate using
+  // the same real migrated profile, after the first receipt was received.
+  {
+   const request=async (action,args={})=>{
+    const response=await fetch(origin+'/bridge',{method:'POST',headers:{Origin:origin,Authorization:'Bearer '+ownerToken,'Content-Type':'application/json'},body:JSON.stringify({action,...args})});
+    assert.equal(response.status,200);const body=await response.json();assert.equal(body.ok,true);return body;
+   };
+   const firstCopies=(await request('list-import-copies')).copies;
+   assert.equal(firstCopies.length,1);
+   const {attempt,digest}=firstCopies[0];
+   await request('save-import-copy',{attempt,digest,choice:'remote'});
+   const copies=(await request('list-import-copies')).copies;
+   assert.equal(copies.length,2);
+   assert.deepEqual(copies.find(x=>x.choice==='remote').raw,originalA);
+   const firstResult=await request('read-recovery-result',{id:preparedId});
+   const before=await durable(ownerPage),beforeServer=await row('malix_4b5_state',initialAccount.id,ownerToken);
+   assert.equal(before.receivedRecovery.id,firstResult.result.id);
+   activeUI=await recoveryPanel(ownerPage);
+   await expect(status(ownerPage)).toContainText('Återställningen är genomförd på denna enhet');
+   await activeUI.locator('[data-recovery-select]').filter({hasText:'Molnets version'}).click();
+   await expect(activeUI.locator('[data-recovery-selection] pre')).toBeVisible();
+   assert.deepEqual(JSON.parse(await activeUI.locator('[data-recovery-selection] pre').textContent()),originalA);
+   // Baseline reproduction: a different verified import copy is selectable,
+   // but the completed receipt prevents starting another preparation.
+   await expect(status(ownerPage)).toContainText('Återställningen är genomförd på denna enhet');
+   await expect(activeUI.locator('[data-recovery-prepare]')).toHaveCount(0);
+   assert.deepEqual(await durable(ownerPage),before);
+   assert.deepEqual(await row('malix_4b5_state',initialAccount.id,ownerToken),beforeServer);
+   assert.deepEqual(await request('read-recovery-result',{id:preparedId}),firstResult);
+   assert.deepEqual(await sourceMap(initialA.p),originalA);assert.deepEqual(await sourceMap(initialB.p),originalB);
+   pass('RECOVERY-GEN2-4B REPRO: second verified copy selectable after completed reception but no preparation action; all data preserved');
+  }
   // Other account must not get an applied receipt or any action for this copy.
   const foreign=await boot(false,true,profileTarget);
   try{
