@@ -75,7 +75,7 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
   }
   await c.route('**/*',route=>{
    const u=new URL(route.request().url()),file=u.pathname.slice(1);
-   if(u.href===cdn)return route.fulfill({contentType:'text/javascript',body:sdk});
+   if(u.href===cdn||file==='profile-sdk.js')return route.fulfill({contentType:'text/javascript',body:sdk});
    if(u.origin===api.origin){
     if(idb&&u.pathname==='/rest/v1/user_app_state')network.push('legacy table');
     return route.continue();
