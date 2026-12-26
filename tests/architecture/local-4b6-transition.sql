@@ -43,16 +43,17 @@ create table malix_4b6_private.recovery_preparations (
  server_version timestamptz not null, prepared_session uuid not null,
  created_at timestamptz not null default now(),
  status text not null default 'prepared' check(status in ('prepared','cancelled','applied')),
- cancelled_at timestamptz, cancelled_session uuid, predecessor uuid,
+ cancelled_at timestamptz, cancelled_session uuid, predecessor uuid, prior_result_id uuid,
  primary key(user_id,id),
  foreign key(user_id,predecessor) references malix_4b6_private.recovery_preparations(user_id,id) on delete cascade,
  check((status in ('prepared','applied') and cancelled_at is null and cancelled_session is null) or (status='cancelled' and cancelled_at is not null and cancelled_session is not null)),
  foreign key(user_id,attempt,digest,choice) references malix_4b6_private.import_recoveries(user_id,attempt,digest,choice) on delete cascade
 );
--- A single initial receipt and a single successor per explicitly cancelled
--- receipt. Retried requests cannot silently create a new generation.
+-- One initial receipt and one successor per cancelled or applied receipt.
+-- Only a newly confirmed generation can consume a prior result.
 create unique index recovery_one_root on malix_4b6_private.recovery_preparations(user_id) where predecessor is null;
 create unique index recovery_one_successor on malix_4b6_private.recovery_preparations(user_id,predecessor) where predecessor is not null;
+create unique index recovery_one_applied_successor on malix_4b6_private.recovery_preparations(user_id,prior_result_id) where status='applied' and prior_result_id is not null;
 create unique index recovery_one_pending on malix_4b6_private.recovery_preparations(user_id) where status='prepared';
 alter table malix_4b6_private.recovery_preparations enable row level security;
 revoke all on malix_4b6_private.recovery_preparations from public, anon, authenticated;
@@ -140,7 +141,7 @@ declare t malix_4b6_private.transition%rowtype;
  rc malix_4b6_private.recovery_confirmations%rowtype;
  ro malix_4b6_private.recovery_originals%rowtype;
  rr malix_4b6_private.recovery_results%rowtype;
- action text:=c->>'action'; aid uuid; seqno bigint;
+ action text:=c->>'action'; aid uuid; seqno bigint; prior_result uuid;
 begin
  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(uid::text,41606));
  if expires<=extract(epoch from pg_catalog.clock_timestamp()) or not exists(select 1 from auth.sessions s where s.id=sid and s.user_id=uid) then
@@ -150,7 +151,8 @@ begin
  select * into oldrow from public.user_app_state where user_id=uid;
  select * into newrow from public.malix_4b5_state where user_id=uid;
  if action='status' then
-  select * into rr from malix_4b6_private.recovery_results where user_id=uid;
+  select r.* into rr from malix_4b6_private.recovery_results r where r.user_id=uid and not exists(
+   select 1 from malix_4b6_private.recovery_preparations p where p.user_id=uid and p.status='applied' and p.prior_result_id=r.id);
   return jsonb_build_object('ok',true,'phase',coalesce(t.phase,'legacy'),'attempt',t.attempt,'legacy_version',oldrow.updated_at,'new_version',newrow.updated_at)||case when rr.id is null then '{}'::jsonb else jsonb_build_object('recovery_result_id',rr.id) end;
  end if;
  -- Final identity removal is permitted only after the app-data tombstone.
@@ -210,7 +212,8 @@ begin
   return jsonb_build_object('ok',true,'phase','active','state',newrow.state,'version',newrow.updated_at);
  elsif action in ('sync-read','read-recovery-reception') then
   if t.phase is distinct from 'active' or newrow.user_id is null then return jsonb_build_object('ok',false,'code','phase');end if;
-  select * into rr from malix_4b6_private.recovery_results where user_id=uid;
+  select r.* into rr from malix_4b6_private.recovery_results r where r.user_id=uid and not exists(
+   select 1 from malix_4b6_private.recovery_preparations p where p.user_id=uid and p.status='applied' and p.prior_result_id=r.id);
   if action='sync-read' then
    return jsonb_build_object('ok',true,'state',newrow.state,'version',newrow.updated_at,'recovery',case when rr.id is null then null else jsonb_build_object('id',rr.id,'version',rr.applied_version) end);
   end if;
@@ -224,7 +227,8 @@ begin
   -- Old clients cannot merge into a restored version merely by re-reading
   -- its new version number. Only a client that received the durable result
   -- can proceed; expected version still controls every subsequent write.
-  select * into rr from malix_4b6_private.recovery_results where user_id=uid;
+  select r.* into rr from malix_4b6_private.recovery_results r where r.user_id=uid and not exists(
+   select 1 from malix_4b6_private.recovery_preparations p where p.user_id=uid and p.status='applied' and p.prior_result_id=r.id);
   if rr.id is not null and rr.id::text is distinct from c->>'receivedRecovery' then return jsonb_build_object('ok',false,'code','recovery-reception-required');end if;
   update public.malix_4b5_state set state=c->'state' where user_id=uid returning * into newrow;
   return jsonb_build_object('ok',true,'state',newrow.state,'version',newrow.updated_at);
@@ -252,7 +256,7 @@ begin
   if not exists(select 1 from malix_4b6_private.import_recoveries r where r.user_id=uid and r.attempt=(c->>'attempt')::uuid and r.digest=c->>'digest' and r.choice=c->>'choice' and r.raw=c->'raw') then
    return jsonb_build_object('ok',false,'code','copy-mismatch');end if;
   return jsonb_build_object('ok',true,'saved',true);
- elsif action in ('prepare-recovery','renew-recovery') then
+ elsif action in ('prepare-recovery','renew-recovery','start-next-recovery') then
   -- Same account lock and live session check as ordinary saves.
   if t.phase is distinct from 'active' or newrow.user_id is null or newrow.updated_at is distinct from (c->>'expected')::timestamptz then
    return jsonb_build_object('ok',false,'code','stale');
@@ -260,24 +264,36 @@ begin
   if not exists(select 1 from malix_4b6_private.import_recoveries r where r.user_id=uid and r.attempt=(c->>'attempt')::uuid and r.digest=c->>'digest' and r.choice=c->>'choice' and r.raw=c->'raw') then
    return jsonb_build_object('ok',false,'code','archive-not-found');
   end if;
-  if action='renew-recovery' then
+  select r.* into rr from malix_4b6_private.recovery_results r where r.user_id=uid and not exists(
+   select 1 from malix_4b6_private.recovery_preparations p where p.user_id=uid and p.status='applied' and p.prior_result_id=r.id);
+  if action in ('renew-recovery','start-next-recovery') then
    select * into rp from malix_4b6_private.recovery_preparations where user_id=uid and id=(c->>'predecessor')::uuid;
    if not found then return jsonb_build_object('ok',false,'code','preparation-not-found');end if;
-   if rp.status<>'cancelled' then return jsonb_build_object('ok',false,'code','preparation-not-cancelled');end if;
+   if action='start-next-recovery' then
+    if rp.status<>'applied' or rr.preparation_id is distinct from rp.id or rr.id is null or rr.id::text is distinct from c->>'receivedRecovery' then
+     return jsonb_build_object('ok',false,'code','recovery-generation');end if;
+    prior_result:=rr.id;
+   else
+    if rp.status<>'cancelled' then return jsonb_build_object('ok',false,'code','preparation-not-cancelled');end if;
+    prior_result:=rp.prior_result_id;
+    if rr.id is distinct from prior_result or (prior_result is not null and prior_result::text is distinct from c->>'receivedRecovery') then
+     return jsonb_build_object('ok',false,'code','recovery-generation');end if;
+   end if;
    select * into rp from malix_4b6_private.recovery_preparations where user_id=uid and predecessor=(c->>'predecessor')::uuid;
   else
+   if rr.id is not null then return jsonb_build_object('ok',false,'code','recovery-generation');end if;
    select * into rp from malix_4b6_private.recovery_preparations where user_id=uid and predecessor is null;
   end if;
   if found then
-   if rp.server_version is distinct from newrow.updated_at or rp.attempt is distinct from (c->>'attempt')::uuid or rp.digest is distinct from c->>'digest' or rp.choice is distinct from c->>'choice' or rp.copy_hash is distinct from c->>'copyHash' or rp.raw is distinct from c->'raw' then
+   if rp.prior_result_id is distinct from prior_result or rp.server_version is distinct from newrow.updated_at or rp.attempt is distinct from (c->>'attempt')::uuid or rp.digest is distinct from c->>'digest' or rp.choice is distinct from c->>'choice' or rp.copy_hash is distinct from c->>'copyHash' or rp.raw is distinct from c->'raw' then
     return jsonb_build_object('ok',false,'code','preparation-conflict');
    end if;
   else
    if exists(select 1 from malix_4b6_private.recovery_preparations where user_id=uid and status='prepared') then
     return jsonb_build_object('ok',false,'code','preparation-conflict');
    end if;
-   insert into malix_4b6_private.recovery_preparations(user_id,attempt,digest,choice,copy_hash,raw,server_version,prepared_session,predecessor)
-    values(uid,(c->>'attempt')::uuid,c->>'digest',c->>'choice',c->>'copyHash',c->'raw',newrow.updated_at,sid,case when action='renew-recovery' then (c->>'predecessor')::uuid else null end) returning * into rp;
+   insert into malix_4b6_private.recovery_preparations(user_id,attempt,digest,choice,copy_hash,raw,server_version,prepared_session,predecessor,prior_result_id)
+    values(uid,(c->>'attempt')::uuid,c->>'digest',c->>'choice',c->>'copyHash',c->'raw',newrow.updated_at,sid,case when action in ('renew-recovery','start-next-recovery') then (c->>'predecessor')::uuid else null end,prior_result) returning * into rp;
   end if;
   return jsonb_build_object('ok',true,'receipt',to_jsonb(rp),'current',rp.status='prepared');
  elsif action='cancel-recovery-preparation' then
@@ -312,6 +328,9 @@ begin
    return jsonb_build_object('ok',true,'result',to_jsonb(rr),'backup',to_jsonb(ro));
   end if;
   if rp.status is distinct from 'prepared' then return jsonb_build_object('ok',false,'code','preparation-not-current');end if;
+  select r.* into rr from malix_4b6_private.recovery_results r where r.user_id=uid and not exists(
+   select 1 from malix_4b6_private.recovery_preparations p where p.user_id=uid and p.status='applied' and p.prior_result_id=r.id);
+  if rr.id is distinct from rp.prior_result_id then return jsonb_build_object('ok',false,'code','recovery-generation');end if;
   if c->'confirm' is distinct from 'true'::jsonb or rp.copy_hash is distinct from c->>'copyHash' or rp.server_version is distinct from (c->>'expected')::timestamptz then
    return jsonb_build_object('ok',false,'code','confirmation-mismatch');end if;
   if t.phase is distinct from 'active' or newrow.user_id is null or newrow.updated_at is distinct from rp.server_version then

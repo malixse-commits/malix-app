@@ -2389,12 +2389,14 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
    assert.deepEqual(await sourceMap(initialA.p),originalA);assert.deepEqual(await sourceMap(initialB.p),originalB);
    pass('RECOVERY-FLOW-04 successful explicit reception, exact active content, unsynced backup, original archives and durable completion after reload');
   }finally{await second.close()}
-  // RECOVERY-GEN2-4B: reproduce the second-generation safety gate using
-  // the same real migrated profile, after the first receipt was received.
+  // RECOVERY-GEN2-4B: the same verified profile, after the first
+  // completed reception. Preserve both generations and both source maps.
   {
-   const request=async (action,args={})=>{
-    const response=await fetch(origin+'/bridge',{method:'POST',headers:{Origin:origin,Authorization:'Bearer '+ownerToken,'Content-Type':'application/json'},body:JSON.stringify({action,...args})});
-    assert.equal(response.status,200);const body=await response.json();assert.equal(body.ok,true);return body;
+   const request=async (action,args={},token=ownerToken,code=null)=>{
+    const response=await fetch(origin+'/bridge',{method:'POST',headers:{Origin:origin,Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action,...args})});
+    const body=await response.json();assert.equal(response.status,code?409:200);
+    if(code)assert.equal(body.code,code);else assert.equal(body.ok,true);
+    return body;
    };
    const firstCopies=(await request('list-import-copies')).copies;
    assert.equal(firstCopies.length,1);
@@ -2406,20 +2408,98 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
    const firstResult=await request('read-recovery-result',{id:preparedId});
    const before=await durable(ownerPage),beforeServer=await row('malix_4b5_state',initialAccount.id,ownerToken);
    assert.equal(before.receivedRecovery.id,firstResult.result.id);
+   const selection={attempt,digest,choice:'remote',copyHash:require('../architecture/transition-gateway-4b6.cjs').hash(originalA),expected:beforeServer.updated_at};
+   await request('start-next-recovery',{id:preparedId,selection,receivedRecovery:require('node:crypto').randomUUID()},ownerToken,'recovery-generation');
    activeUI=await recoveryPanel(ownerPage);
    await expect(status(ownerPage)).toContainText('Återställningen är genomförd på denna enhet');
    await activeUI.locator('[data-recovery-select]').filter({hasText:'Molnets version'}).click();
    await expect(activeUI.locator('[data-recovery-selection] pre')).toBeVisible();
    assert.deepEqual(JSON.parse(await activeUI.locator('[data-recovery-selection] pre').textContent()),originalA);
-   // Baseline reproduction: a different verified import copy is selectable,
-   // but the completed receipt prevents starting another preparation.
-   await expect(status(ownerPage)).toContainText('Återställningen är genomförd på denna enhet');
-   await expect(activeUI.locator('[data-recovery-prepare]')).toHaveCount(0);
+   await expect(activeUI.locator('[data-recovery-prepare]')).toBeVisible();
+   assert.deepEqual(await durable(ownerPage),before);
+   assert.deepEqual(await row('malix_4b5_state',initialAccount.id,ownerToken),beforeServer);
+   holdProfileResponse('start-next-recovery');
+   await action(ownerPage,'[data-recovery-prepare]');await waitHeld();
+   const pending=(await request('latest-recovery-preparation')).receipt;
+   assert.notEqual(pending.id,preparedId);assert.equal(pending.prior_result_id,firstResult.result.id);
+   assert.equal(pending.predecessor,preparedId);assert.deepEqual(pending.raw,originalA);
+   const repeated=(await request('start-next-recovery',{id:preparedId,selection,receivedRecovery:before.receivedRecovery.id})).receipt;
+   assert.deepEqual(repeated,pending);release();
+   await expect(status(ownerPage)).toContainText('Ingen ny återställning har skett.');
+   await action(ownerPage,'[data-recovery-review]');await expect(activeUI.locator('[data-recovery-apply]')).toBeVisible();
+   assert.deepEqual(JSON.parse(await status(ownerPage).locator('pre').nth(1).textContent()),beforeServer.state);
+   assert.deepEqual(JSON.parse(await status(ownerPage).locator('pre').nth(2).textContent()),before.raw);
+   await action(ownerPage,'[data-recovery-review-back]');
+   await expect(activeUI.locator('[data-recovery-apply]')).toHaveCount(0);
+   await action(ownerPage,'[data-recovery-cancel]');
+   await expect(status(ownerPage)).toContainText('Avbruten förberedelse');
+   assert.deepEqual(recoveryTestCounts(pending.id),{originals:0,results:0});
    assert.deepEqual(await durable(ownerPage),before);
    assert.deepEqual(await row('malix_4b5_state',initialAccount.id,ownerToken),beforeServer);
    assert.deepEqual(await request('read-recovery-result',{id:preparedId}),firstResult);
+   pass('RECOVERY-GEN2-4B-01 separate preparation, invalid predecessor rejected, retry idempotent, review and cancellation preserve first generation');
+   await activeUI.locator('[data-recovery-select]').filter({hasText:'Molnets version'}).click();
+   await expect(activeUI.locator('[data-recovery-prepare]')).toBeVisible();
+   await action(ownerPage,'[data-recovery-prepare]');
+   await expect(status(ownerPage)).toContainText('Ingen ny återställning har skett.');
+   const next=(await request('latest-recovery-preparation')).receipt;
+   assert.notEqual(next.id,pending.id);assert.equal(next.predecessor,pending.id);assert.equal(next.prior_result_id,firstResult.result.id);
+   await action(ownerPage,'[data-recovery-review]');await expect(activeUI.locator('[data-recovery-apply]')).toBeVisible();
+   await initialA.c.setOffline(true);await expect(activeUI.locator('[data-recovery-apply]')).toHaveCount(0);
+   await initialA.c.setOffline(false);await action(ownerPage,'[data-recovery-preparation-refresh]');
+   await expect(status(ownerPage)).toContainText('Ingen ny återställning har skett.');
+   await expect(activeUI.locator('[data-recovery-apply]')).toHaveCount(0);
+   assert.deepEqual(await durable(ownerPage),before);
+   assert.deepEqual(await row('malix_4b5_state',initialAccount.id,ownerToken),beforeServer);
+   await action(ownerPage,'[data-recovery-review]');await expect(activeUI.locator('[data-recovery-apply]')).toBeVisible();
+   holdProfileResponse('apply-recovery');
+   await action(ownerPage,'[data-recovery-apply]');await waitHeld();
+   assert.deepEqual(recoveryTestCounts(next.id),{originals:1,results:1});
+   assert.deepEqual((await row('malix_4b5_state',initialAccount.id,ownerToken)).state,originalA);
+   assert.deepEqual(await durable(ownerPage),before);
+   await ownerPage.goto('about:blank');release();
+   await ownerPage.goto(origin+'/index.html');await loaded(ownerPage);
+   activeUI=await recoveryPanel(ownerPage);
+   await expect(status(ownerPage)).toContainText('Återställningen är ofullständig');
+   await expect(activeUI.locator('[data-recovery-apply]')).toHaveCount(0);
+   await expect(activeUI.locator('[data-recovery-receive]')).toBeVisible();
+   const secondResult=await request('read-recovery-result',{id:next.id});
+   assert.notEqual(secondResult.result.id,firstResult.result.id);assert.deepEqual(secondResult.backup.raw,beforeServer.state);
+   assert.deepEqual(await request('read-recovery-result',{id:preparedId}),firstResult);
+   const waiting=await durable(ownerPage);
+   for(const key of ['raw','receivedRecovery','recoveries','conflicts'])assert.deepEqual(waiting[key],before[key]);
+   pass('RECOVERY-GEN2-4B-02 renewed review and explicit confirmation, offline invalidation, lost second application reply and reload do not replay');
+   await action(ownerPage,'[data-recovery-receive]');
+   await expect(status(ownerPage)).toContainText('Återställningen är genomförd på denna enhet',{timeout:20000});
+   const received=await durable(ownerPage);
+   assert.deepEqual(received.raw,originalA);
+   assert.equal(received.receivedRecovery.id,secondResult.result.id);
+   assert.deepEqual(received.recoveries.slice(0,-1),before.recoveries);
+   assert.deepEqual(received.recoveries.at(-1).raw,before.raw);
+   assert.deepEqual(received.recoveries.at(-1).previousRecovery,before.receivedRecovery);
+   assert.deepEqual(received.conflicts,before.conflicts);
+   assert.deepEqual(await request('read-recovery-result',{id:preparedId}),firstResult);
+   assert.deepEqual(await request('list-import-copies'),{ok:true,copies});
    assert.deepEqual(await sourceMap(initialA.p),originalA);assert.deepEqual(await sourceMap(initialB.p),originalB);
-   pass('RECOVERY-GEN2-4B REPRO: second verified copy selectable after completed reception but no preparation action; all data preserved');
+   const latest=await request('read');
+   assert.equal(latest.recovery.id,secondResult.result.id);
+   await request('save',{expected:latest.version,state:originalB,receivedRecovery:firstResult.result.id},ownerToken,'recovery-reception-required');
+   await request('start-next-recovery',{id:preparedId,selection:{...selection,expected:latest.version},receivedRecovery:firstResult.result.id},ownerToken,'recovery-generation');
+   await ownerPage.reload();await loaded(ownerPage);activeUI=await recoveryPanel(ownerPage);
+   await expect(status(ownerPage)).toContainText('Återställningen är genomförd på denna enhet');
+   await expect(activeUI.locator('[data-recovery-apply],[data-recovery-receive]')).toHaveCount(0);
+   const afterReload=await durable(ownerPage);
+   for(const key of ['raw','receivedRecovery','recoveries','conflicts'])assert.deepEqual(afterReload[key],received[key]);
+   assert.deepEqual(recoveryTestCounts(preparedId),{originals:1,results:1});
+   assert.deepEqual(recoveryTestCounts(next.id),{originals:1,results:1});
+   assert.deepEqual(await request('read-recovery-result',{id:next.id}),secondResult);
+   const browserToken=await ownerPage.evaluate(()=>JSON.parse(Object.entries(sessionStorage).find(([k])=>/^sb-.*-auth-token$/.test(k))[1]).access_token);
+   const oldRetry=await request('apply-recovery',{id:preparedId,confirmationId:firstResult.result.confirmation_id,expected:firstResult.backup.server_version,copyHash:require('../architecture/transition-gateway-4b6.cjs').hash(firstResult.result.raw),confirm:true},browserToken);
+   assert.deepEqual(oldRetry,firstResult);
+   assert.deepEqual(await request('read'),latest);
+   const foreignToken=await login(f.email);
+   await request('read-recovery-result',{id:next.id},foreignToken,'preparation-not-found');
+   pass('RECOVERY-GEN2-4B-03 second receipt and separate backups preserved, historical save and preparation rejected, reload and foreign owner isolated');
   }
   // Other account must not get an applied receipt or any action for this copy.
   const foreign=await boot(false,true,profileTarget);
@@ -2435,6 +2515,13 @@ module.exports=async function fullFoodStart({sessionExists,root,origin,documents
    await expect(ownerPage.locator('#malixCloudPanel [data-saved-recovery-copies]')).toHaveCount(0);
    assert.deepEqual(await durable(ownerPage),beforeLock);
    pass('RECOVERY-FLOW-05 other account cannot access applied receipt, owner lock clears controls and preserves local backups');
+   const switched=await ownerPage.evaluate(async({email,password})=>{try{await malixTransactionalCloud.signIn(email,password);return 'incorrect-success'}catch(e){return e.code}}, {email:f.email,password});
+   assert.ok(['foreign-local-state','profile-owner-or-journal'].includes(switched),switched);
+   assert.equal(await call(ownerPage,'identity'),null);
+   assert.equal(await ownerPage.evaluate(()=>malixActiveStorage.ready()),false);
+   assert.deepEqual(await durable(ownerPage),beforeLock);
+   assert.deepEqual(await row('malix_4b5_state',f.id,token),otherBefore);
+   pass('RECOVERY-GEN2-4B-04 actual account-switch attempt rejects foreign ownership and preserves both local generations');
   }finally{await foreign.c.close()}
 
  }finally{documents.set('/index.html',target);await initialA.c.close();await initialB.c.close()}

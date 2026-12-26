@@ -229,9 +229,12 @@ function create({name,session,idb=globalThis.indexedDB,cloudMerge=null,refreshFo
     check(r.receivedRecovery.version===b.version&&r.receivedRecovery.preparationId===b.preparationId,'invalid-recovery-result');
     return{record:r,result:{status:'already-received',token:token(r)},write:false}
    }
-   check(!r.receivedRecovery,'recovery-generation'); // a second recovery generation needs its own review
+   // The authenticated result must be the immediate successor of the
+   // locally received result. Never replay a historical or skipped generation.
+   check((r.receivedRecovery?.id??null)===(b.previousResultId??null)&&
+     (a.receivedRecovery?.id??null)===(r.receivedRecovery?.id??null),'recovery-generation');
    check(sameToken(a.token,token(r))&&exact(a.raw,r.raw)&&JSON.stringify(a.base)===JSON.stringify(r.base),'recovery-local-conflict','Lokala uppgifter ändrades. Återställningen väntar; alla uppgifter finns kvar.');
-   const backup={id:crypto.randomUUID(),sourceId:b.id,choice:'local',owner:r.owner,raw:copy(r.raw),base:copy(r.base),dirty:r.dirty,createdAt:new Date().toISOString(),kind:'before-server-recovery'};
+   const backup={id:crypto.randomUUID(),sourceId:b.id,choice:'local',owner:r.owner,raw:copy(r.raw),base:copy(r.base),dirty:r.dirty,createdAt:new Date().toISOString(),kind:'before-server-recovery',...(r.receivedRecovery?{previousRecovery:copy(r.receivedRecovery)}:{})};
    const marker={id:b.id,preparationId:b.preparationId,version:b.version,backupId:backup.id};
    const next={...r,revision:r.revision+1,raw:copy(b.raw),base:{version:b.version,raw:copy(b.raw)},dirty:false,receivedRecovery:marker,recoveries:[...(r.recoveries||[]),backup]};
    return{record:next,result:{status:'received',token:token(next),receipt:copy(marker)},write:true};

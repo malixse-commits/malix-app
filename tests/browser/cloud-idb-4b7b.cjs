@@ -53,7 +53,8 @@ const server=http.createServer(async(req,res)=>{
    else if(c.action==='latest-recovery-preparation')out=await gw.latestRecoveryPreparation(token);
    else if(c.action==='read-recovery-preparation')out=await gw.readRecoveryPreparation(token,c.id);
    else if(c.action==='cancel-recovery-preparation')out=await gw.cancelRecoveryPreparation(token,c.id);
-   else if(c.action==='renew-recovery')out=await gw.renewRecovery(token,c.id,c.selection);
+   else if(c.action==='renew-recovery')out=await gw.renewRecovery(token,c.id,c.selection,c.receivedRecovery);
+   else if(c.action==='start-next-recovery')out=await gw.startNextRecovery(token,c.id,c.selection,c.receivedRecovery);
    else if(c.action==='confirm-recovery-apply')out=await gw.confirmRecoveryApply(token,c.id,c);
    else if(c.action==='apply-recovery')out=await gw.applyRecovery(token,c.id,c);
    else if(c.action==='read-recovery-result')out=await gw.readRecoveryResult(token,c.id);
