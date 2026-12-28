@@ -149,7 +149,12 @@ function createServer({auth, release=assets(), now=Date.now, everyday=null}){
           if(result?.conflict!==true&&result?.owner!==id.owner)return reply(res,503,'Säker paus');
           return reply(res,200,JSON.stringify(result),json);
         }
-        if(route==='/vardag/session')return reply(res,200,JSON.stringify({...id,view:current.view,generation:everyday.generation,expires:current.expires}),json);
+        if(route==='/vardag/session'){
+          // This route is exclusive to the synthetic everyday release. The
+          // authorized test identity receives test PLUS, never a real subscription.
+          if(!still()||!await auth.allowed(current.token)||!still())return reply(res,401,'Säker paus');
+          return reply(res,200,JSON.stringify({...id,view:current.view,generation:everyday.generation,expires:current.expires,foodPlan:'plus'}),json);
+        }
         if(route==='/vardag/manifest')return reply(res,200,JSON.stringify(everyday.manifest),json);
         if(asset)return reply(res,200,asset.body,asset.type);
         return reply(res,200,everyday.html,html,{'Content-Security-Policy':"default-src 'none'; script-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"});

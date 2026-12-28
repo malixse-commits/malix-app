@@ -21,7 +21,10 @@ test('P3 everyday actual synthetic accounts and transactional app',async t=>{
   assert.ok(r.ok);return {email,id:(await r.json()).id};
  }
  const a=await user(),b=await user(),c=await user();
- const rawA={'malix-future-test':'synthetic A','malix-water-v1':'{}'},rawB={'malix-future-test':'synthetic B','malix-water-v1':'{}'};
+ const yesterday=new Date(Date.now()-86400000).toISOString().slice(0,10);
+ const rawA={'malix-future-test':'synthetic A','malix-water-v1':'{}',
+  'malix-reflection-diary-v2':JSON.stringify({[yesterday]:{good:'Påhittad tidigare promenad',different:'Ta en paus',keep:'Lugn stund'}}),
+  'malix-meals':JSON.stringify([{date:yesterday+'T12:00:00.000Z',meal:'Lunch',food:'Påhittad grönsakssoppa',portion:'1 portion',taste:'',satiety:''}])},rawB={'malix-future-test':'synthetic B','malix-water-v1':'{}'};
  sql('insert into p3_test_private.approved_testers values ('+quote(a.id)+'),('+quote(b.id)+')');
  for(const [u,raw] of [[a,rawA],[b,rawB]])sql('insert into p3_test_private.everyday_state (user_id,raw,original) values ('+quote(u.id)+','+quote(JSON.stringify(raw))+'::jsonb,'+quote(JSON.stringify(raw))+'::jsonb)');
  const read=u=>JSON.parse(sql('select raw::text from p3_test_private.everyday_state where user_id='+quote(u.id)));
@@ -83,6 +86,51 @@ test('P3 everyday actual synthetic accounts and transactional app',async t=>{
  await expect(page.locator('main')).toBeVisible({timeout:30000});
  await expect.poll(()=>Object.values(JSON.parse(read(a)['malix-water-v1']))[0],{timeout:30000}).toBe(400);
  console.log('P3-EVERYDAY-RUNTIME PASS 04 offline pause and pending local change preserved on reconnect');
+ // Exercise the existing UI, not direct calls to the underlying write API.
+ const persisted=async(key,value)=>expect.poll(()=>read(a)[key]||'',{timeout:30000}).toContain(value);
+ assert.equal(await page.evaluate(()=>window.malixActiveStorage.foodPlan()),'plus');
+ await goHome();await open('home','dayHub');await open('dayHub','myTime');
+ await page.locator('#myTime #title').fill('P3 prov – läsa en bok');
+ await page.locator('#myTime #start').fill('10:00');await page.locator('#myTime #end').fill('10:30');
+ await page.locator('#myTime [data-col="green"]').click();await page.locator('#myTime #save').click();
+ await persisted('malix-my-time-v1','P3 prov – läsa en bok');
+ await expect(page.locator('#myTime #dayList')).toContainText('P3 prov – läsa en bok');
+ console.log('PRODUKT-01 PASS time registration and visible daily list');
+ await goHome();await open('home','homeHub');await open('homeHub','cleaningToday');
+ await page.locator('#todayCleaningTask').fill('P3 prov – vattna blomma');await page.locator('#addTodayCleaningTask').click();
+ await persisted('malix-cleaning-square-v2','P3 prov – vattna blomma');
+ await page.locator('[data-daily-clean-check]').first().check();
+ await expect.poll(()=>Object.values(JSON.parse(read(a)['malix-cleaning-square-v2']).done||{}).some(x=>Object.values(x).includes(true)),{timeout:30000}).toBe(true);
+ console.log('PRODUKT-01 PASS cleaning registration and completion');
+ await goHome();await open('home','foodHub');await open('foodHub','foodToday');await open('foodToday','foodLog');
+ await page.locator('[data-simple-meal="Lunch"]').click();await page.locator('[data-simple-action="other"]').click();
+ await page.locator('#manualMealText').fill('P3 prov – tomatsoppa');await page.locator('#saveManualMeal').click();
+ await page.locator('#mealForm > button[type="submit"]').click();await persisted('malix-meals','P3 prov – tomatsoppa');
+ await expect(page.locator('#mealHistory')).toContainText('P3 prov – tomatsoppa');
+ console.log('PRODUKT-01 PASS manual PLUS meal and visible meal history');
+ await goHome();await open('home','dayHub');await open('dayHub','reflectionOverview');
+ const history=page.locator('#mainHistoryTabs');await expect(history).toBeVisible();
+ await expect(history).toContainText('Påhittad tidigare promenad');
+ await page.locator('#dayGood').fill('P3 prov – en lugn dag');await page.locator('#saveMyDay').click();
+ await persisted('malix-my-day-v1','P3 prov – en lugn dag');await expect(history).toContainText('P3 prov – en lugn dag');
+ await history.locator('[data-history-tab="food"]').click();await expect(history.locator('[data-history-panel="food"]')).toBeVisible();
+ console.log('PRODUKT-01 PASS previous and new reflections in reachable shared history');
+ await goHome();await open('home','careHub');await open('careHub','compassHub');
+ await page.locator('[data-compass-open="compassReflect"]').click();await page.locator('#compassWhy').fill('P3 prov – stannade upp');
+ await page.locator('#compassCircle').selectOption('green');await page.locator('#saveCompass').click();
+ await persisted('malix-inner-compass-v1','P3 prov – stannade upp');
+ await goHome();await open('home','careHub');await page.locator('#careHub [data-care="careRecoverHub"]').click();
+ await page.locator('#careRecoverHub [data-care="carePresence"]').click();await page.locator('#carePresence [data-presence]').first().click();
+ await page.locator('#presenceNotice').fill('P3 prov – en stilla stund');await page.locator('#savePresence').click();
+ await persisted('malix-presence-reflections-v1','P3 prov – en stilla stund');
+ await expect(page.locator('#presenceHistory')).toContainText('P3 prov – en stilla stund');
+ console.log('PRODUKT-01 PASS compass and presence');
+ await goHome();await page.locator('#home [data-open-my-month]').click();await page.locator('#monthKeep').fill('P3 prov – små steg');
+ await page.locator('#saveMonthDirection').click();await persisted('malix-month-direction-v1','P3 prov – små steg');
+ const savedAll=read(a);await page.reload();await expect(page.locator('main')).toBeVisible({timeout:90000});assert.deepEqual(await snap(),savedAll);
+ await goHome();await page.locator('#home [data-open-my-month]').click();await expect(page.locator('#monthKeep')).toHaveValue('P3 prov – små steg');
+ console.log('PRODUKT-01 PASS monthly direction and reload preserves all saved data');
+
  await page.locator('#p3EverydayLogout').click();await expect(page.locator('input[name=email]')).toBeVisible();
  await login(b);assert.deepEqual(await snap(),rawB);
  await page.locator('#p3EverydayLogout').click();await expect(page.locator('input[name=email]')).toBeVisible();

@@ -1,7 +1,7 @@
 /* Private P3 test startup. No migration, deletion, legacy storage or production connection. */
 (async()=>{
  'use strict';
- const generation='p3-everyday-runtime-v1',main=document.querySelector('main');
+ const generation='p3-everyday-runtime-v2',main=document.querySelector('main');
  const status=document.getElementById('p3EverydayStatus'),retry=document.getElementById('p3EverydayRetry'),logout=document.getElementById('p3EverydayLogout');
  const expect=(v)=>{if(!v)throw Error('test pause')};
  const same=(a,b)=>a&&b&&Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>a[k]===b[k]);
@@ -18,15 +18,15 @@
   expect(r.ok);return r.json();
  };
  async function checkSession(){
-  expect(navigator.onLine&&!navigator.serviceWorker?.controller&&location.origin==='https://malix-test-p3.onrender.com');
+  expect(!stopped&&!conflict&&navigator.onLine&&!navigator.serviceWorker?.controller&&location.origin==='https://malix-test-p3.onrender.com');
   const s=await endpoint('/vardag/session');
-  expect(s.generation===generation&&typeof s.view==='string'&&typeof s.owner==='string'&&typeof s.session==='string');
+  expect(s.generation===generation&&typeof s.view==='string'&&typeof s.owner==='string'&&typeof s.session==='string'&&s.foodPlan==='plus'&&!stopped&&!conflict&&navigator.onLine);
   if(initial&&(initial.owner!==s.owner||initial.session!==s.session||initial.view!==s.view)){stopped=true;throw Error('account changed')}
   initial??=s;
-  proof={owner:s.owner,session:s.session,verified:true,expires:Math.min(s.expires,Date.now()+15000)};
+  proof={owner:s.owner,session:s.session,verified:true,foodPlan:s.foodPlan,expires:Math.min(s.expires,Date.now()+15000)};
   expect(proof.expires>Date.now());return s;
  }
- const current=()=>navigator.onLine&&proof&&proof.expires>Date.now()?proof:null;
+ const current=()=>!stopped&&!conflict&&navigator.onLine&&proof&&proof.expires>Date.now()?proof:null;
  async function data(action,extra={}){
   expect(current());
   const r=await endpoint('/vardag/data',{action,...extra},{'Content-Type':'application/json','x-p3-view':initial.view,'x-p3-generation':generation});
@@ -81,7 +81,10 @@
   window.MalixProfileRelease=Object.freeze({generation,ready:()=>true,url:src=>{const u=urls.get(String(src).split('?')[0]);expect(u);return u}});
   await loadScript('storage-transaction.js');
   const remote=await data('read');
-  store=window.MalixTransactionalStorage.mountForP3Everyday({name:'malix-4b7-integration-p3-everyday-'+initial.owner,session:current,cloudMerge:merge});
+  store=window.MalixTransactionalStorage.mountForP3Everyday({name:'malix-4b7-integration-p3-everyday-'+initial.owner,session:current,cloudMerge:merge,refreshFoodPlan:async()=>{
+   const before=current();expect(before);
+   try{await checkSession();const after=current();expect(after&&before.owner===after.owner&&before.session===after.session);return {...after}}catch(e){pause('Säker paus – testkontot kunde inte verifieras.');throw e}
+  }});
   await store.resumeVerified(remote);
   window.malixAccountDataReady=()=>!!current()&&store.ready()&&!conflict&&!stopped;
   window.malixCommitFoodChanges=()=>{throw Error('unsupported-writer')};

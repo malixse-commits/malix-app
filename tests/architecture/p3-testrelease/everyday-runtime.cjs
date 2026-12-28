@@ -3,7 +3,7 @@
 const fs=require('node:fs'),path=require('node:path');
 const {createHash}=require('node:crypto');
 const {packageEveryday}=require('./everyday-package.cjs');
-const GENERATION='p3-everyday-runtime-v1';
+const GENERATION='p3-everyday-runtime-v2';
 const digest=b=>createHash('sha256').update(b).digest('hex');
 function replaceOnce(text,old,replacement){
  if(text.split(old).length!==2)throw Error('unexpected approved source');
@@ -18,7 +18,7 @@ function release(root=path.resolve(__dirname,'../../..')){
  files.set('storage-transaction.js',Buffer.from(replaceOnce(storage,
  'window.MalixTransactionalStorage=Object.freeze({mountForIntegration});',
  `function mountForP3Everyday(options){
-  check(location.origin==='https://malix-test-p3.onrender.com'&&location.pathname==='/vardag'&&window.MalixP3Everyday?.generation==='p3-everyday-runtime-v1'&&!window.MALIX_CLOUD&&!window.malixActiveStorage&&!window.malixFoodStorage,'p3-everyday-only');
+  check(location.origin==='https://malix-test-p3.onrender.com'&&location.pathname==='/vardag'&&window.MalixP3Everyday?.generation==='p3-everyday-runtime-v2'&&!window.MALIX_CLOUD&&!window.malixActiveStorage&&!window.malixFoodStorage,'p3-everyday-only');
   const owner=options.session()?.owner;
   check(typeof owner==='string'&&/^[a-f0-9-]{36}$/i.test(owner)&&options.name==='malix-4b7-integration-p3-everyday-'+owner&&ownerOK(options.session()),'p3-everyday-owner');
   const api=create(options);Object.defineProperty(window,'malixActiveStorage',{value:api,writable:false,configurable:false});return api;
@@ -29,8 +29,17 @@ function release(root=path.resolve(__dirname,'../../..')){
  const recipe=files.get('recipe-catalog.js').toString();
  files.set('recipe-catalog.js',Buffer.from(replaceOnce(recipe,
  "const profileStart=location.hostname==='127.0.0.1'&&window.MALIX_TRANSACTIONAL_TEST?.profileMigration===true;",
- "const profileStart=window.MalixP3Everyday?.generation==='p3-everyday-runtime-v1';").replace(
+ "const profileStart=window.MalixP3Everyday?.generation==='p3-everyday-runtime-v2';").replace(
  'profileStart&&window.MALIX_TRANSACTIONAL_TEST.profileRelease','profileStart')));
+ // The original home is replaced by calm-navigation. Mount the existing
+ // reading-only history in the reachable reflection overview instead.
+ const history=files.get('diary-history.js').toString();
+ files.set('diary-history.js',Buffer.from(replaceOnce(replaceOnce(replaceOnce(history,
+  "if(!form||document.querySelector('#mainHistoryTabs'))return;const panel=form.closest('.daily-panel')||form.parentElement,",
+  "const panel=document.querySelector('#reflectionOverview');if(!panel||document.querySelector('#mainHistoryTabs'))return;const "),
+  "form.addEventListener('submit',","form?.addEventListener('submit',"),
+  "const data=load(REF_KEY),out=", 
+  "const data={...load(REF_KEY)};for(const [date,day] of Object.entries(load('malix-my-day-v1'))){if(day&&['good','different','keep'].some(k=>typeof day[k]==='string'&&day[k].trim()))data[date]={good:day.good,different:day.different,keep:day.keep}}const out=")));
  files.set('everyday-boot.js',fs.readFileSync(path.join(__dirname,'everyday-boot.js')));
  const template=files.get('everyday-template.txt').toString();files.delete('everyday-template.txt');
  const manifest=Object.freeze({generation:GENERATION,source:base.manifest.source,modules:base.manifest.modules,imports:base.manifest.imports,files:Object.freeze(Object.fromEntries([...files].map(([n,b])=>[n,digest(b)])))});
@@ -38,7 +47,7 @@ function release(root=path.resolve(__dirname,'../../..')){
  const routes=new Map([...files].map(([n,b])=>[address(n),{body:b,type:n.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8'}]));
  const sri=n=>'sha256-'+Buffer.from(manifest.files[n],'hex').toString('base64');
  const html=replaceOnce(replaceOnce(template,'href="styles.css"','href="'+address('styles.css')+'" integrity="'+sri('styles.css')+'"'),
- '<body>','<body><section class="panel"><p><strong>Privat testversion – endast påhittade uppgifter</strong></p><p id="p3EverydayStatus" role="status">Kontrollerar testkontot …</p><button id="p3EverydayRetry" type="button">Försök igen</button> <button id="p3EverydayLogout" type="button">Logga ut</button> <a href="/review">Granska P1/P2</a></section>')
+ '<body>','<body><section class="panel"><p><strong>Privat testversion – endast påhittade uppgifter · PLUS (test)</strong></p><p id="p3EverydayStatus" role="status">Kontrollerar testkontot …</p><button id="p3EverydayRetry" type="button">Försök igen</button> <button id="p3EverydayLogout" type="button">Logga ut</button> <a href="/review">Granska P1/P2</a></section>')
  .replace('</body>','<script defer src="'+address('everyday-boot.js')+'" integrity="'+sri('everyday-boot.js')+'"></script></body>');
  return Object.freeze({generation:GENERATION,html,manifest,asset:route=>routes.get(route)||null});
 }
