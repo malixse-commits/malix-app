@@ -43,3 +43,19 @@ The candidate now uses same-origin referrer policy (rather than no-referrer)
 so a same-origin form can send its required Origin header; cross-origin
 referrers remain suppressed and strict Origin checking is unchanged.
 The next CI run must verify the hypothesis; do not treat it as proven yet.
+
+
+## External P3 follow-up (v3 candidate, not deployed)
+The reported shared-link failure was reproduced locally (403 instead of 200).
+The public sign-in document alone now accepts ordinary UTM links and top-level
+navigation from a shared link; protected routes, host, origin and session checks
+are unchanged. P2 missing/unverified local evidence now has a specific Swedish
+pause message; it remains a fail-closed read-only flow. Manifest v3 was rebuilt.
+The test-only fixture-inputs module provides the same explicit synthetic values
+used by the disposable local integration test; it is not served and does not
+write anything. The browser test now also checks the missing-evidence message
+before constructing a P2 fixture in its disposable context. Never seed the
+owner's ordinary browser or treat synthetic evidence as real device evidence.
+External positive P1/P2 checks still require a separately approved deployment
+and a disposable test context with the verified matching synthetic account.
+No external database writes, deployment, or production inspection in this step.

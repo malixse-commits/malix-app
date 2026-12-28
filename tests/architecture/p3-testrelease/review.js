@@ -1,12 +1,12 @@
 'use strict';
 (()=>{
  const $=id=>document.getElementById(id);
- const generation='p3-testrelease-review-v2', evidence=window.P3Evidence;
+ const generation='p3-testrelease-review-v3', evidence=window.P3Evidence;
  let session=null,boundView=null,epoch=0,busy=false,p1=null,p2=null;
  const need=v=>{if(!v)throw Error('unverified')};
  const online=()=>navigator.onLine&&document.visibilityState==='visible';
  const buttons=()=>{ $('p1review').disabled=$('p2review').disabled=busy||!session; $('p1approve').disabled=busy||!p1||p1.reason!=='verified-fixture';$('p1decline').disabled=busy||!p1; };
- function clear(message='Säker paus: granska igen när anslutningen fungerar.',hide=true){
+ function clear(message='Granskningen är pausad för att åtkomsten eller underlaget inte kunde bekräftas. Inga uppgifter har ändrats av granskningen. Ladda om sidan när du vill försöka igen.',hide=true){
   epoch++;busy=false;p1=p2=null;$('versions').replaceChildren();$('p1status').textContent=$('p2status').textContent='PAUSAD';$('p1detail').textContent=$('p2detail').textContent='';
   if(hide){session=null;$('content').hidden=true;}
   $('status').textContent=message;buttons();
@@ -53,7 +53,12 @@
     p1=r.review?r:null;showP1(r);
    }else if(action==='review'){
     $('versions').replaceChildren();p2=null;
-    const l=await evidence.p2.local(s.owner);alive();
+    let l;
+    try{l=await evidence.p2.local(s.owner)}catch{
+     if(g===epoch)clear('Granskningen är pausad: det lokala testunderlaget saknas eller kunde inte bekräftas. Inga uppgifter har ändrats av granskningen. Ladda om sidan för att försöka igen.');
+     return;
+    }
+    alive();
     const args={owner:s.owner,attempt:l.record.attempt,marker:l.marker.digest};
     const r=await request('/p2',{action:'review',...args},s);alive();
     evidence.p2.verify(l,r,s.owner,s.session);

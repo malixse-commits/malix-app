@@ -6,7 +6,7 @@ const {createHash,randomBytes} = require('node:crypto');
 const HOST = 'malix-test-p3.onrender.com';
 const ORIGIN = 'https://' + HOST;
 const API = 'https://sixegwjzwzhxdlalqtno.supabase.co';
-const GENERATION = 'p3-testrelease-review-v2';
+const GENERATION = 'p3-testrelease-review-v3';
 const {gateway: gateGateway}=require('./gate.cjs');
 const {gateway: conflictGateway}=require('./conflict.cjs');
 const COOKIE = '__Host-malix_p3';
@@ -91,9 +91,14 @@ function createServer({auth, release=assets(), now=Date.now}){
     try{
       if(req.headers.host!==HOST||req.headers['x-forwarded-proto']!=='https') return reply(res,421,'Säker paus');
       if(req.headers.origin&&req.headers.origin!==ORIGIN)return reply(res,403,'Säker paus');
-      if(req.headers['sec-fetch-site']==='cross-site')return reply(res,403,'Säker paus');
       const route=req.url;
-      if(req.method==='GET'&&route==='/')return reply(res,200,loginPage,html);
+      // Shared links may reach only the public sign-in document, never a protected route.
+      const publicLogin=req.method==='GET'&&(route==='/'||
+        (route.startsWith('/?')&&route.length<=2048&&
+          [...new URLSearchParams(route.slice(2)).keys()].every(k=>['utm_source','utm_medium','utm_campaign','utm_term','utm_content','utm_id'].includes(k))));
+      const crossSite=req.headers['sec-fetch-site']==='cross-site';
+      if(crossSite&&!(publicLogin&&req.headers['sec-fetch-mode']==='navigate'&&req.headers['sec-fetch-dest']==='document'))return reply(res,403,'Säker paus');
+      if(publicLogin)return reply(res,200,loginPage,html);
       if(req.method==='POST'&&(route==='/login'||route==='/logout')){
         if(req.headers.origin!==ORIGIN)return reply(res,403,'Säker paus');
         if(route==='/logout'){sessions.delete(cookieId(req));return reply(res,303,'',html,{'Set-Cookie':clear,Location:'/'});}
@@ -146,3 +151,4 @@ if(require.main===module){
   server.listen(Number(process.env.PORT)||10000,'0.0.0.0');
 }
 module.exports={createServer,authAdapter,localAuthAdapter,assets,HOST,ORIGIN,API,GENERATION};
+

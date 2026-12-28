@@ -72,3 +72,30 @@ test('P3-TR-08 auth adapter restricted to test origin and publishable key',async
  assert.equal(paths.length,3);assert.ok(paths.every(x=>x.startsWith(API+'/')));
  assert.throws(()=>authAdapter('sb_secret_fake'),/publishable/);
 });
+
+test('P3-TR-10 shared navigation displays only the public sign-in page',async t=>{
+ const s=await setup(t);
+ const headers={'sec-fetch-site':'cross-site','sec-fetch-mode':'navigate','sec-fetch-dest':'document'};
+ const plain=await s.req('/');
+ const shared=await s.req('/?utm_source=chatgpt.com',{headers});
+ assert.equal(shared.code,200);assert.equal(shared.body,plain.body);
+ assert.match(shared.headers['cache-control'],/no-store/);
+ assert.equal(shared.headers['set-cookie'],undefined);
+ assert.equal(s.calls(),0);
+ assert.equal((await s.req('/?utm_source=chatgpt.com')).code,200);
+ assert.equal((await s.req('/review',{headers})).code,403);
+ assert.equal((await s.req('/?other=value',{headers})).code,403);
+ assert.equal((await s.req('/',{headers:{'sec-fetch-site':'cross-site'}})).code,403);
+});
+test('P3-TR-11 synthetic fixture inputs remain separate from served assets',async t=>{
+ const {syntheticInputs}=require('./fixture-inputs.cjs');
+ const {hash}=require('./gate.cjs');
+ const owner='00000000-0000-0000-0000-000000000001',attempt='00000000-0000-0000-0000-000000000002',recordId='00000000-0000-0000-0000-000000000003';
+ const f=syntheticInputs(owner,attempt,recordId);
+ assert.equal(f.evidence.digest,hash(f.localBytes));
+ assert.equal(f.record.owner,owner);assert.equal(f.record.attempt,attempt);
+ assert.equal(JSON.parse(f.p2Bytes.malixProfileMigrationV1).digest,f.marker);
+ assert.throws(()=>syntheticInputs('not-a-uuid',attempt,recordId));
+ const s=await setup(t);const r=await s.login();
+ assert.equal((await s.req('/fixture-inputs.cjs',{headers:{cookie:r.headers['set-cookie'][0].split(';')[0]}})).code,404);
+});

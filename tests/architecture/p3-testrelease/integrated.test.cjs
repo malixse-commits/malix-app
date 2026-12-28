@@ -6,7 +6,7 @@ const http=require('node:http');
 const {randomUUID}=require('node:crypto');
 const {spawnSync}=require('node:child_process');
 const {createServer,localAuthAdapter,HOST,ORIGIN,GENERATION}=require('./server.cjs');
-const {hash}=require('./gate.cjs');
+const {syntheticInputs}=require('./fixture-inputs.cjs');
 const api='http://127.0.0.1:54321';
 const db='postgresql://postgres:postgres@127.0.0.1:54322/postgres';
 function sql(cmd){
@@ -31,12 +31,10 @@ test('P3-TR-09 actual isolated Supabase Auth, permissions, P1/P2, stale session'
   return {email,id:r.data.id};
  }
  const a=await user(),b=await user(),c=await user();
- const version='2026-01-01T00:00:00Z',attempt=randomUUID(),raw={'malix-test':JSON.stringify('synthetic baseline')},remote={'malix-test':JSON.stringify('synthetic server')};
- const localBytes={malixLocalOwnerV1:a.id,'malix-test':raw['malix-test'],'malix-cloud-meta-v2':JSON.stringify({userId:a.id,lastSeenRemoteAt:version,lastSyncedSnapshot:raw,lastSyncedSnapshotHash:hash(Object.entries(raw))})};
- const evidence={owner:a.id,generation:'idb-4b-p1-r2-gate-v1',digest:hash(localBytes),clean:true};
+ const attempt=randomUUID();
+ const {version,raw,remote,localBytes,evidence,marker,p2Bytes,record}=syntheticInputs(a.id,attempt,randomUUID());
  const p1={phase:'legacy',newVersion:null,version,raw,complete:true,sources:[{id:randomUUID(),owner:a.id,reachable:true,checked:true,dirty:false,conflict:false,preserved:true,digest:evidence.digest,version,raw}]};
  const p2={attempt,legacyVersion:version,activatedVersion:version,legacyBase:raw,remote,version:'2026-01-02T00:00:00Z'};
- const marker=hash({owner:a.id,marker:a.id,journal:null,raw,base:raw,version});
  sql("insert into p3_test_private.approved_testers values ("+quote(a.id)+"),("+quote(b.id)+")");
  for(const [kind,obj] of [['p1',p1],['p2',p2]])sql("insert into p3_test_private.review_fixtures values ("+quote(a.id)+","+quote(kind)+","+quote(JSON.stringify(obj))+"::jsonb)");
  const before=sql("select md5(string_agg(payload::text,',' order by kind)) from p3_test_private.review_fixtures");
@@ -103,11 +101,15 @@ test('P3-TR-09 actual isolated Supabase Auth, permissions, P1/P2, stale session'
  await page.locator('#p1approve').click();await page.waitForFunction(()=>document.querySelector('#p1status').textContent==='REDO FÖR SEPARAT AKTIVERINGSBESLUT');
  assert.deepEqual(await page.evaluate(()=>Object.fromEntries(Object.entries(localStorage))),localBytes);
  console.log('P3-TR-09d browser P1 review verified, no local mutation');
- await page.evaluate(({owner,attempt,marker,version,raw,recordId})=>new Promise((resolve,reject)=>{
-  localStorage.clear();localStorage.setItem('malixProfileMigrationV1',JSON.stringify({owner,state:'verified',digest:marker}));localStorage.setItem('malix-explicit-logout-v1','1');
+ await page.locator('#p2review').click();
+ await page.locator('#content').waitFor({state:'hidden'});
+ assert.match(await page.locator('#status').textContent(),/lokala testunderlaget saknas eller kunde inte bekräftas/);
+ assert.deepEqual(await page.evaluate(()=>Object.fromEntries(Object.entries(localStorage))),localBytes);
+ await page.evaluate(({p2Bytes,record})=>new Promise((resolve,reject)=>{
+  localStorage.clear();for(const [k,v] of Object.entries(p2Bytes))localStorage.setItem(k,v);
   const req=indexedDB.open('malix-4b7-integration-auth',1);req.onupgradeneeded=()=>req.result.createObjectStore('records');
-  req.onerror=reject;req.onsuccess=()=>{const db=req.result,tx=db.transaction('records','readwrite');tx.objectStore('records').put({owner,mode:'active',attempt,epoch:recordId,session:recordId,revision:1,raw:{'malix-test':JSON.stringify('synthetic local')},base:{version,raw},dirty:true},'active');tx.oncomplete=()=>{db.close();resolve()};tx.onerror=reject};
- }),{owner:a.id,attempt,marker,version,raw,recordId:randomUUID()});
+  req.onerror=reject;req.onsuccess=()=>{const db=req.result,tx=db.transaction('records','readwrite');tx.objectStore('records').put(record,'active');tx.oncomplete=()=>{db.close();resolve()};tx.onerror=reject};
+ }),{p2Bytes,record});
  await page.reload();await page.locator('#content').waitFor({state:'visible'});
  await page.locator('#p2review').click();await page.waitForFunction(()=>document.querySelector('#versions').children.length===3);
  assert.match(await page.locator('#versions').textContent(),/synthetic local/);
@@ -127,3 +129,4 @@ test('P3-TR-09 actual isolated Supabase Auth, permissions, P1/P2, stale session'
  assert.equal(await auth.allowed(sa.token),false);
  console.log('P3-TR-09c account switch, old tab generation and real session/permission revocation passed');
 });
+
