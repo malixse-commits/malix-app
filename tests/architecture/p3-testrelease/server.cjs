@@ -6,32 +6,49 @@ const {createHash,randomBytes} = require('node:crypto');
 const HOST = 'malix-test-p3.onrender.com';
 const ORIGIN = 'https://' + HOST;
 const API = 'https://sixegwjzwzhxdlalqtno.supabase.co';
-const GENERATION = 'p3-testrelease-access-v1';
+const GENERATION = 'p3-testrelease-review-v2';
+const {gateway: gateGateway}=require('./gate.cjs');
+const {gateway: conflictGateway}=require('./conflict.cjs');
 const COOKIE = '__Host-malix_p3';
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 function assets(dir=__dirname) {
   const manifest = JSON.parse(fs.readFileSync(path.join(dir,'manifest.json'),'utf8'));
-  if (manifest.generation !== GENERATION || Object.keys(manifest.files).sort().join(',') !== 'review.html,review.js') throw Error('invalid manifest');
+  if (manifest.generation !== GENERATION || Object.keys(manifest.files).sort().join(',') !== 'evidence.js,review.html,review.js') throw Error('invalid manifest');
   const files = {};
-  for (const name of ['review.html','review.js']) {
+  for (const name of ['evidence.js','review.html','review.js']) {
     const bytes=fs.readFileSync(path.join(dir,name));
     if (sha(bytes)!==manifest.files[name]) throw Error('asset integrity');
     files[name]=bytes;
   }
   const digest=manifest.files['review.js'];
   const scriptUrl='/assets/'+GENERATION+'/'+digest+'/review.js';
-  const html=files['review.html'].toString('utf8').replace('__SCRIPT_URL__',scriptUrl).replace('__SCRIPT_SRI__','sha256-'+Buffer.from(digest,'hex').toString('base64'));
-  return {html,script:files['review.js'],scriptUrl,manifest};
+  const evidenceDigest=manifest.files['evidence.js'];
+  const evidenceUrl='/assets/'+GENERATION+'/'+evidenceDigest+'/evidence.js';
+  const html=files['review.html'].toString('utf8').replace('__SCRIPT_URL__',scriptUrl).replace('__SCRIPT_SRI__','sha256-'+Buffer.from(digest,'hex').toString('base64')).replace('__EVIDENCE_URL__',evidenceUrl).replace('__EVIDENCE_SRI__','sha256-'+Buffer.from(evidenceDigest,'hex').toString('base64'));
+  return {html,script:files['review.js'],scriptUrl,evidence:files['evidence.js'],evidenceUrl,manifest};
 }
 function authAdapter(key, request=fetch) {
   if (!/^sb_publishable_[A-Za-z0-9_-]+$/.test(key||'')) throw Error('test publishable key required');
+  return buildAuth(API,key,request);
+}
+// Explicitly loopback-only adapter for disposable CI, never used by the entrypoint.
+function localAuthAdapter(key,request=fetch){return buildAuth('http://127.0.0.1:54321',key,request)}
+function buildAuth(api,key,request){
   async function call(route, token, body) {
     const headers={apikey:key,'Cache-Control':'no-store'};
     if(token) headers.Authorization='Bearer '+token;
     if(body!==undefined) headers['Content-Type']='application/json';
-    const result=await request(API+route,{method:body===undefined?'GET':'POST',headers,body:body===undefined?undefined:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(8000)});
+    const result=await request(api+route,{method:body===undefined?'GET':'POST',headers,body:body===undefined?undefined:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(8000)});
     if(!result.ok) throw Error('test authentication unavailable');
     return result.json();
+  }
+  const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(x);
+  async function identity(token) {
+    const user=await call('/auth/v1/user',token);
+    let claims;try{claims=JSON.parse(Buffer.from(token.split('.')[1],'base64url'))}catch{return false}
+    if(!uuid(user.id)||!user.email_confirmed_at||claims.sub!==user.id||!uuid(claims.session_id)||!Number.isSafeInteger(claims.exp)||claims.exp<=Date.now()/1000)return false;
+    if((await call('/rest/v1/rpc/p3_test_access_v1',token,{}))!==true)return false;
+    return {owner:user.id,session:claims.session_id};
   }
   return {
     async login(email,password) {
@@ -39,16 +56,20 @@ function authAdapter(key, request=fetch) {
       if(typeof session.access_token!=='string'||!Number.isSafeInteger(session.expires_in)||session.expires_in<=0) throw Error('invalid session');
       return {token:session.access_token,expires:Date.now()+Math.min(session.expires_in,1800)*1000};
     },
-    async allowed(token) {
-      const user=await call('/auth/v1/user',token);
-      if(!user.id||!user.email_confirmed_at) return false;
-      return (await call('/rest/v1/rpc/p3_test_access_v1',token,{}))===true;
+    async allowed(token) {return !!await identity(token)},
+    identity,
+    async snapshot(token,kind) {
+      if(!['p1','p2'].includes(kind))throw Error('invalid review');
+      return call('/rest/v1/rpc/p3_test_review_snapshot_v2',token,{kind});
     }
   };
 }
 const loginPage='<!doctype html><html lang="sv"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>P3 testmiljö</title><h1>En sak i taget – testmiljö</h1><p>Endast godkända syntetiska testkonton. Använd inte ditt ordinarie konto.</p><form method="post" action="/login"><label>Testkonto <input name="email" type="email" required autocomplete="username"></label><label> Lösenord <input name="password" type="password" required autocomplete="current-password"></label><button>Logga in</button></form>';
 function createServer({auth, release=assets(), now=Date.now}){
   const sessions=new Map();
+  const identity=async token=>{const i=await auth.identity(token);if(!i)throw Error('authentication');return i};
+  const gate=gateGateway({identity,snapshot:(token)=>auth.snapshot(token,'p1')});
+  const conflict=conflictGateway({identity,snapshot:(token)=>auth.snapshot(token,'p2')});
   let attempts=0, windowStart=0;
   const clear=COOKIE+'=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0';
   function reply(res,code,body='',type='text/plain; charset=utf-8',extra={}){
@@ -64,7 +85,7 @@ function createServer({auth, release=assets(), now=Date.now}){
     const id=cookieId(req), s=sessions.get(id);
     if(!s||s.expires<=now()){sessions.delete(id);return false;}
     if(!await auth.allowed(s.token)){sessions.delete(id);return false;}
-    return sessions.get(id)===s && s.expires>now();
+    return sessions.get(id)===s && s.expires>now()?s:false;
   }
   return http.createServer(async(req,res)=>{
     try{
@@ -89,16 +110,32 @@ function createServer({auth, release=assets(), now=Date.now}){
         const s=await auth.login(p.get('email'),p.get('password'));
         if(!await auth.allowed(s.token)||s.expires<=now())return reply(res,403,'Säker paus',undefined,{'Set-Cookie':clear});
         const id=randomBytes(32).toString('hex');
-        sessions.set(id,s);
+        sessions.set(id,{...s,view:randomBytes(24).toString('hex')});
         return reply(res,303,'',html,{'Set-Cookie':COOKIE+'='+id+'; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age='+Math.floor((s.expires-now())/1000),Location:'/review'});
       }
-      const routes=['/review','/session','/manifest.json',release.scriptUrl];
-      if(req.method!=='GET'||!routes.includes(route))return reply(res,404,'Säker paus');
-      if(!await authorized(req))return reply(res,401,'Säker paus');
+      const routes=['/review','/session','/manifest.json',release.scriptUrl,release.evidenceUrl];
+      const reviewPost=req.method==='POST'&&['/p1','/p2'].includes(route);
+      if(!reviewPost&&(req.method!=='GET'||!routes.includes(route)))return reply(res,404,'Säker paus');
+      const current=await authorized(req);
+      if(!current)return reply(res,401,'Säker paus');
+      const stillCurrent=()=>sessions.get(cookieId(req))===current&&current.expires>now();
+      if(reviewPost){
+        if(req.headers.origin!==ORIGIN||req.headers['x-p3-view']!==current.view||req.headers['x-p3-generation']!==GENERATION||req.headers['content-type']!=='application/json')return reply(res,403,'Säker paus');
+        let body='';for await(const part of req){body+=part;if(Buffer.byteLength(body)>8192)return reply(res,413,'Säker paus');}
+        let command;try{command=JSON.parse(body)}catch{return reply(res,400,'Säker paus')}
+        if(!command||typeof command!=='object'||Array.isArray(command))return reply(res,400,'Säker paus');
+        const result=await (route==='/p1'?gate:conflict).dispatch(current.token,command);
+        if(!stillCurrent()||!await auth.allowed(current.token)||!stillCurrent())return reply(res,401,'Säker paus');
+        return reply(res,200,JSON.stringify(result),json);
+      }
       if(route==='/review')return reply(res,200,release.html,html);
-      if(route==='/session')return reply(res,200,JSON.stringify({ok:true,generation:GENERATION}),json);
+      if(route==='/session'){
+        const id=await identity(current.token);
+        if(!stillCurrent())return reply(res,401,'Säker paus');
+        return reply(res,200,JSON.stringify({ok:true,generation:GENERATION,view:current.view,...id}),json);
+      }
       if(route==='/manifest.json')return reply(res,200,JSON.stringify(release.manifest),json);
-      return reply(res,200,release.script,'text/javascript; charset=utf-8');
+      return reply(res,200,route===release.evidenceUrl?release.evidence:release.script,'text/javascript; charset=utf-8');
     }catch{if(!res.headersSent)reply(res,503,'Säker paus. Försök igen senare.');else res.end();}
   });
 }
@@ -108,4 +145,4 @@ if(require.main===module){
   server.requestTimeout=15000;
   server.listen(Number(process.env.PORT)||10000,'0.0.0.0');
 }
-module.exports={createServer,authAdapter,assets,HOST,ORIGIN,API};
+module.exports={createServer,authAdapter,localAuthAdapter,assets,HOST,ORIGIN,API,GENERATION};

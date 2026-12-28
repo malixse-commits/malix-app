@@ -2,13 +2,27 @@
 <html lang="sv"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>En sak i taget – P3</title>
 <h1>En sak i taget – testmiljö</h1>
-<p>Isolerad förhandsvisning. Använd aldrig verkliga personuppgifter.</p>
+<p>Isolerad granskning med enbart påhittade testuppgifter. Ingen migrering är möjlig.</p>
 <p id="status" role="status">Kontrollerar teståtkomst …</p>
-<section id="content" hidden>
-<h2>Granskning inför övergång</h2>
-<p>Inga konton migreras här. REDO och konfliktgranskning är ännu inte anslutna till denna startväg.</p>
-<p>Du kan vänta utan att appuppgifter förändras.</p>
+<main id="content" hidden>
+<section>
+<h2>1. Granska kontot före övergången</h2>
+<p id="p1status" role="status">EJ GRANSKAD</p>
+<p id="p1detail"></p>
+<button id="p1review">Granska underlaget</button>
+<button id="p1approve" disabled>Bekräfta granskningen</button>
+<button id="p1decline" disabled>Avstå – behåll uppgifterna</button>
 </section>
+<section>
+<h2>2. Granska olika versioner</h2>
+<p id="p2status" role="status">EJ GRANSKAD</p>
+<p id="p2detail"></p>
+<button id="p2review">Granska verifierade versioner</button>
+<button id="p2wait">Vänta – behåll uppgifterna</button>
+<div id="versions"></div>
+</section>
+</main>
 <form method="post" action="/logout"><button>Logga ut från testmiljön</button></form>
+<script src="__EVIDENCE_URL__" integrity="__EVIDENCE_SRI__" defer></script>
 <script src="__SCRIPT_URL__" integrity="__SCRIPT_SRI__" defer></script>
 </html>

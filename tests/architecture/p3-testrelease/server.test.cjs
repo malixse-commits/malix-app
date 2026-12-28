@@ -8,7 +8,7 @@ const path=require('node:path');
 const {createServer,authAdapter,assets,HOST,ORIGIN,API}=require('./server.cjs');
 async function setup(t){
  let allowed=true, online=true, calls=0;
- const auth={async login(){return {token:'synthetic-token',expires:Date.now()+60000}},async allowed(){calls++;if(!online)throw Error('offline');return allowed}};
+ const auth={async login(){return {token:'synthetic-token',expires:Date.now()+60000}},async allowed(){calls++;if(!online)throw Error('offline');return allowed},async identity(){return allowed?{owner:'owner',session:'session'}:false}};
  const server=createServer({auth});await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(()=>new Promise(r=>server.close(r)));
  function req(url, opt={}){
   return new Promise((resolve,reject)=>{
@@ -58,7 +58,7 @@ test('P3-TR-06 fixed origin and no app-data operations',async t=>{
 });
 test('P3-TR-07 missing or changed release file prevents startup',()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'p3-manifest-'));
- try{for(const n of ['manifest.json','review.html','review.js'])fs.copyFileSync(path.join(__dirname,n),path.join(dir,n));
+ try{for(const n of ['manifest.json','evidence.js','review.html','review.js'])fs.copyFileSync(path.join(__dirname,n),path.join(dir,n));
  assets(dir);fs.appendFileSync(path.join(dir,'review.js'),'\n//changed');assert.throws(()=>assets(dir),/integrity/);
  fs.unlinkSync(path.join(dir,'review.js'));assert.throws(()=>assets(dir));
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
@@ -66,7 +66,7 @@ test('P3-TR-07 missing or changed release file prevents startup',()=>{
 test('P3-TR-08 auth adapter restricted to test origin and publishable key',async()=>{
  const paths=[];const a=authAdapter('sb_publishable_fake',async (url,options)=>{
   paths.push(url);assert.equal(options.redirect,'error');
-  return {ok:true,json:async()=>url.endsWith('/user')?{id:'synthetic',email_confirmed_at:'confirmed'}:url.includes('/rpc/')?true:{access_token:'synthetic',expires_in:3600}};
+  return {ok:true,json:async()=>url.endsWith('/user')?{id:'00000000-0000-0000-0000-000000000001',email_confirmed_at:'confirmed'}:url.includes('/rpc/')?true:{access_token:'x.'+Buffer.from(JSON.stringify({sub:'00000000-0000-0000-0000-000000000001',session_id:'00000000-0000-0000-0000-000000000002',exp:Math.floor(Date.now()/1000)+3600})).toString('base64url')+'.x',expires_in:3600}};
  });
  const s=await a.login('test@example.invalid','synthetic');assert.equal(await a.allowed(s.token),true);
  assert.equal(paths.length,3);assert.ok(paths.every(x=>x.startsWith(API+'/')));
