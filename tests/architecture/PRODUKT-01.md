@@ -1,0 +1,22 @@
+# PRODUKT-01 – Isolerad vardagsintegration
+Datum: 28 december 2026. Utgångspunkt: b54ef2c189685697259fabe27e8a082ca9e06c79.
+Testad kandidat: 1b8365448c74389270945e39cdea5ba29b456540. Ingen extern driftsättning eller produktionsändring har genomförts.
+
+## Rättelser
+- Den hashverifierade P3-byggaren ansluter befintliga historikflikar till Reflektion & återblick, i stället för det borttagna hemformuläret. Den visar både äldre reflektionsdatum och aktuell sparad dagsreflektion. Namn på städuppgifter löses från befintlig alias-/engångsuppgiftsinformation (saknat namn anges som sådant, inte ett påhittat namn). Lokal reproduktion före rättelse gav fixture-id istället för Vattna blomma.
+- Serverns godkända syntetiska vardagsidentiteter får explicit PLUS (test). Ingen produktionsprenumeration, betalning eller ny behörighetskälla införs. Befintliga snäva IndexedDB-kommandon återanvänds med kontobunden, på nytt serververifierad testplan före planberoende skrivningar. Nekad eller avslutad session leder fortsatt till paus.
+- Receptbanken går via den befintliga kategori-/renderingsvägen vid första öppningen. Tre importerade kort använder befintlig delegerad receptnavigering, inte inline-händelser som är otillåtna med den befintliga CSP:n. Ingen CSP-lättnad.
+- Källfilerna för de 55 ordinarie vardagsmodulerna är oförändrade. Ändringar begränsas till härledda P3-kopior och P3:s server-/startväg. Generation p3-everyday-runtime-v2, 61 hashbundna resurser, lokalt byggda och syntaxkontrollerade.
+- Representativa påhittade äldre reflektioner och en måltid i den disponibla integrationstestdatabasen, sedan registreringar genom den faktiska användarvyn. Ingen insättning i MALIX-TEST-P3 ännu.
+
+## Verifiering
+Slutlig [vardagskörning](https://github.com/malixse-commits/malix-app/actions/runs/52383217909/job/162028799590): success. Ett integrationstest med 14 uttryckliga PASS-delkontroller (8 nya och 6 tidigare skydd i samma förlopp). Noll misslyckade tester, autentisering mot verklig tillfällig Supabase, Chromium, lokal HTTPS. Testdatabasen stoppad.
+- 6 etablerade delkontroller: autentisering/kontoseparation/versionsvillkor; vardagsstart/mobile navigation; vatten och original; offline och återanslutning; utloggning/kontobyte/återinloggning; återkallad session.
+- 8 nya delkontroller: fyrkantsregistrering; städregistrering; manuell PLUS-måltid; förråd, handlingslista, veckomat, favorit och eget recept (inklusive öppning av importerat recept); matreflektion; ny och historisk reflektion samt städuppgiftens läsbara namn i gemensam historik; kompass och närvaro; Min månad och exakt bevarad sparad snapshot vid omladdning.
+- [P3-åtkomst/regression](https://github.com/malixse-commits/malix-app/actions/runs/52383217947): båda jobben success (162028800379 och 162028800934).
+- Mellankandidat 01ad992: [12 delkontroller passerade](https://github.com/malixse-commits/malix-app/actions/runs/52381913642/job/162024348023). Utökat test på ddf2a1e: [misslyckades vid receptbankens första öppning](https://github.com/malixse-commits/malix-app/actions/runs/52382553038/job/162026515447); rättat och omtestat på slutkandidaten. Det var inte ett godkänt resultat.
+
+## Omfattning och gränser
+Fyra ändrade filer: everyday-boot.js, everyday-runtime.cjs, everyday-runtime.test.cjs, server.cjs under tests/architecture/p3-testrelease/. Main kontrollerad oförändrad på 2cb3175550584e9d1e3e412065f5c569cfb3b702. Ingen ändring av ordinarie appstart, produktion eller hosted testdatabas. Ingen driftsättning. Nya tester bevisar de valda representativa användarflödena, inte varenda alternativ, alla historiska datum/edge cases, full PLUS-betalning eller fysisk mobil. Externa P3-kontroller/lanseringsspärrar kvarstår. PLUS tilldelas samtliga godkända syntetiska vardagsidentiteter i denna privata testrelease; verklig GRATIS/PLUS behöver senare separat verifiering. 
+Inför separat godkänd testdriftsättning: bevara befintliga syntetiska testuppgifter; demonstrationshistorik får endast läggas in kontobundet, uttryckligt och utan att skriva över befintlig data. De representativa exemplen finns i integrationstestet, inte på Render.
+Nästa etapp enligt appägarens instruktion: Min historia, Malixmynten och pokalerna, följt av samlad visuell förbättring. Ingen av dessa funktioner påstås färdig här. Kostnadstak 0 kr; inga nya resurser eller betalda tjänster. Inväntar oberoende granskning och separat appägargodkännande för extern testdriftsättning.
