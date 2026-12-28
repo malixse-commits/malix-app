@@ -31,15 +31,30 @@ function release(root=path.resolve(__dirname,'../../..')){
  "const profileStart=location.hostname==='127.0.0.1'&&window.MALIX_TRANSACTIONAL_TEST?.profileMigration===true;",
  "const profileStart=window.MalixP3Everyday?.generation==='p3-everyday-runtime-v2';").replace(
  'profileStart&&window.MALIX_TRANSACTIONAL_TEST.profileRelease','profileStart')));
+ // The protected HTTPS release intentionally disallows inline script.
+ // Imported recipe cards must use the existing delegated recipe click path.
+ for(const name of base.manifest.imports){
+  const original=files.get(name).toString();
+  files.set(name,Buffer.from(replaceOnce(original,
+   "onclick=\"openRecipe('${esc(r.id)}')\"","data-inspiration-recipe=\"${esc(r.id)}\"")));
+ }
+ // Calm navigation bypasses app.show's initial recipe-bank renderer.
+ // Initialize the ordinary bank once via its existing category handler.
+ const nav=files.get('calm-navigation.js').toString();
+ files.set('calm-navigation.js',Buffer.from(replaceOnce(nav,
+  "if(id==='recipeBank')window.MalixUserRecipes?.renderList();",
+  "if(id==='recipeBank'){const bank=document.querySelector('#recipeBank');if(bank&&!bank.dataset.p3BankOpened){bank.dataset.p3BankOpened='1';bank.querySelector('[data-recipe-tag=\"alla\"]')?.click()}window.MalixUserRecipes?.renderList()}")));
  // The original home is replaced by calm-navigation. Mount the existing
  // reading-only history in the reachable reflection overview instead.
  const history=files.get('diary-history.js').toString();
- files.set('diary-history.js',Buffer.from(replaceOnce(replaceOnce(replaceOnce(history,
+ files.set('diary-history.js',Buffer.from(replaceOnce(replaceOnce(replaceOnce(replaceOnce(history,
   "if(!form||document.querySelector('#mainHistoryTabs'))return;const panel=form.closest('.daily-panel')||form.parentElement,",
   "const panel=document.querySelector('#reflectionOverview');if(!panel||document.querySelector('#mainHistoryTabs'))return;const "),
   "form.addEventListener('submit',","form?.addEventListener('submit',"),
   "const data=load(REF_KEY),out=", 
-  "const data={...load(REF_KEY)};for(const [date,day] of Object.entries(load('malix-my-day-v1'))){if(day&&['good','different','keep'].some(k=>typeof day[k]==='string'&&day[k].trim()))data[date]={good:day.good,different:day.different,keep:day.keep}}const out=")));
+  "const data={...load(REF_KEY)};for(const [date,day] of Object.entries(load('malix-my-day-v1'))){if(day&&['good','different','keep'].some(k=>typeof day[k]==='string'&&day[k].trim()))data[date]={good:day.good,different:day.different,keep:day.keep}}const out="),
+  "const [room,...task]=id.split('::');return {room,task:task.join('::')}",
+  "const alias=window.malixCleaningData?.describeCompletion?.(d,id);if(alias)return alias;if(id.startsWith('Dagens egna::')){const item=(d.dailyTasks?.[k]||[]).find(x=>String(x.id)===id.slice('Dagens egna::'.length));return {room:'Dagens egna',task:item?.text||'Sparad uppgift (namn saknas)'}}const [room,...task]=id.split('::');return task.length?{room,task:task.join('::')}:{room:'Städning',task:'Sparad uppgift (namn saknas)'}")));
  files.set('everyday-boot.js',fs.readFileSync(path.join(__dirname,'everyday-boot.js')));
  const template=files.get('everyday-template.txt').toString();files.delete('everyday-template.txt');
  const manifest=Object.freeze({generation:GENERATION,source:base.manifest.source,modules:base.manifest.modules,imports:base.manifest.imports,files:Object.freeze(Object.fromEntries([...files].map(([n,b])=>[n,digest(b)])))});

@@ -128,6 +128,10 @@ test('P3 everyday actual synthetic accounts and transactional app',async t=>{
  const favorite=page.locator('#recipe [data-recipe-favorite]').first(),recipeId=await favorite.getAttribute('data-recipe-favorite');
  await favorite.click();await persisted('malix-recipe-favorites-v1',recipeId);await expect(favorite).toHaveAttribute('aria-pressed','true');
  await goHome();await open('home','foodHub');await open('foodHub','recipeBank');
+ await page.locator('#recipeBankResults [data-imported-recipe-card] [data-inspiration-recipe]').first().click();
+ await expect(page.locator('#recipe')).toBeVisible();await expect(page.locator('#recipe [data-recipe-favorite]').first()).toBeVisible();
+
+ await goHome();await open('home','foodHub');await open('foodHub','recipeBank');
  await page.locator('[data-user-new]').click();const recipeForm=page.locator('#userRecipeForm');
  await recipeForm.locator('[name="name"]').fill('P3 prov – egen soppa');await recipeForm.locator('[name="servings"]').fill('2');
  await recipeForm.locator('[name="tags"]').fill('middag, soppa');await recipeForm.locator('[name="ingredients"]').fill('2 potatisar');
@@ -146,6 +150,8 @@ test('P3 everyday actual synthetic accounts and transactional app',async t=>{
  await expect(history).toContainText('Påhittad tidigare promenad');
  await page.locator('#dayGood').fill('P3 prov – en lugn dag');await page.locator('#saveMyDay').click();
  await persisted('malix-my-day-v1','P3 prov – en lugn dag');await expect(history).toContainText('P3 prov – en lugn dag');
+ await history.locator('[data-history-tab="cleaning"]').click();
+ await expect(history.locator('[data-history-panel="cleaning"]')).toContainText('P3 prov – vattna blomma');
  await history.locator('[data-history-tab="food"]').click();await expect(history.locator('[data-history-panel="food"]')).toBeVisible();
  console.log('PRODUKT-01 PASS previous and new reflections in reachable shared history');
  await goHome();await open('home','careHub');await open('careHub','compassHub');
