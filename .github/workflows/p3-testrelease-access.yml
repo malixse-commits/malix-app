@@ -1,0 +1,22 @@
+name: P3 testrelease access candidate
+on:
+  push:
+    branches: [my-day-review]
+    paths:
+      - 'tests/architecture/p3-testrelease/**'
+      - '.github/workflows/p3-testrelease-access.yml'
+permissions:
+  contents: read
+jobs:
+  local-access:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify manifest and isolated access fixtures
+        working-directory: tests/architecture/p3-testrelease
+        run: |
+          node make-manifest.cjs | cmp - manifest.json
+          node --test server.test.cjs
