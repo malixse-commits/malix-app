@@ -1,0 +1,54 @@
+name: P3 everyday runtime
+on:
+  push:
+    branches: [my-day-review]
+    paths:
+      - 'tests/architecture/p3-testrelease/everyday*.cjs'
+      - 'tests/architecture/p3-testrelease/everyday*.js'
+      - 'tests/architecture/p3-testrelease/everyday.sql'
+      - 'tests/architecture/p3-testrelease/server.cjs'
+      - '.github/workflows/p3-everyday-runtime.yml'
+permissions:
+  contents: read
+jobs:
+  everyday-runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Install local-only test tools
+        run: |
+          npm install --prefix "$RUNNER_TEMP/p3-tools" --no-audit --no-fund --save-exact supabase@2.122.0 @playwright/test@1.56.1
+          echo "$RUNNER_TEMP/p3-tools/node_modules/.bin" >> "$GITHUB_PATH"
+          echo "MALIX_TEST_TOOLS=$RUNNER_TEMP/p3-tools" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/p3-tools/node_modules/.bin/playwright" install --with-deps chromium
+          command -v psql || (sudo apt-get update && sudo apt-get install -y postgresql-client)
+      - name: Start disposable Supabase
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/p3-db"
+          cd "$RUNNER_TEMP/p3-db"
+          supabase init
+          supabase migration new p3_test_only
+          cat "$GITHUB_WORKSPACE/tests/architecture/p3-testrelease/access.sql" "$GITHUB_WORKSPACE/tests/architecture/p3-testrelease/review-snapshot.sql" "$GITHUB_WORKSPACE/tests/architecture/p3-testrelease/everyday.sql" > supabase/migrations/*_p3_test_only.sql
+          supabase start
+          supabase status -o env > "$RUNNER_TEMP/p3.env"
+          chmod 600 "$RUNNER_TEMP/p3.env"
+      - name: Verify real synthetic identities and everyday runtime
+        run: |
+          set -euo pipefail
+          set -a
+          source "$RUNNER_TEMP/p3.env"
+          set +a
+          node --test tests/architecture/p3-testrelease/everyday-runtime.test.cjs
+      - name: Destroy disposable Supabase
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/p3-db/supabase/config.toml" ] && command -v supabase >/dev/null; then
+            cd "$RUNNER_TEMP/p3-db"
+            supabase stop --no-backup
+          fi
+          rm -f "$RUNNER_TEMP/p3.env"

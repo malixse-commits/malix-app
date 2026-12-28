@@ -58,6 +58,11 @@ function buildAuth(api,key,request){
     },
     async allowed(token) {return !!await identity(token)},
     identity,
+    async everyday(token,command) {
+      if(command.action==='read')return call('/rest/v1/rpc/p3_everyday_snapshot_v1',token,{});
+      if(command.action==='save')return call('/rest/v1/rpc/p3_everyday_save_v1',token,{expected_version:command.expectedVersion,next_raw:command.raw});
+      throw Error('invalid everyday operation');
+    },
     async snapshot(token,kind) {
       if(!['p1','p2'].includes(kind))throw Error('invalid review');
       return call('/rest/v1/rpc/p3_test_review_snapshot_v2',token,{kind});
@@ -65,7 +70,7 @@ function buildAuth(api,key,request){
   };
 }
 const loginPage='<!doctype html><html lang="sv"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>P3 testmiljö</title><h1>En sak i taget – testmiljö</h1><p>Endast godkända syntetiska testkonton. Använd inte ditt ordinarie konto.</p><form method="post" action="/login"><label>Testkonto <input name="email" type="email" required autocomplete="username"></label><label> Lösenord <input name="password" type="password" required autocomplete="current-password"></label><button>Logga in</button></form>';
-function createServer({auth, release=assets(), now=Date.now}){
+function createServer({auth, release=assets(), now=Date.now, everyday=null}){
   const sessions=new Map();
   const identity=async token=>{const i=await auth.identity(token);if(!i)throw Error('authentication');return i};
   const gate=gateGateway({identity,snapshot:(token)=>auth.snapshot(token,'p1')});
@@ -116,7 +121,38 @@ function createServer({auth, release=assets(), now=Date.now}){
         if(!await auth.allowed(s.token)||s.expires<=now())return reply(res,403,'Säker paus',undefined,{'Set-Cookie':clear});
         const id=randomBytes(32).toString('hex');
         sessions.set(id,{...s,view:randomBytes(24).toString('hex')});
-        return reply(res,303,'',html,{'Set-Cookie':COOKIE+'='+id+'; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age='+Math.floor((s.expires-now())/1000),Location:'/review'});
+        return reply(res,303,'',html,{'Set-Cookie':COOKIE+'='+id+'; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age='+Math.floor((s.expires-now())/1000),Location:everyday?'/vardag':'/review'});
+      }
+      // Separate manual release only. The existing review-only entrypoint
+      // does not activate this branch and retains its exact old routes.
+      if(everyday&&route.startsWith('/vardag')){
+        const asset=everyday.asset(route);
+        const get=req.method==='GET'&&(asset||['/vardag','/vardag/session','/vardag/manifest'].includes(route));
+        const post=req.method==='POST'&&route==='/vardag/data';
+        if(!get&&!post)return reply(res,404,'Säker paus');
+        const current=await authorized(req);
+        if(!current)return reply(res,401,'Säker paus');
+        const still=()=>sessions.get(cookieId(req))===current&&current.expires>now();
+        const id=await identity(current.token);
+        if(!still())return reply(res,401,'Säker paus');
+        if(post){
+          if(req.headers.origin!==ORIGIN||req.headers['x-p3-view']!==current.view||req.headers['x-p3-generation']!==everyday.generation||req.headers['content-type']!=='application/json')return reply(res,403,'Säker paus');
+          let body='';for await(const part of req){body+=part;if(Buffer.byteLength(body)>600000)return reply(res,413,'Säker paus')}
+          let c;try{c=JSON.parse(body)}catch{return reply(res,400,'Säker paus')}
+          const obj=x=>x&&typeof x==='object'&&!Array.isArray(x);
+          const read=obj(c)&&c.action==='read'&&Object.keys(c).length===1;
+          const save=obj(c)&&c.action==='save'&&Object.keys(c).length===3&&typeof c.expectedVersion==='string'&&/^[a-f0-9-]{36}$/i.test(c.expectedVersion)&&obj(c.raw)&&Object.entries(c.raw).every(([k,v])=>k.startsWith('malix-')&&!k.startsWith('malix-cloud-meta')&&k!=='malix-explicit-logout-v1'&&typeof v==='string');
+          if(!read&&!save)return reply(res,400,'Säker paus');
+          if(!still()||!await auth.allowed(current.token)||!still())return reply(res,401,'Säker paus');
+          const result=await auth.everyday(current.token,c);
+          if(!still()||!await auth.allowed(current.token)||!still())return reply(res,401,'Säker paus');
+          if(result?.conflict!==true&&result?.owner!==id.owner)return reply(res,503,'Säker paus');
+          return reply(res,200,JSON.stringify(result),json);
+        }
+        if(route==='/vardag/session')return reply(res,200,JSON.stringify({...id,view:current.view,generation:everyday.generation,expires:current.expires}),json);
+        if(route==='/vardag/manifest')return reply(res,200,JSON.stringify(everyday.manifest),json);
+        if(asset)return reply(res,200,asset.body,asset.type);
+        return reply(res,200,everyday.html,html,{'Content-Security-Policy':"default-src 'none'; script-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"});
       }
       const routes=['/review','/session','/manifest.json',release.scriptUrl,release.evidenceUrl];
       const reviewPost=req.method==='POST'&&['/p1','/p2'].includes(route);
