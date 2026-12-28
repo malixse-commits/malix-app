@@ -75,27 +75,28 @@ test('P3-TR-09 actual isolated Supabase Auth, permissions, P1/P2, stale session'
  assert.equal((await post('/p1',{action:'gate-review',evidence},{...headers,'x-p3-generation':'old'})).status,403);
  assert.equal(before,sql("select md5(string_agg(payload::text,',' order by kind)) from p3_test_private.review_fixtures"));
  console.log('P3-TR-09b actual P1 and P2 criteria and no fixture mutation passed');
- // Browser uses an intercepted test origin and forwards only to the loopback Node
- // process. This tests browser behavior, not real Render TLS or proxy/cache.
+ // Local HTTPS reverse proxy using a disposable self-signed certificate.
+ // Chromium DNS maps the exact test host to loopback; all other hosts blocked.
  const {chromium}=require(process.env.MALIX_TEST_TOOLS+'/node_modules/@playwright/test');
- const browser=await chromium.launch({headless:true});t.after(()=>browser.close());
- const context=await browser.newContext();t.after(()=>context.close());
- await context.route('**/*',async route=>{
-  const r=route.request(),u=new URL(r.url());
-  if(u.origin!==ORIGIN)return route.abort();
-  const h=await r.allHeaders();
-  const result=await new Promise((resolve,reject)=>{
-   const q=http.request({hostname:'127.0.0.1',port:server.address().port,path:u.pathname+u.search,method:r.method(),headers:{...h,host:HOST,'x-forwarded-proto':'https'}},res=>{
-    const chunks=[];res.on('data',x=>chunks.push(x));res.on('end',()=>resolve({status:res.statusCode,headers:Object.fromEntries(Object.entries(res.headers).map(([k,v])=>[k,Array.isArray(v)?v.join('\n'):String(v)])),body:Buffer.concat(chunks)}));
-   });q.on('error',reject);q.end(r.postDataBuffer());
-  });
-  await route.fulfill(result);
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),https=require('node:https');
+ const certDir=fs.mkdtempSync(path.join(os.tmpdir(),'p3-cert-'));
+ const cert=path.join(certDir,'cert.pem'),key=path.join(certDir,'key.pem');
+ const openssl=spawnSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN='+HOST,'-addext','subjectAltName=DNS:'+HOST,'-keyout',key,'-out',cert],{encoding:'utf8'});
+ assert.equal(openssl.status,0);
+ const proxy=https.createServer({key:fs.readFileSync(key),cert:fs.readFileSync(cert)},(req,res)=>{
+  req.headers['x-forwarded-proto']='https';server.emit('request',req,res);
  });
+ await new Promise(r=>proxy.listen(0,'127.0.0.1',r));
+ t.after(()=>{proxy.closeAllConnections();proxy.close();fs.rmSync(certDir,{recursive:true,force:true})});
+ const browser=await chromium.launch({headless:true,args:['--no-proxy-server','--host-resolver-rules=MAP '+HOST+' 127.0.0.1:'+proxy.address().port+', MAP * ~NOTFOUND']});
+ t.after(()=>browser.close());
+ const context=await browser.newContext({ignoreHTTPSErrors:true});t.after(()=>context.close());
+ await context.route('**/*',route=>new URL(route.request().url()).origin===ORIGIN?route.continue():route.abort());
  const page=await context.newPage();await page.goto(ORIGIN);
  await page.evaluate(bytes=>{for(const [k,v] of Object.entries(bytes))localStorage.setItem(k,v)},localBytes);
  await page.locator('input[name=email]').fill(a.email);await page.locator('input[name=password]').fill(password);
  await page.getByRole('button',{name:'Logga in',exact:true}).click();
- await page.locator('#content').waitFor({state:'visible'});
+ await page.locator('#content').waitFor({state:'visible'}).catch(async e=>{console.log('browser start diagnostic',new URL(page.url()).pathname,await page.locator('#status').textContent().catch(()=>null));throw e});
  await page.locator('#p1review').click();await page.waitForFunction(()=>document.querySelector('#p1status').textContent==='AVVAKTAR ANVÄNDARE');
  await page.locator('#p1approve').click();await page.waitForFunction(()=>document.querySelector('#p1status').textContent==='REDO FÖR SEPARAT AKTIVERINGSBESLUT');
  assert.deepEqual(await page.evaluate(()=>Object.fromEntries(Object.entries(localStorage))),localBytes);

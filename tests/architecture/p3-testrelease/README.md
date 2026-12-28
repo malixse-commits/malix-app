@@ -27,8 +27,8 @@ Existing main, app startup and approved P1/P2 prototypes are untouched.
 * Existing 8 tests updated only for the new manifest and identity contract.
   New integrated test uses real GoTrue identities and a disposable local
   Supabase, seeded synthetic fixtures, actual access/permission/session
-  checks and both review paths. Browser requests are intercepted at the
-  fixed test origin and forwarded to the isolated local server, not actual
+  checks and both review paths. Browser requests connect through a local self-signed HTTPS proxy at the
+  fixed test origin, mapped to loopback, not actual
   public HTTPS. The browser test seeds its own local fixture outside app
   code. CI logs determine actual results; local executor lacks Supabase.
 * External HTTPS, proxy/cache, real Render runtime, device verification and
