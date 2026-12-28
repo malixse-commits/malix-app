@@ -36,3 +36,10 @@ Existing main, app startup and approved P1/P2 prototypes are untouched.
   removes the opaque server session; CI also checks upstream session
   revocation in the disposable database. Do not deploy before review.
   No SQL was applied to the hosted test project or production.
+
+Browser integration first attempt and local HTTPS retry both reached real
+Auth and passed both server review checks, but the form stopped at /login.
+The candidate now uses same-origin referrer policy (rather than no-referrer)
+so a same-origin form can send its required Origin header; cross-origin
+referrers remain suppressed and strict Origin checking is unchanged.
+The next CI run must verify the hypothesis; do not treat it as proven yet.

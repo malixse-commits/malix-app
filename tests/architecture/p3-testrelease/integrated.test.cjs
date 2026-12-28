@@ -84,7 +84,9 @@ test('P3-TR-09 actual isolated Supabase Auth, permissions, P1/P2, stale session'
  const openssl=spawnSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN='+HOST,'-addext','subjectAltName=DNS:'+HOST,'-keyout',key,'-out',cert],{encoding:'utf8'});
  assert.equal(openssl.status,0);
  const proxy=https.createServer({key:fs.readFileSync(key),cert:fs.readFileSync(cert)},(req,res)=>{
-  req.headers['x-forwarded-proto']='https';server.emit('request',req,res);
+  req.headers['x-forwarded-proto']='https';
+  if(req.url==='/login')res.once('finish',()=>console.log('browser login status',res.statusCode,'origin',req.headers.origin===ORIGIN?'expected':req.headers.origin==='null'?'null':'other-or-missing','content-type',req.headers['content-type']==='application/x-www-form-urlencoded'?'expected':'other'));
+  server.emit('request',req,res);
  });
  await new Promise(r=>proxy.listen(0,'127.0.0.1',r));
  t.after(()=>{proxy.closeAllConnections();proxy.close();fs.rmSync(certDir,{recursive:true,force:true})});
@@ -96,7 +98,7 @@ test('P3-TR-09 actual isolated Supabase Auth, permissions, P1/P2, stale session'
  await page.evaluate(bytes=>{for(const [k,v] of Object.entries(bytes))localStorage.setItem(k,v)},localBytes);
  await page.locator('input[name=email]').fill(a.email);await page.locator('input[name=password]').fill(password);
  await page.getByRole('button',{name:'Logga in',exact:true}).click();
- await page.locator('#content').waitFor({state:'visible'}).catch(async e=>{console.log('browser start diagnostic',new URL(page.url()).pathname,await page.locator('#status').textContent().catch(()=>null));throw e});
+ await page.locator('#content').waitFor({state:'visible'}).catch(async e=>{console.log('browser start diagnostic',new URL(page.url()).pathname,await page.locator('#status').textContent({timeout:1000}).catch(()=>null));throw e});
  await page.locator('#p1review').click();await page.waitForFunction(()=>document.querySelector('#p1status').textContent==='AVVAKTAR ANVÄNDARE');
  await page.locator('#p1approve').click();await page.waitForFunction(()=>document.querySelector('#p1status').textContent==='REDO FÖR SEPARAT AKTIVERINGSBESLUT');
  assert.deepEqual(await page.evaluate(()=>Object.fromEntries(Object.entries(localStorage))),localBytes);

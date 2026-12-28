@@ -73,7 +73,7 @@ function createServer({auth, release=assets(), now=Date.now}){
   let attempts=0, windowStart=0;
   const clear=COOKIE+'=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0';
   function reply(res,code,body='',type='text/plain; charset=utf-8',extra={}){
-    res.writeHead(code,{'Content-Type':type,'Cache-Control':'no-store, private, max-age=0','Pragma':'no-cache','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Strict-Transport-Security':'max-age=31536000','Content-Security-Policy':"default-src 'none'; script-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",...extra});
+    res.writeHead(code,{'Content-Type':type,'Cache-Control':'no-store, private, max-age=0','Pragma':'no-cache','X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin','Strict-Transport-Security':'max-age=31536000','Content-Security-Policy':"default-src 'none'; script-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",...extra});
     res.end(body);
   }
   const html='text/html; charset=utf-8',json='application/json; charset=utf-8';

@@ -21,7 +21,7 @@ async function setup(t){
  return {req,login,deny:()=>allowed=false,offline:()=>online=false,calls:()=>calls};
 }
 test('P3-TR-01 public login only, protected assets and manifest denied',async t=>{
- const s=await setup(t);assert.equal((await s.req('/')).code,200);
+ const s=await setup(t);const login=await s.req('/');assert.equal(login.code,200);assert.equal(login.headers['referrer-policy'],'same-origin');
  for(const p of ['/review','/session','/manifest.json',assets().scriptUrl])assert.equal((await s.req(p)).code,401);
  assert.equal((await s.req('/server.cjs')).code,404);
 });
