@@ -4,6 +4,7 @@ const {randomUUID}=require('node:crypto'),{spawnSync}=require('node:child_proces
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),https=require('node:https');
 const {createServer,localAuthAdapter,HOST,ORIGIN}=require('./server.cjs');
 const {release}=require('./everyday-runtime.cjs');
+const product=require('./everyday-product-model.js');
 const api='http://127.0.0.1:54321',db='postgresql://postgres:postgres@127.0.0.1:54322/postgres';
 const quote=v=>"'"+String(v).replaceAll("'","''")+"'";
 function sql(cmd){
@@ -22,7 +23,11 @@ test('P3 everyday actual synthetic accounts and transactional app',async t=>{
  }
  const a=await user(),b=await user(),c=await user();
  const yesterday=new Date(Date.now()-86400000).toISOString().slice(0,10);
+ const previousMonth=new Date();previousMonth.setUTCDate(1);previousMonth.setUTCMonth(previousMonth.getUTCMonth()-1);
+ const month=previousMonth.toISOString().slice(0,7);
+ const earned=Array.from({length:28},(_,i)=>month+'-'+String(i+1).padStart(2,'0'));
  const rawA={'malix-future-test':'synthetic A','malix-water-v1':'{}',
+  [product.KEY]:JSON.stringify({dates:earned,registrations:28}),
   'malix-reflection-diary-v2':JSON.stringify({[yesterday]:{good:'Påhittad tidigare promenad',different:'Ta en paus',keep:'Lugn stund'}}),
   'malix-meals':JSON.stringify([{date:yesterday+'T12:00:00.000Z',meal:'Lunch',food:'Påhittad grönsakssoppa',portion:'1 portion',taste:'',satiety:''}])},rawB={'malix-future-test':'synthetic B','malix-water-v1':'{}'};
  sql('insert into p3_test_private.approved_testers values ('+quote(a.id)+'),('+quote(b.id)+')');
@@ -66,6 +71,21 @@ test('P3 everyday actual synthetic accounts and transactional app',async t=>{
  await goHome();await open('home','careHub');await open('careHub','compassHub');
  await goHome();await page.locator('#home [data-open-my-month]').click();await expect(page.locator('#myMonth')).toBeVisible();
  assert.deepEqual(await snap(),rawA);
+ await goHome();
+ await expect(page.locator('.product02-coin').first()).toContainText('0');
+ await expect(page.locator('.product02-coin').last()).toContainText('4');
+ await open('home','product02History');
+ await page.locator('#product02History [data-period="day"]').click();
+ await page.locator('#product02History input[type=date]').fill(yesterday);
+ await expect(page.locator('#product02History')).toContainText('Påhittad grönsakssoppa');
+ await expect(page.locator('#product02History')).toContainText('Påhittad tidigare promenad');
+ await page.locator('#product02History [data-period="week"]').click();
+ await expect(page.locator('#product02History')).toContainText('Bronspokal');
+ await page.locator('#product02History [data-period="month"]').click();
+ await expect(page.locator('#product02History .product02-trophy')).toHaveCount(4);
+ assert.deepEqual(await snap(),rawA);
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+ console.log('PRODUKT-02 PASS history day/week/month, 4 archived trophies, read-only view and mobile width');
  console.log('P3-EVERYDAY-RUNTIME PASS 02 protected actual mobile everyday app and recipe import');
  async function water(){
   await goHome();await open('home','foodHub');await open('foodHub','foodToday');
@@ -73,8 +93,11 @@ test('P3 everyday actual synthetic accounts and transactional app',async t=>{
  }
  await water();await expect(page.locator('#waterSummary')).toHaveText('0 ml idag');
  await page.locator('#quickWaterButton').click();await expect(page.locator('#waterSummary')).toHaveText('200 ml idag');
+ await expect(page.locator('.product02-applause')).toContainText('👏');
  await expect.poll(()=>Object.values(JSON.parse(read(a)['malix-water-v1']))[0],{timeout:30000}).toBe(200);
  assert.deepEqual(read(b),rawB);assert.equal(originals,sql('select md5(string_agg(original::text,\',\' order by user_id)) from p3_test_private.everyday_state'));
+ await expect.poll(()=>product.rewards(read(a),new Date().toISOString().slice(0,10)).coins,{timeout:30000}).toBe(1);
+ console.log('PRODUKT-02 PASS first real registration credits one coin and announces applause');
  console.log('P3-EVERYDAY-RUNTIME PASS 03 actual water write, cloud durability, original unchanged');
  // Simulate network interruption while a locally committed write is pending.
  await page.route('**/vardag/data',route=>route.abort());
@@ -85,6 +108,9 @@ test('P3 everyday actual synthetic accounts and transactional app',async t=>{
  await page.unroute('**/vardag/data');await ctx.setOffline(false);
  await expect(page.locator('main')).toBeVisible({timeout:30000});
  await expect.poll(()=>Object.values(JSON.parse(read(a)['malix-water-v1']))[0],{timeout:30000}).toBe(400);
+ assert.equal(product.ledger(read(a)).registrations,30);
+ assert.equal(product.rewards(read(a),new Date().toISOString().slice(0,10)).coins,1);
+ console.log('PRODUKT-02 PASS second registration same day, offline preserved, no double coin');
  console.log('P3-EVERYDAY-RUNTIME PASS 04 offline pause and pending local change preserved on reconnect');
  // Exercise the existing UI, not direct calls to the underlying write API.
  const persisted=async(key,value)=>expect.poll(()=>read(a)[key]||'',{timeout:30000}).toContain(value);
@@ -172,8 +198,15 @@ test('P3 everyday actual synthetic accounts and transactional app',async t=>{
 
  await page.locator('#p3EverydayLogout').click();await expect(page.locator('input[name=email]')).toBeVisible();
  await login(b);assert.deepEqual(await snap(),rawB);
+ await goHome();await expect(page.locator('.product02-coin').first()).toContainText('0');
+ await open('home','product02History');await expect(page.locator('#product02History .product02-trophy')).toHaveCount(0);
+ await expect(page.locator('#product02History')).not.toContainText('Påhittad grönsakssoppa');
+ console.log('PRODUKT-02 PASS other synthetic account has no earned dates, trophies or history from A');
  await page.locator('#p3EverydayLogout').click();await expect(page.locator('input[name=email]')).toBeVisible();
  await login(a);assert.deepEqual(await snap(),read(a));
+ await goHome();await expect(page.locator('.product02-coin').first()).toContainText('1');
+ await open('home','product02History');await expect(page.locator('#product02History .product02-trophy')).toHaveCount(4);
+ console.log('PRODUKT-02 PASS earned single coin and archived trophies after logout and return');
  assert.equal(Object.values(JSON.parse((await snap())['malix-water-v1']))[0],400);
  assert.deepEqual(read(b),rawB);
  assert.equal(originals,sql('select md5(string_agg(original::text,\',\' order by user_id)) from p3_test_private.everyday_state'));

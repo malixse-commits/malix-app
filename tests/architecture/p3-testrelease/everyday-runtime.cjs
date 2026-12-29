@@ -3,7 +3,7 @@
 const fs=require('node:fs'),path=require('node:path');
 const {createHash}=require('node:crypto');
 const {packageEveryday}=require('./everyday-package.cjs');
-const GENERATION='p3-everyday-runtime-v2';
+const GENERATION='p3-everyday-runtime-v3';
 const digest=b=>createHash('sha256').update(b).digest('hex');
 function replaceOnce(text,old,replacement){
  if(text.split(old).length!==2)throw Error('unexpected approved source');
@@ -15,10 +15,33 @@ function release(root=path.resolve(__dirname,'../../..')){
  // A separate, explicitly named entry point in a derived test-only copy.
  // The original loopback guard and source file are NOT modified.
  const storage=files.get('storage-transaction.js').toString();
- files.set('storage-transaction.js',Buffer.from(replaceOnce(storage,
+ const productModel=fs.readFileSync(path.join(__dirname,'everyday-product-model.js'),'utf8');
+ // Atomic, P3-only credit on a committed new registration. No new store,
+ // network path or writer. Sync adoption, rebind, conflicts and recovery
+ // cannot mint credit. Invalid reward data never stops the ordinary save.
+ let storageWithRewards=replaceOnce(storage,"if(out.write){st.put(out.record,'active')}",`if(out.write){
+      const prior=r.result,next=out.record;
+      if(registration&&prior?.mode==='active'&&next?.mode==='active'&&prior.owner===next.owner&&prior.session===next.session&&prior.epoch===next.epoch&&next.dirty===true&&next.revision===prior.revision+1&&JSON.stringify(prior.base)===JSON.stringify(next.base)&&!prior.lifecycle&&!next.lifecycle&&JSON.stringify(prior.raw)!==JSON.stringify(next.raw)){
+       try{next.raw=window.MalixProduct02Model.record(prior.raw,next.raw,window.MalixProduct02Model.dateKey(new Date()))}catch{}
+      }
+      st.put(next,'active')
+     }`);
+ storageWithRewards=replaceOnce(storageWithRewards,'async function run(mode,fn){','async function run(mode,fn,registration=false){');
+ // Opt in only the existing dated registration commands, not lifecycle,
+ // import, recovery, sync, settings, recipes, favourites or shopping writes.
+ for(const name of ['commit','mutateMeal','registerFoodOperation','logRecipeMeal','saveCleaning','mutateCompass','mutatePresence','mutateCare','mutateSleep','adjustWater','saveFoodReflection']){
+  const start=storageWithRewards.indexOf('function '+name+'(');
+  if(start<0)throw Error('missing registration command: '+name);
+  const rest=storageWithRewards.slice(start+1),endMatch=/\n (?:async )?function [a-zA-Z]/.exec(rest);
+  if(!endMatch)throw Error('missing next command');
+  const end=start+1+endMatch.index,block=storageWithRewards.slice(start,end);
+  storageWithRewards=storageWithRewards.slice(0,start)+replaceOnce(block,"return run('readwrite',","return registerProductWrite(")+storageWithRewards.slice(end);
+ }
+ storageWithRewards=replaceOnce(storageWithRewards,' function ensure(){',' function registerProductWrite(fn){return run(\'readwrite\',fn,true)}\n function ensure(){');
+ files.set('storage-transaction.js',Buffer.from(productModel+'\n'+replaceOnce(storageWithRewards,
  'window.MalixTransactionalStorage=Object.freeze({mountForIntegration});',
  `function mountForP3Everyday(options){
-  check(location.origin==='https://malix-test-p3.onrender.com'&&location.pathname==='/vardag'&&window.MalixP3Everyday?.generation==='p3-everyday-runtime-v2'&&!window.MALIX_CLOUD&&!window.malixActiveStorage&&!window.malixFoodStorage,'p3-everyday-only');
+  check(location.origin==='https://malix-test-p3.onrender.com'&&location.pathname==='/vardag'&&window.MalixP3Everyday?.generation==='p3-everyday-runtime-v3'&&!window.MALIX_CLOUD&&!window.malixActiveStorage&&!window.malixFoodStorage,'p3-everyday-only');
   const owner=options.session()?.owner;
   check(typeof owner==='string'&&/^[a-f0-9-]{36}$/i.test(owner)&&options.name==='malix-4b7-integration-p3-everyday-'+owner&&ownerOK(options.session()),'p3-everyday-owner');
   const api=create(options);Object.defineProperty(window,'malixActiveStorage',{value:api,writable:false,configurable:false});return api;
@@ -29,7 +52,7 @@ function release(root=path.resolve(__dirname,'../../..')){
  const recipe=files.get('recipe-catalog.js').toString();
  files.set('recipe-catalog.js',Buffer.from(replaceOnce(recipe,
  "const profileStart=location.hostname==='127.0.0.1'&&window.MALIX_TRANSACTIONAL_TEST?.profileMigration===true;",
- "const profileStart=window.MalixP3Everyday?.generation==='p3-everyday-runtime-v2';").replace(
+ "const profileStart=window.MalixP3Everyday?.generation==='p3-everyday-runtime-v3';").replace(
  'profileStart&&window.MALIX_TRANSACTIONAL_TEST.profileRelease','profileStart')));
  // The protected HTTPS release intentionally disallows inline script.
  // Imported recipe cards must use the existing delegated recipe click path.
@@ -56,8 +79,10 @@ function release(root=path.resolve(__dirname,'../../..')){
   "const [room,...task]=id.split('::');return {room,task:task.join('::')}",
   "const alias=window.malixCleaningData?.describeCompletion?.(d,id);if(alias)return alias;if(id.startsWith('Dagens egna::')){const item=(d.dailyTasks?.[k]||[]).find(x=>String(x.id)===id.slice('Dagens egna::'.length));return {room:'Dagens egna',task:item?.text||'Sparad uppgift (namn saknas)'}}const [room,...task]=id.split('::');return task.length?{room,task:task.join('::')}:{room:'Städning',task:'Sparad uppgift (namn saknas)'}")));
  files.set('everyday-boot.js',fs.readFileSync(path.join(__dirname,'everyday-boot.js')));
+ files.set('everyday-product-view.js',fs.readFileSync(path.join(__dirname,'everyday-product-view.js')));
+ files.set('styles.css',Buffer.concat([files.get('styles.css'),Buffer.from('\n'),fs.readFileSync(path.join(__dirname,'everyday-product.css'))]));
  const template=files.get('everyday-template.txt').toString();files.delete('everyday-template.txt');
- const manifest=Object.freeze({generation:GENERATION,source:base.manifest.source,modules:base.manifest.modules,imports:base.manifest.imports,files:Object.freeze(Object.fromEntries([...files].map(([n,b])=>[n,digest(b)])))});
+ const manifest=Object.freeze({generation:GENERATION,source:base.manifest.source,modules:Object.freeze([...base.manifest.modules,'everyday-product-view.js']),imports:base.manifest.imports,files:Object.freeze(Object.fromEntries([...files].map(([n,b])=>[n,digest(b)])))});
  const address=n=>'/vardag/assets/'+GENERATION+'/'+manifest.files[n]+'/'+n;
  const routes=new Map([...files].map(([n,b])=>[address(n),{body:b,type:n.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8'}]));
  const sri=n=>'sha256-'+Buffer.from(manifest.files[n],'hex').toString('base64');

@@ -1,0 +1,31 @@
+/* PRODUKT-02 – scoped test-only visual layer; keep existing modules and controls. */
+#home .product02-hero{background:#e5eee1;border:1px solid #b2c7af;padding:clamp(22px,5vw,36px);border-radius:24px;color:#294937}
+#home .product02-hero h2{font-size:clamp(1.8rem,5vw,2.7rem);line-height:1.2}
+#home .product02-hero p{font-size:1.08rem;color:#35503c;max-width:40ch}
+#home .product02-strip{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:0 0 20px}
+.product02-coin{min-width:0;background:#fffaf0;border:1px solid #cab897;border-radius:16px;padding:15px;display:grid;gap:6px;color:#4e402a}
+.product02-coin span{font-size:.93rem;font-weight:650}.product02-coin strong{font-size:1.55rem;font-variant-numeric:tabular-nums}
+.product02-history-link{grid-column:1/-1;background:#365943;color:white;border:2px solid #365943;border-radius:14px;padding:14px 18px;font-weight:700;text-align:left;min-height:48px;cursor:pointer}
+#home .calm-main-grid .choice-card{background:#fffdfa;border-color:#aab8a6;border-radius:18px;min-height:120px;line-height:1.5}
+#home .calm-main-grid .choice-card:nth-child(2){background:#e9eff3;border-color:#a6bac9}
+#home .calm-main-grid .choice-card:nth-child(3){background:#f4eadf;border-color:#ccae8f}
+#home .calm-main-grid .choice-card:nth-child(4){background:#e7eee1;border-color:#aec1a3}
+#home .calm-main-grid .choice-card small{color:#435244;font-size:1rem}
+.product02-history{line-height:1.65;overflow-wrap:anywhere}
+.product02-history h2{margin-bottom:6px}.product02-history h3{line-height:1.4;margin-bottom:12px}
+.product02-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.product02-tabs button[aria-pressed=true]{background:#365943;border-color:#365943;color:white;font-weight:700}
+.product02-date{display:grid;grid-template-columns:1fr minmax(0,1.3fr) 1fr;gap:6px;align-items:center;margin:14px 0}
+.product02-date input{min-width:0;font-size:16px}.product02-period{margin:12px 0 0;color:#415647;font-weight:650}
+.product02-area{background:#f2f5ee;border:1px solid #c0cebd;border-radius:12px;padding:0 12px;margin:8px 0}
+.product02-area summary{padding:10px 0;font-weight:700;cursor:pointer;min-height:44px}
+.product02-row{border-top:1px solid #cbd6c8;padding:10px 0}.product02-row p{margin:4px 0 0;white-space:pre-wrap}
+.product02-balance{font-size:1.2rem;font-weight:700}.product02-trophies{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:10px;margin:14px 0}
+.product02-trophy{border:1px solid #bba78f;background:#f5e6d6;border-radius:14px;padding:14px;display:grid;gap:5px;text-align:center;color:#57402b}
+.product02-trophy.silver{background:#eef1f3;border-color:#a6b0bd;color:#34414e}.product02-trophy.gold{background:#fff3ce;border-color:#b6984d;color:#574519}.product02-trophy span{font-size:2rem}
+.product02-applause{color:#365943;line-height:1.5;font-weight:700;margin:0 0 10px}.product02-applause:empty{margin:0}
+:is(#home,.product02-history) :is(button,input,summary):focus-visible{outline:3px solid #244e38;outline-offset:3px}
+.product02-history button{min-height:46px;white-space:normal}
+@media(max-width:600px){#home .calm-main-grid .choice-card{min-height:90px;padding:14px} .product02-date{grid-template-columns:1fr 1fr}.product02-date input{grid-column:1/-1;grid-row:1}.product02-date button{font-size:.9rem}.product02-coin{padding:12px}}
+@media(prefers-reduced-motion:reduce){.product02-history *,#home .product02-strip *{scroll-behavior:auto!important;animation:none!important;transition:none!important}}
+.product02-applause:not(:empty){position:fixed;z-index:25;inset:auto 16px 16px;max-width:460px;margin:0 auto;background:#fafdf7;border:1px solid #8da78f;border-radius:14px;padding:12px 16px;box-shadow:0 4px 16px #2b493326;pointer-events:none}

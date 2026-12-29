@@ -5,6 +5,7 @@ on:
     paths:
       - 'tests/architecture/p3-testrelease/everyday*.cjs'
       - 'tests/architecture/p3-testrelease/everyday*.js'
+      - 'tests/architecture/p3-testrelease/everyday*.css'
       - 'tests/architecture/p3-testrelease/everyday.sql'
       - 'tests/architecture/p3-testrelease/server.cjs'
       - '.github/workflows/p3-everyday-runtime.yml'
@@ -19,6 +20,8 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
+      - name: Verify product projection and rewards
+        run: node --test tests/architecture/p3-testrelease/everyday-product-model.test.cjs
       - name: Install local-only test tools
         run: |
           npm install --prefix "$RUNNER_TEMP/p3-tools" --no-audit --no-fund --save-exact supabase@2.122.0 @playwright/test@1.56.1

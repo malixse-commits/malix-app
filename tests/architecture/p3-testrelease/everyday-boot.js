@@ -1,7 +1,7 @@
 /* Private P3 test startup. No migration, deletion, legacy storage or production connection. */
 (async()=>{
  'use strict';
- const generation='p3-everyday-runtime-v2',main=document.querySelector('main');
+ const generation='p3-everyday-runtime-v3',main=document.querySelector('main');
  const status=document.getElementById('p3EverydayStatus'),retry=document.getElementById('p3EverydayRetry'),logout=document.getElementById('p3EverydayLogout');
  const expect=(v)=>{if(!v)throw Error('test pause')};
  const same=(a,b)=>a&&b&&Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>a[k]===b[k]);
