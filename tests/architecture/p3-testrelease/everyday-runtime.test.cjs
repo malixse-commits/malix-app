@@ -87,6 +87,15 @@ test('P3 everyday actual synthetic accounts and transactional app',async t=>{
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
  console.log('PRODUKT-02 PASS history day/week/month, 4 archived trophies, read-only view and mobile width');
  console.log('P3-EVERYDAY-RUNTIME PASS 02 protected actual mobile everyday app and recipe import');
+ // Regression: deliver the normal refresh notification while Min historia
+ // is active, then leave via its own navigation. No data is simulated or
+ // modified by the notification; subsequent registrations use the real UI.
+ await page.evaluate(()=>document.dispatchEvent(new CustomEvent('malix-transactional-updated')));
+ await expect(page.locator('#product02History')).toBeVisible();
+ assert.deepEqual(await snap(),rawA);
+ await page.locator('#product02History [data-calm-open="home"]').click();
+ await expect(page.locator('#home')).toBeVisible();
+ await expect(page.locator('#product02History')).toBeHidden();
  async function water(){
   await goHome();await open('home','foodHub');await open('foodHub','foodToday');
   const host=page.locator('#waterHost');if(!await host.evaluate(el=>el.open))await host.locator('summary').click();
@@ -94,14 +103,23 @@ test('P3 everyday actual synthetic accounts and transactional app',async t=>{
  await water();await expect(page.locator('#waterSummary')).toHaveText('0 ml idag');
  await page.locator('#quickWaterButton').click();await expect(page.locator('#waterSummary')).toHaveText('200 ml idag');
  await expect(page.locator('.product02-applause')).toContainText('👏');
+ await expect(page.locator('.product02-coin').first().locator('strong')).toHaveText('🪙 1');
  await expect.poll(()=>Object.values(JSON.parse(read(a)['malix-water-v1']))[0],{timeout:30000}).toBe(200);
  assert.deepEqual(read(b),rawB);assert.equal(originals,sql('select md5(string_agg(original::text,\',\' order by user_id)) from p3_test_private.everyday_state'));
  await expect.poll(()=>product.rewards(read(a),new Date().toISOString().slice(0,10)).coins,{timeout:30000}).toBe(1);
  console.log('PRODUKT-02 PASS first real registration credits one coin and announces applause');
  console.log('P3-EVERYDAY-RUNTIME PASS 03 actual water write, cloud durability, original unchanged');
+ // Check the visible home balance and wait for the first applause to expire,
+ // so the second save must cause a genuinely new acknowledgement.
+ await goHome();
+ await expect(page.locator('.product02-coin').first().locator('strong')).toHaveText('🪙 1');
+ await expect(page.locator('.product02-applause')).toHaveText('',{timeout:10000});
+ await water();
  // Simulate network interruption while a locally committed write is pending.
  await page.route('**/vardag/data',route=>route.abort());
  await page.locator('#quickWaterButton').click();
+ await expect(page.locator('.product02-applause')).toContainText('👏');
+ await expect(page.locator('.product02-coin').first().locator('strong')).toHaveText('🪙 1');
  await expect.poll(async()=>page.evaluate(()=>{try{return Object.values(JSON.parse(window.malixActiveStorage.snapshot()['malix-water-v1']))[0]}catch{return null}}),{timeout:5000}).toBe(400);
  await ctx.setOffline(true);await expect(page.locator('main')).toBeHidden();
  assert.equal(Object.values(JSON.parse(read(a)['malix-water-v1']))[0],200);
@@ -110,6 +128,9 @@ test('P3 everyday actual synthetic accounts and transactional app',async t=>{
  await expect.poll(()=>Object.values(JSON.parse(read(a)['malix-water-v1']))[0],{timeout:30000}).toBe(400);
  assert.equal(product.ledger(read(a)).registrations,30);
  assert.equal(product.rewards(read(a),new Date().toISOString().slice(0,10)).coins,1);
+ await goHome();
+ await expect(page.locator('.product02-coin').first().locator('strong')).toHaveText('🪙 1');
+ console.log('PRODUKT-02 PASS history refreshed while open, exit to home, two real registrations announce separate applause, one visible daily coin before and after reconnect');
  console.log('PRODUKT-02 PASS second registration same day, offline preserved, no double coin');
  console.log('P3-EVERYDAY-RUNTIME PASS 04 offline pause and pending local change preserved on reconnect');
  // Exercise the existing UI, not direct calls to the underlying write API.

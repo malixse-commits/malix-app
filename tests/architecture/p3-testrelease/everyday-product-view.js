@@ -9,7 +9,7 @@
  const today=()=>model.dateKey(new Date());
  const dateLabel=d=>new Date(d+'T12:00:00').toLocaleDateString('sv-SE',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
  const monthLabel=m=>new Date(m+'-01T12:00:00').toLocaleDateString('sv-SE',{month:'long',year:'numeric'});
- let anchor=today(),mode='week',lastIdentity=null,lastCount=null,lastView='',limit=14,rewardFailure=false;
+ let anchor=today(),mode='week',lastIdentity=null,lastCount=null,limit=14,rewardFailure=false;
  const hero=home.querySelector('.hero-card');hero?.classList.add('product02-hero');
  if(hero){hero.querySelector('.eyebrow')?.remove();const p=hero.querySelector('p');if(p)p.textContent='Små steg räknas. Vad behöver du just nu?'}
  const strip=el('section','','product02-strip'),coin=el('div','','product02-coin'),cup=el('div','','product02-coin');
@@ -65,7 +65,8 @@
    awards.append(el('small','Testregler: 7 och 14 dagar brons, 21 silver, 28 guld. Äldre registreringar ger ännu inte retroaktiva mynt. Liv är inte aktiverade.'));
   }catch{coin.querySelector('strong').textContent='–';cup.querySelector('strong').textContent='–';awards.replaceChildren(el('p','Belöningarna kan inte visas just nu. Dina uppgifter finns kvar.','note'));lastCount=null}
  }
- function refresh(){if(!ready()){clear();return}const active=history.classList.contains('active-view');if(active||lastView!=='history'){draw();lastView=active?'history':'home'}}
+ // Rewards and applause follow the verified snapshot even after leaving history.
+ function refresh(){if(!ready()){clear();return}draw()}
  for(const e of ['malix-transactional-updated','malix-account-data-ready'])document.addEventListener(e,refresh);
  // Existing calm navigation owns route changes. Only refresh this new view.
  open.addEventListener('click',()=>{draw();heading.focus({preventScroll:true})});
